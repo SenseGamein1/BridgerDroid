@@ -1,0 +1,363 @@
+export interface ConnectionSnapshot {
+  connected: boolean;
+  peer_device_id: string | null;
+  peer_name: string | null;
+  peer_platform: string | null;
+  transport: string;
+  session_id: string | null;
+  rtt_ms: number | null;
+  negotiated_capabilities: number;
+  last_error: string | null;
+}
+
+export interface TrustedPeer {
+  device_id: string;
+  device_name: string;
+  platform: string;
+  cert_spki_sha256: string;
+  paired_at: string;
+}
+
+export interface DiscoveredPeer {
+  device_id: string;
+  device_name: string;
+  platform: string;
+  ip: string;
+  port: number;
+  fp: string;
+  last_seen_unix: number;
+}
+
+export interface AdbDevice {
+  serial: string;
+  state: string;
+  model: string | null;
+  reverse_active: boolean;
+}
+
+export interface FirewallStatus {
+  supported: boolean;
+  private_rule_present: boolean;
+  details: string;
+}
+
+export interface OtpAlertState {
+  id: string;
+  code: string;
+  sender: string;
+  preview: string;
+  received_unix: number;
+  expires_unix: number;
+}
+
+export interface ClipboardHistoryItem {
+  id: string;
+  kind: string;
+  text: string;
+  image_data_url: string | null;
+  content_hash: string;
+  source: string;
+  pinned: boolean;
+  is_sensitive: boolean;
+  created_unix: number;
+  expires_unix: number | null;
+}
+
+export interface AppSettings {
+  listen_port: number;
+  theme: string;
+  accent_seed: string;
+  tray_hibernation: boolean;
+  launch_on_startup: boolean;
+  auto_usb_tunnel: boolean;
+  auto_lan_discovery: boolean;
+  clipboard_auto_sync: boolean;
+  clipboard_sensitive_expiry_sec: number;
+  otp_auto_copy: boolean;
+  otp_show_pill: boolean;
+  modules: Record<string, boolean>;
+}
+
+export interface DashboardSnapshot {
+  device_name: string;
+  device_id: string;
+  platform: string;
+  spki_sha256: string;
+  listen_port: number;
+  ram_mb: number;
+  system_accent_hex: string | null;
+  launch_on_startup_active: boolean;
+  connection: ConnectionSnapshot;
+  trusted_peers: TrustedPeer[];
+  discovered_peers: DiscoveredPeer[];
+  adb_devices: AdbDevice[];
+  firewall: FirewallStatus;
+  latest_otp: OtpAlertState | null;
+  download_dir: string;
+  settings: AppSettings;
+}
+
+export interface PairingPayloadInfo {
+  uri: string;
+  qr_svg: string;
+  pin: string;
+  ips: string[];
+  port: number;
+  fingerprint: string;
+  expires_unix: number;
+}
+
+export interface LogEntry {
+  id: number;
+  timestamp: string;
+  level: string;
+  component: string;
+  message: string;
+}
+
+// Phase 3: Gallery, Transfer, Storage, ShareDrop
+export interface GalleryAlbumDto {
+  bucket_id: string;
+  name: string;
+  item_count: number;
+  cover_media_id: string;
+}
+
+export interface GalleryItemDto {
+  media_id: string;
+  filename: string;
+  mime_type: string;
+  kind: string;
+  size_bytes: number;
+  width: number;
+  height: number;
+  duration_ms: number;
+  date_modified_sec: number;
+  bucket_id: string;
+  bucket_name: string;
+  thumb_data_url: string | null;
+}
+
+export interface ScreenshotBannerDto {
+  item: GalleryItemDto;
+  preview_data_url: string | null;
+  received_unix: number;
+}
+
+export interface GallerySnapshotDto {
+  items: GalleryItemDto[];
+  albums: GalleryAlbumDto[];
+  total_count: number;
+  cache_size_bytes: number;
+  latest_screenshot: ScreenshotBannerDto | null;
+  staged_files: Record<string, string>;
+  last_action_msg: string | null;
+}
+
+export interface TransferItemDto {
+  transfer_id: string;
+  filename: string;
+  direction: string;
+  total_bytes: number;
+  transferred_bytes: number;
+  state: string;
+  local_path: string;
+  error: string | null;
+  speed_kbps: number;
+  is_drag_stage: boolean;
+  started_unix: number;
+}
+
+export interface StorageEntryDto {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size_bytes: number;
+  modified_sec: number;
+}
+
+export interface StorageBrowseDto {
+  path: string;
+  entries: StorageEntryDto[];
+  error: string;
+}
+
+export interface SharedSnippet {
+  id: string;
+  text: string;
+  from: string;
+  timestamp: string;
+}
+
+export interface SharedFileEntry {
+  id: string;
+  filename: string;
+  size_bytes: number;
+}
+
+export interface ShareDropStatus {
+  running: boolean;
+  url: string | null;
+  token: string | null;
+  port: number;
+  qr_svg: string | null;
+  require_approval: boolean;
+  received_count: number;
+  shared_texts: SharedSnippet[];
+  shared_files: SharedFileEntry[];
+}
+
+// Phase 4: Notifications, Calls, SMS, Media, Telemetry
+export interface NotificationActionDto {
+  action_key: string;
+  title: string;
+  supports_inline_reply: boolean;
+}
+
+export interface NotificationRecordDto {
+  key: string;
+  package_name: string;
+  app_name: string;
+  title: string;
+  text: string;
+  sub_text: string;
+  group_key: string;
+  is_ongoing: boolean;
+  is_system: boolean;
+  app_icon_data_url: string | null;
+  large_icon_data_url: string | null;
+  actions: NotificationActionDto[];
+  updated_unix: number;
+}
+
+export interface NotificationPrefs {
+  win_toasts_enabled: boolean;
+  mirror_system_notifications: boolean;
+  mirror_ongoing_notifications: boolean;
+  dnd_enabled: boolean;
+  auto_pause_media_on_call: boolean;
+  battery_alerts_enabled: boolean;
+  blocked_packages: string[];
+}
+
+export interface CallBannerDto {
+  status: string;
+  phone_number: string;
+  display_name: string;
+  updated_unix: number;
+}
+
+export interface SmsMessageDto {
+  id: number;
+  thread_id: number;
+  address: string;
+  contact_name: string;
+  body: string;
+  timestamp_ms: number;
+  is_outgoing: boolean;
+  is_read: boolean;
+}
+
+export interface PhoneTelemetryDto {
+  battery_pct: number;
+  is_charging: boolean;
+  charge_eta_min: number;
+  wifi_rssi_dbm: number;
+  storage_free_bytes: number;
+  storage_total_bytes: number;
+  ringer_mode: string;
+  updated_unix: number;
+}
+
+export interface MediaSnapshot {
+  is_playing: boolean;
+  title: string;
+  artist: string;
+  album: string;
+  source_app: string;
+}
+
+export interface CommsSnapshotDto {
+  notifications: NotificationRecordDto[];
+  prefs: NotificationPrefs;
+  active_call: CallBannerDto | null;
+  sms_messages: SmsMessageDto[];
+  telemetry: PhoneTelemetryDto | null;
+  pc_media: MediaSnapshot;
+}
+
+// Phase 5: Dock, Audio Mixer, Mirror, Cam
+export interface DockTile {
+  id: string;
+  label: string;
+  icon: string;
+  color: string;
+  action_kind: string;
+  payload: string;
+  confirm: boolean;
+}
+
+export interface DockPage {
+  id: string;
+  name: string;
+  match_process: string | null;
+  cols: number;
+  tiles: DockTile[];
+}
+
+export interface WhitelistedCommand {
+  id: string;
+  label: string;
+  command: string;
+  confirm: boolean;
+}
+
+export interface DockConfig {
+  revision: number;
+  context_auto_switch: boolean;
+  pages: DockPage[];
+  whitelisted_commands: WhitelistedCommand[];
+}
+
+export interface AudioSessionDto {
+  session_id: string;
+  pid: number;
+  app_name: string;
+  volume: number;
+  muted: boolean;
+}
+
+export interface AudioEndpointDto {
+  endpoint_id: string;
+  name: string;
+  is_default: boolean;
+}
+
+export interface AudioMixerSnapshot {
+  master_volume: number;
+  master_muted: boolean;
+  sessions: AudioSessionDto[];
+  outputs: AudioEndpointDto[];
+}
+
+export interface StreamFrameDto {
+  seq: number;
+  pts_us: number;
+  is_keyframe: boolean;
+  is_config: boolean;
+  width: number;
+  height: number;
+  nal_b64: string;
+}
+
+export interface PeripheralsSnapshotDto {
+  dock: DockConfig;
+  mixer: AudioMixerSnapshot;
+  active_foreground_process: string;
+  mirroring_active: boolean;
+  webcam_active: boolean;
+  latest_mirror_frame: StreamFrameDto | null;
+  latest_camera_frame: StreamFrameDto | null;
+  pc_cpu_pct: number;
+  pc_ram_pct: number;
+}

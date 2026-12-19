@@ -1,0 +1,61 @@
+# Secrets, Signing Keys & Local Config (NEVER COMMIT)
+*.jks
+*.keystore
+*.p12
+*.pfx
+signing.properties
+keystore.properties
+local.properties
+.env
+.env.*
+*.pem
+*.key
+*.crt
+!docs/**/*.png
+docs/screenshots/raw/
+
+# Logs & Diagnostics
+*.log
+logcat*.txt
+
+# Rust / Tauri
+/target/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+windows-vcam/target/
+Cargo.lock
+!desktop/src-tauri/Cargo.lock
+
+# Node / Frontend / Browser Extension
+node_modules/
+desktop/dist/
+browser-ext/dist/
+*.tsbuildinfo
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+*.iml
+captures/
+
+# iOS / Xcode
+ios/.build/
+ios/DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+
+# Installer Artifacts
+*.exe
+*.msi
+*.dmg
+*.apk
+*.aab
+*.zip
+SHA256SUMS.txt
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini

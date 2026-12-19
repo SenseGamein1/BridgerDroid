@@ -1,0 +1,790 @@
+use std::collections::VecDeque;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use qrcode::render::svg;
+use qrcode::QrCode;
+use serde::Serialize;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{broadcast, mpsc};
+use tokio::time::{interval, timeout, Duration};
+use tokio_rustls::{TlsAcceptor, TlsConnector};
+use uuid::Uuid;
+
+use crate::proto::{
+    self, read_frame, v1, write_frame, CHANNEL_CONTROL, MIN_SUPPORTED_VERSION, PROTOCOL_VERSION,
+};
+
+use super::diagnostics::DiagnosticsStore;
+use super::identity::{spki_fingerprint_sha256, IdentityManager, TrustedPeer};
+
+const REPLAY_BUFFER_CAP: usize = 256;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PairingPayloadInfo {
+    pub uri: String,
+    pub qr_svg: String,
+    pub pin: String,
+    pub ips: Vec<String>,
+    pub port: u16,
+    pub fingerprint: String,
+    pub expires_unix: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ConnectionSnapshot {
+    pub connected: bool,
+    pub peer_device_id: Option<String>,
+    pub peer_name: Option<String>,
+    pub peer_platform: Option<String>,
+    pub transport: String,
+    pub session_id: Option<String>,
+    pub rtt_ms: Option<u32>,
+    pub negotiated_capabilities: u64,
+    pub last_error: Option<String>,
+}
+
+struct ActiveLink {
+    link_id: u64,
+    session_id: String,
+    peer_id: String,
+    peer_name: String,
+    peer_platform: String,
+    transport: i32,
+    capabilities: u64,
+    tx: mpsc::Sender<v1::Envelope>,
+    rtt_ms: Option<u32>,
+}
+
+pub struct SessionManager {
+    identity: Arc<IdentityManager>,
+    diag: Arc<DiagnosticsStore>,
+    platform_name: &'static str,
+    port: u16,
+    state: Arc<Mutex<SessionInner>>,
+    inbound_tx: broadcast::Sender<v1::Envelope>,
+}
+
+struct SessionInner {
+    next_link_id: u64,
+    tx_seq: u64,
+    last_rx_seq: u64,
+    replay_buf: VecDeque<v1::Envelope>,
+    active: Option<ActiveLink>,
+    last_error: Option<String>,
+    last_session_id: Option<String>,
+}
+
+impl SessionManager {
+    pub fn new(
+        identity: Arc<IdentityManager>,
+        diag: Arc<DiagnosticsStore>,
+        platform_name: &'static str,
+        port: u16,
+    ) -> Self {
+        let (inbound_tx, _) = broadcast::channel(128);
+        Self {
+            identity,
+            diag,
+            platform_name,
+            port,
+            state: Arc::new(Mutex::new(SessionInner {
+                next_link_id: 1,
+                tx_seq: 1,
+                last_rx_seq: 0,
+                replay_buf: VecDeque::with_capacity(REPLAY_BUFFER_CAP),
+                active: None,
+                last_error: None,
+                last_session_id: None,
+            })),
+            inbound_tx,
+        }
+    }
+
+    pub fn subscribe_inbound(&self) -> broadcast::Receiver<v1::Envelope> {
+        self.inbound_tx.subscribe()
+    }
+
+    pub fn send_payload_blocking(&self, payload: v1::envelope::Payload) -> Result<(), String> {
+        let tx = {
+            let guard = self.state.lock().expect("session lock");
+            guard
+                .active
+                .as_ref()
+                .map(|l| l.tx.clone())
+                .ok_or_else(|| "No active device connected".to_string())?
+        };
+        let env = self.build_envelope(payload);
+        tx.try_send(env)
+            .map_err(|e| format!("Control queue busy or closed: {e}"))
+    }
+
+    pub fn generate_pairing_qr(&self) -> Result<PairingPayloadInfo, String> {
+        let (secret, pin, exp) = self.identity.start_pairing_window();
+        let mut ips = Vec::new();
+        if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
+            for (_, ip) in ifaces {
+                if let std::net::IpAddr::V4(v4) = ip {
+                    if !v4.is_loopback() && !v4.is_link_local() {
+                        let s = v4.to_string();
+                        if !ips.contains(&s) {
+                            ips.push(s);
+                        }
+                    }
+                }
+            }
+        }
+        if ips.is_empty() {
+            if let Ok(ip) = local_ip_address::local_ip() {
+                ips.push(ip.to_string());
+            }
+        }
+
+        let json_obj = serde_json::json!({
+            "v": 1,
+            "device_id": self.identity.device_id,
+            "name": self.identity.device_name,
+            "platform": self.platform_name,
+            "ips": ips,
+            "port": self.port,
+            "fp": self.identity.spki_sha256,
+            "secret": secret,
+            "exp": exp,
+        });
+        let encoded = url_encode_component(&json_obj.to_string());
+        let uri = format!("birdgerdroid://pair?data={encoded}");
+        let code = QrCode::new(uri.as_bytes()).map_err(|e| format!("qr encode: {e}"))?;
+        let qr_svg = code
+            .render::<svg::Color>()
+            .min_dimensions(220, 220)
+            .dark_color(svg::Color("#0F172A"))
+            .light_color(svg::Color("#FFFFFF"))
+            .build();
+
+        self.diag.info("Pairing", format!("Generated pairing QR & PIN ({pin}) valid for 5m"));
+        Ok(PairingPayloadInfo {
+            uri,
+            qr_svg,
+            pin,
+            ips,
+            port: self.port,
+            fingerprint: self.identity.spki_sha256.clone(),
+            expires_unix: exp,
+        })
+    }
+
+    pub fn snapshot(&self) -> ConnectionSnapshot {
+        let guard = self.state.lock().expect("session lock");
+        match &guard.active {
+            Some(link) => ConnectionSnapshot {
+                connected: true,
+                peer_device_id: Some(link.peer_id.clone()),
+                peer_name: Some(link.peer_name.clone()),
+                peer_platform: Some(link.peer_platform.clone()),
+                transport: transport_label(link.transport).to_string(),
+                session_id: Some(link.session_id.clone()),
+                rtt_ms: link.rtt_ms,
+                negotiated_capabilities: link.capabilities,
+                last_error: guard.last_error.clone(),
+            },
+            None => ConnectionSnapshot {
+                connected: false,
+                peer_device_id: None,
+                peer_name: None,
+                peer_platform: None,
+                transport: "Disconnected".to_string(),
+                session_id: guard.last_session_id.clone(),
+                rtt_ms: None,
+                negotiated_capabilities: 0,
+                last_error: guard.last_error.clone(),
+            },
+        }
+    }
+
+    pub async fn send_ping_now(&self) -> Result<u32, String> {
+        let tx = {
+            let guard = self.state.lock().expect("session lock");
+            guard
+                .active
+                .as_ref()
+                .map(|l| l.tx.clone())
+                .ok_or_else(|| "No active device connection".to_string())?
+        };
+        let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+        let env = self.build_envelope(v1::envelope::Payload::Ping(v1::Ping {
+            nonce: now_ns as u64,
+            client_ts_ns: now_ns,
+        }));
+        tx.send(env)
+            .await
+            .map_err(|_| "Control channel closed".to_string())?;
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        Ok(self.snapshot().rtt_ms.unwrap_or(0))
+    }
+
+    pub fn disconnect(&self) {
+        let mut guard = self.state.lock().expect("session lock");
+        guard.active = None;
+        self.diag.info("Session", "Disconnected active session by user request");
+    }
+
+    pub async fn connect_outbound(
+        self: &Arc<Self>,
+        host: &str,
+        port: u16,
+        expected_fp: Option<String>,
+        pair_secret: String,
+        transport_kind: i32,
+    ) -> Result<(), String> {
+        let addr = format!("{host}:{port}");
+        let tcp = TcpStream::connect(&addr)
+            .await
+            .map_err(|e| format!("TCP connect {addr} failed: {e}"))?;
+        let _ = tcp.set_nodelay(true);
+
+        let tls_cfg = self.identity.client_tls_config(expected_fp)?;
+        let connector = TlsConnector::from(tls_cfg);
+        let server_name = rustls::pki_types::ServerName::try_from("birdgerdroid.local")
+            .map_err(|e| format!("server name: {e}"))?;
+        let mut tls = connector
+            .connect(server_name, tcp)
+            .await
+            .map_err(|e| format!("TLS 1.3 handshake failed: {e}"))?;
+
+        let peer_fp = {
+            let (_, session) = tls.get_ref();
+            let certs = session
+                .peer_certificates()
+                .ok_or_else(|| "Peer sent no TLS certificate".to_string())?;
+            spki_fingerprint_sha256(certs[0].as_ref())?
+        };
+
+        let (resume_id, last_rx) = {
+            let g = self.state.lock().expect("session lock");
+            (g.last_session_id.clone().unwrap_or_default(), g.last_rx_seq)
+        };
+
+        let hello = self.build_envelope(v1::envelope::Payload::Hello(v1::Hello {
+            protocol_version: PROTOCOL_VERSION,
+            min_supported_version: MIN_SUPPORTED_VERSION,
+            device_id: self.identity.device_id.clone(),
+            device_name: self.identity.device_name.clone(),
+            platform: platform_enum(self.platform_name),
+            capabilities: proto::caps::desktop_phase1(),
+            pair_secret,
+            resume_session_id: resume_id,
+            last_rx_seq: last_rx,
+            transport: transport_kind,
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+        }));
+        write_frame(&mut tls, CHANNEL_CONTROL, 0, &hello)
+            .await
+            .map_err(|e| format!("write Hello: {e}"))?;
+
+        let ack_frame = timeout(Duration::from_secs(6), read_frame(&mut tls))
+            .await
+            .map_err(|_| "Timed out waiting for HelloAck".to_string())?
+            .map_err(|e| format!("read HelloAck: {e}"))?;
+
+        let ack = match ack_frame.envelope.payload {
+            Some(v1::envelope::Payload::HelloAck(a)) => a,
+            _ => return Err("Expected HelloAck frame".to_string()),
+        };
+
+        if !ack.accepted {
+            return Err(format!("Peer rejected handshake: {}", ack.reject_reason));
+        }
+
+        let peer_plat = platform_label(ack.platform).to_string();
+        let _ = self.identity.trust_peer(TrustedPeer {
+            device_id: ack.device_id.clone(),
+            device_name: ack.device_name.clone(),
+            platform: peer_plat.clone(),
+            cert_spki_sha256: peer_fp,
+            paired_at: chrono::Utc::now().to_rfc3339(),
+        });
+
+        let mgr = Arc::clone(self);
+        let session_id = ack.session_id;
+        let peer_id = ack.device_id;
+        let peer_name = ack.device_name;
+        let caps = ack.capabilities;
+        let peer_last_rx = ack.last_rx_seq;
+        tokio::spawn(async move {
+            mgr.run_authenticated_loop(
+                tls,
+                session_id,
+                peer_id,
+                peer_name,
+                peer_plat,
+                transport_kind,
+                caps,
+                peer_last_rx,
+            )
+            .await;
+        });
+        Ok(())
+    }
+
+    pub fn start_listener(self: Arc<Self>) {
+        tokio::spawn(async move {
+            let bind_addr: SocketAddr = format!("0.0.0.0:{}", self.port).parse().unwrap();
+            let listener = match TcpListener::bind(bind_addr).await {
+                Ok(l) => l,
+                Err(e) => {
+                    let msg = format!("TLS listener bind on {bind_addr} failed: {e}");
+                    self.diag.error("Transport", &msg);
+                    self.state.lock().expect("session lock").last_error = Some(msg);
+                    return;
+                }
+            };
+            self.diag
+                .info("Transport", format!("TLS 1.3 listener active on {bind_addr}"));
+
+            let tls_cfg = match self.identity.server_tls_config() {
+                Ok(c) => c,
+                Err(e) => {
+                    self.diag.error("Transport", format!("TLS config error: {e}"));
+                    return;
+                }
+            };
+            let acceptor = TlsAcceptor::from(tls_cfg);
+
+            loop {
+                match listener.accept().await {
+                    Ok((tcp, remote)) => {
+                        let _ = tcp.set_nodelay(true);
+                        let acc = acceptor.clone();
+                        let mgr = Arc::clone(&self);
+                        tokio::spawn(async move {
+                            if let Err(e) = Arc::clone(&mgr).handle_inbound(tcp, remote, acc).await {
+                                mgr.diag.warn("Transport", format!("Inbound {remote} rejected: {e}"));
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        self.diag.warn("Transport", format!("Accept error: {e}"));
+                    }
+                }
+            }
+        });
+    }
+
+    async fn handle_inbound(
+        self: Arc<Self>,
+        tcp: TcpStream,
+        remote: SocketAddr,
+        acceptor: TlsAcceptor,
+    ) -> Result<(), String> {
+        let mut tls = acceptor
+            .accept(tcp)
+            .await
+            .map_err(|e| format!("TLS 1.3 accept failed: {e}"))?;
+
+        let peer_fp = {
+            let (_, session) = tls.get_ref();
+            let certs = session
+                .peer_certificates()
+                .ok_or_else(|| "Client sent no certificate".to_string())?;
+            spki_fingerprint_sha256(certs[0].as_ref())?
+        };
+
+        let first = timeout(Duration::from_secs(6), read_frame(&mut tls))
+            .await
+            .map_err(|_| "Hello timeout".to_string())?
+            .map_err(|e| format!("read Hello: {e}"))?;
+
+        let hello = match first.envelope.payload {
+            Some(v1::envelope::Payload::Hello(h)) => h,
+            _ => return Err("First frame must be Hello".to_string()),
+        };
+
+        if hello.protocol_version < MIN_SUPPORTED_VERSION {
+            let rej = self.build_envelope(v1::envelope::Payload::HelloAck(v1::HelloAck {
+                accepted: false,
+                reject_reason: format!("Unsupported protocol version {}", hello.protocol_version),
+                negotiated_version: PROTOCOL_VERSION,
+                device_id: self.identity.device_id.clone(),
+                device_name: self.identity.device_name.clone(),
+                platform: platform_enum(self.platform_name),
+                capabilities: 0,
+                session_id: String::new(),
+                last_rx_seq: 0,
+            }));
+            let _ = write_frame(&mut tls, CHANNEL_CONTROL, 0, &rej).await;
+            return Err("Protocol version mismatch".to_string());
+        }
+
+        let already_trusted = self
+            .identity
+            .is_trusted_fingerprint(&hello.device_id, &peer_fp);
+
+        if !already_trusted {
+            if !self.identity.verify_pair_secret_or_pin(&hello.pair_secret) {
+                let rej = self.build_envelope(v1::envelope::Payload::HelloAck(v1::HelloAck {
+                    accepted: false,
+                    reject_reason: "Invalid or expired pairing code/QR".to_string(),
+                    negotiated_version: PROTOCOL_VERSION,
+                    device_id: self.identity.device_id.clone(),
+                    device_name: self.identity.device_name.clone(),
+                    platform: platform_enum(self.platform_name),
+                    capabilities: 0,
+                    session_id: String::new(),
+                    last_rx_seq: 0,
+                }));
+                let _ = write_frame(&mut tls, CHANNEL_CONTROL, 0, &rej).await;
+                return Err("Untrusted peer without valid pairing secret/PIN".to_string());
+            }
+            let _ = self.identity.trust_peer(TrustedPeer {
+                device_id: hello.device_id.clone(),
+                device_name: hello.device_name.clone(),
+                platform: platform_label(hello.platform).to_string(),
+                cert_spki_sha256: peer_fp,
+                paired_at: chrono::Utc::now().to_rfc3339(),
+            });
+            self.diag.info(
+                "Pairing",
+                format!("Paired & pinned TLS cert for {} ({})", hello.device_name, hello.device_id),
+            );
+        }
+
+        let (session_id, last_rx) = {
+            let mut g = self.state.lock().expect("session lock");
+            let sid = if !hello.resume_session_id.is_empty()
+                && g.last_session_id.as_deref() == Some(&hello.resume_session_id)
+            {
+                hello.resume_session_id.clone()
+            } else {
+                let new_sid = Uuid::new_v4().to_string();
+                g.last_session_id = Some(new_sid.clone());
+                new_sid
+            };
+            (sid, g.last_rx_seq)
+        };
+
+        let ack = self.build_envelope(v1::envelope::Payload::HelloAck(v1::HelloAck {
+            accepted: true,
+            reject_reason: String::new(),
+            negotiated_version: PROTOCOL_VERSION,
+            device_id: self.identity.device_id.clone(),
+            device_name: self.identity.device_name.clone(),
+            platform: platform_enum(self.platform_name),
+            capabilities: proto::caps::desktop_phase1(),
+            session_id: session_id.clone(),
+            last_rx_seq: last_rx,
+        }));
+        write_frame(&mut tls, CHANNEL_CONTROL, 0, &ack)
+            .await
+            .map_err(|e| format!("write HelloAck: {e}"))?;
+
+        let transport_kind = if hello.transport != 0 {
+            hello.transport
+        } else if remote.ip().is_loopback() {
+            v1::TransportKind::TransportUsbAdb as i32
+        } else {
+            v1::TransportKind::TransportLan as i32
+        };
+
+        self.diag.info(
+            "Session",
+            format!(
+                "{} connected via {} ({remote})",
+                hello.device_name,
+                transport_label(transport_kind)
+            ),
+        );
+
+        let peer_plat = platform_label(hello.platform).to_string();
+        self.run_authenticated_loop(
+            tls,
+            session_id,
+            hello.device_id,
+            hello.device_name,
+            peer_plat,
+            transport_kind,
+            hello.capabilities & proto::caps::desktop_phase1(),
+            hello.last_rx_seq,
+        )
+        .await;
+
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_authenticated_loop<S>(
+        self: Arc<Self>,
+        tls: S,
+        session_id: String,
+        peer_id: String,
+        peer_name: String,
+        peer_platform: String,
+        transport: i32,
+        capabilities: u64,
+        peer_last_rx_seq: u64,
+    ) where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let (mut reader, mut writer) = tokio::io::split(tls);
+        let (tx, mut rx) = mpsc::channel::<v1::Envelope>(128);
+
+        let (link_id, replay_items) = {
+            let mut g = self.state.lock().expect("session lock");
+            // Respect transport priority: keep USB active if a lower-priority LAN socket arrives
+            if let Some(existing) = &g.active {
+                if existing.peer_id == peer_id
+                    && existing.transport == v1::TransportKind::TransportUsbAdb as i32
+                    && transport != v1::TransportKind::TransportUsbAdb as i32
+                {
+                    self.diag.info("Session", "Ignoring lower-priority LAN link while USB ADB link is active");
+                    return;
+                }
+            }
+            let lid = g.next_link_id;
+            g.next_link_id += 1;
+            let replay: Vec<v1::Envelope> = g
+                .replay_buf
+                .iter()
+                .filter(|env| env.seq > peer_last_rx_seq)
+                .cloned()
+                .collect();
+            g.last_error = None;
+            g.last_session_id = Some(session_id.clone());
+            g.active = Some(ActiveLink {
+                link_id: lid,
+                session_id: session_id.clone(),
+                peer_id: peer_id.clone(),
+                peer_name: peer_name.clone(),
+                peer_platform: peer_platform.clone(),
+                transport,
+                capabilities,
+                tx: tx.clone(),
+                rtt_ms: None,
+            });
+            (lid, replay)
+        };
+
+        for env in replay_items {
+            if let Err(e) = write_frame(&mut writer, CHANNEL_CONTROL, 0, &env).await {
+                self.diag.warn("Session", format!("Replay write failed: {e}"));
+                return;
+            }
+        }
+
+        // Writer + heartbeat task
+        let mgr_writer = Arc::clone(&self);
+        let writer_handle = tokio::spawn(async move {
+            let mut ping_tick = interval(Duration::from_secs(3));
+            loop {
+                tokio::select! {
+                    maybe_env = rx.recv() => {
+                        let Some(env) = maybe_env else { break; };
+                        if write_frame(&mut writer, CHANNEL_CONTROL, 0, &env).await.is_err() {
+                            break;
+                        }
+                    }
+                    _ = ping_tick.tick() => {
+                        let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+                        let ping = mgr_writer.build_envelope(v1::envelope::Payload::Ping(v1::Ping {
+                            nonce: now_ns as u64,
+                            client_ts_ns: now_ns,
+                        }));
+                        if write_frame(&mut writer, CHANNEL_CONTROL, 0, &ping).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        // Reader loop
+        loop {
+            match read_frame(&mut reader).await {
+                Ok(frame) => {
+                    let env = frame.envelope;
+                    {
+                        let mut g = self.state.lock().expect("session lock");
+                        if env.seq > g.last_rx_seq {
+                            g.last_rx_seq = env.seq;
+                        }
+                    }
+                    match env.payload {
+                        Some(v1::envelope::Payload::Ping(p)) => {
+                            let pong = self.build_envelope(v1::envelope::Payload::Pong(v1::Pong {
+                                nonce: p.nonce,
+                                client_ts_ns: p.client_ts_ns,
+                                server_ts_ns: chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0),
+                            }));
+                            let _ = tx.send(pong).await;
+                        }
+                        Some(v1::envelope::Payload::Pong(p)) => {
+                            let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+                            if now_ns >= p.client_ts_ns {
+                                let rtt = ((now_ns - p.client_ts_ns) / 1_000_000) as u32;
+                                let mut g = self.state.lock().expect("session lock");
+                                if let Some(active) = &mut g.active {
+                                    if active.link_id == link_id {
+                                        active.rtt_ms = Some(rtt);
+                                    }
+                                }
+                            }
+                        }
+                        Some(v1::envelope::Payload::Unpair(u)) => {
+                            self.diag.warn("Session", format!("Peer unpaired: {}", u.reason));
+                            let _ = self.identity.remove_peer(&peer_id);
+                            break;
+                        }
+                        _ => {
+                            let _ = self.inbound_tx.send(env);
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.diag.warn(
+                        "Session",
+                        format!("{} link ({}) closed: {e}", peer_name, transport_label(transport)),
+                    );
+                    break;
+                }
+            }
+        }
+
+        writer_handle.abort();
+        let mut g = self.state.lock().expect("session lock");
+        if let Some(active) = &g.active {
+            if active.link_id == link_id {
+                g.active = None;
+            }
+        }
+    }
+
+    fn build_envelope(&self, payload: v1::envelope::Payload) -> v1::Envelope {
+        let mut g = self.state.lock().expect("session lock");
+        let seq = g.tx_seq;
+        g.tx_seq += 1;
+        let ack = g.last_rx_seq;
+        let env = v1::Envelope {
+            seq,
+            ack,
+            timestamp_ms: chrono::Utc::now().timestamp_millis(),
+            payload: Some(payload),
+        };
+        if !matches!(
+            env.payload,
+            Some(v1::envelope::Payload::Ping(_)) | Some(v1::envelope::Payload::Pong(_))
+        ) {
+            if g.replay_buf.len() >= REPLAY_BUFFER_CAP {
+                g.replay_buf.pop_front();
+            }
+            g.replay_buf.push_back(env.clone());
+        }
+        env
+    }
+}
+
+fn platform_enum(name: &str) -> i32 {
+    match name {
+        "windows" => v1::Platform::Windows as i32,
+        "macos" => v1::Platform::Macos as i32,
+        "linux" => v1::Platform::Linux as i32,
+        _ => v1::Platform::Unknown as i32,
+    }
+}
+
+fn platform_label(val: i32) -> &'static str {
+    match v1::Platform::try_from(val).unwrap_or(v1::Platform::Unknown) {
+        v1::Platform::Windows => "windows",
+        v1::Platform::Android => "android",
+        v1::Platform::Macos => "macos",
+        v1::Platform::Ios => "ios",
+        v1::Platform::Linux => "linux",
+        v1::Platform::Web => "web",
+        v1::Platform::Unknown => "unknown",
+    }
+}
+
+fn transport_label(val: i32) -> &'static str {
+    match v1::TransportKind::try_from(val).unwrap_or(v1::TransportKind::TransportUnknown) {
+        v1::TransportKind::TransportUsbAdb => "USB ADB",
+        v1::TransportKind::TransportLan => "LAN Wi-Fi/Ethernet",
+        v1::TransportKind::TransportVpn => "VPN Subnet",
+        v1::TransportKind::TransportUnknown => "Connected",
+    }
+}
+
+fn url_encode_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => {
+                out.push('%');
+                out.push_str(&format!("{b:02X}"));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn loopback_tls_pairing_and_usb_resume() {
+        let dir_server = std::env::temp_dir().join(format!("bd_srv_{}", Uuid::new_v4()));
+        let dir_client = std::env::temp_dir().join(format!("bd_cli_{}", Uuid::new_v4()));
+        let id_srv = Arc::new(IdentityManager::load_or_create_in(&dir_server, "ServerPC").unwrap());
+        let id_cli = Arc::new(IdentityManager::load_or_create_in(&dir_client, "ClientPhone").unwrap());
+        let diag_srv = Arc::new(DiagnosticsStore::new());
+        let diag_cli = Arc::new(DiagnosticsStore::new());
+
+        // Pick an ephemeral port by binding then releasing
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let srv = Arc::new(SessionManager::new(Arc::clone(&id_srv), diag_srv, "windows", port));
+        let cli = Arc::new(SessionManager::new(Arc::clone(&id_cli), diag_cli, "android", port + 1));
+
+        let pair = srv.generate_pairing_qr().unwrap();
+        Arc::clone(&srv).start_listener();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        cli.connect_outbound(
+            "127.0.0.1",
+            port,
+            Some(pair.fingerprint.clone()),
+            pair.pin.clone(),
+            v1::TransportKind::TransportLan as i32,
+        )
+        .await
+        .expect("initial pairing over TLS 1.3 succeeds");
+
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let snap1 = srv.snapshot();
+        assert!(snap1.connected);
+        assert_eq!(snap1.transport, "LAN Wi-Fi/Ethernet");
+
+        // Now simulate USB ADB link attaching and promoting over LAN with SessionResume
+        cli.connect_outbound(
+            "127.0.0.1",
+            port,
+            Some(pair.fingerprint),
+            String::new(),
+            v1::TransportKind::TransportUsbAdb as i32,
+        )
+        .await
+        .expect("USB resume without secret succeeds via pinned TLS cert");
+
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let snap2 = srv.snapshot();
+        assert!(snap2.connected);
+        assert_eq!(snap2.transport, "USB ADB");
+        assert_eq!(snap1.session_id, snap2.session_id);
+
+        let _ = std::fs::remove_dir_all(&dir_server);
+        let _ = std::fs::remove_dir_all(&dir_client);
+    }
+}

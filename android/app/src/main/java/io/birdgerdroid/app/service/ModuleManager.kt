@@ -1,0 +1,105 @@
+package io.birdgerdroid.app.service
+
+import io.birdgerdroid.app.core.DiagnosticsLog
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class FeatureModuleInfo(
+    val key: String,
+    val title: String,
+    val summary: String,
+    val availableNow: Boolean,
+    val enabled: Boolean
+)
+
+/**
+ * Strict lazy-loaded module registry.
+ * Disabled modules allocate zero threads, zero ContentObservers, and zero codecs.
+ */
+class ModuleManager(
+    private val onToggleChanged: (key: String, enabled: Boolean) -> Unit = { _, _ -> }
+) {
+    private val _states = MutableStateFlow(
+        linkedMapOf(
+            "clipboard" to true,
+            "otp_bridge" to true,
+            "gallery" to true,
+            "notifications" to true,
+            "calls_sms" to true,
+            "pc_dock" to true,
+            "peripherals" to true,
+            "screen_mirror" to false
+        )
+    )
+    val states: StateFlow<Map<String, Boolean>> = _states.asStateFlow()
+
+    fun setModuleEnabled(key: String, enabled: Boolean) {
+        val next = LinkedHashMap(_states.value)
+        next[key] = enabled
+        _states.value = next
+        onToggleChanged(key, enabled)
+        DiagnosticsLog.info("Modules", "Module '$key' -> ${if (enabled) "enabled" else "disabled (unloaded)"}")
+    }
+
+    fun isEnabled(key: String): Boolean = _states.value[key] == true
+
+    fun descriptors(statesMap: Map<String, Boolean>): List<FeatureModuleInfo> = listOf(
+        FeatureModuleInfo(
+            key = "clipboard",
+            title = "Clipboard & History Sync",
+            summary = "Two-way PC ↔ Phone clipboard sync with searchable history, pinning & 60s sensitive auto-purge.",
+            availableNow = true,
+            enabled = statesMap["clipboard"] == true
+        ),
+        FeatureModuleInfo(
+            key = "otp_bridge",
+            title = "OTP Auto-Detect & PC Auto-Type",
+            summary = "Detects SMS & app OTPs locally, copies to Windows clipboard & types via Ctrl+Shift+V.",
+            availableNow = true,
+            enabled = statesMap["otp_bridge"] == true
+        ),
+        FeatureModuleInfo(
+            key = "notifications",
+            title = "ALL Notifications (incl. Android System)",
+            summary = "Mirrors every app AND Android/One UI system notification to Windows Toasts with Quick Reply & synced dismissal.",
+            availableNow = true,
+            enabled = statesMap["notifications"] == true
+        ),
+        FeatureModuleInfo(
+            key = "gallery",
+            title = "Native Phone Gallery & File Drop",
+            summary = "Browse MediaStore photos/videos from Desktop, drag into Windows apps & send instant screenshots (<1s).",
+            availableNow = true,
+            enabled = statesMap["gallery"] == true
+        ),
+        FeatureModuleInfo(
+            key = "calls_sms",
+            title = "Calls, SMS, Telemetry & Find Phone",
+            summary = "Incoming call banners, SMTC auto-pause PC media, SMS sync, battery alerts & ring on Silent mode.",
+            availableNow = true,
+            enabled = statesMap["calls_sms"] == true
+        ),
+        FeatureModuleInfo(
+            key = "pc_dock",
+            title = "Custom PC Dock & Per-App Audio Mixer",
+            summary = "Macro Deck tiles, Desk Stand mode, context-aware switching & live Chrome/Spotify volume sliders.",
+            availableNow = true,
+            enabled = statesMap["pc_dock"] == true
+        ),
+        FeatureModuleInfo(
+            key = "peripherals",
+            title = "Trackpad, Keyboard & Power Remote",
+            summary = "Multi-touch PC trackpad, scroll, keyboard typing, presentation remote & Lock/Sleep/Monitor Off.",
+            availableNow = true,
+            enabled = statesMap["peripherals"] == true
+        ),
+        FeatureModuleInfo(
+            key = "screen_mirror",
+            title = "Hardware Screen Mirroring",
+            summary = "Low-latency H.264 mirroring request handler (MediaProjection consent prompted on start).",
+            availableNow = true,
+            enabled = statesMap["screen_mirror"] == true
+        )
+    )
+}

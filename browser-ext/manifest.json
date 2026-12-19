@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "BirdgerDroid Companion",
+  "version": "1.0.0",
+  "description": "1-click tab handoff, context-menu send to phone, and clipboard/OTP helper for BirdgerDroid.",
+  "permissions": ["activeTab", "contextMenus", "storage", "tabs"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "BirdgerDroid",
+    "default_popup": "popup.html"
+  }
+}

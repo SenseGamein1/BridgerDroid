@@ -1,0 +1,186 @@
+use serde::Serialize;
+
+#[cfg(windows)]
+mod windows;
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FirewallStatus {
+    pub supported: bool,
+    pub private_rule_present: bool,
+    pub details: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct MediaSnapshot {
+    pub is_playing: bool,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub source_app: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AudioSessionDto {
+    pub session_id: String,
+    pub pid: u32,
+    pub app_name: String,
+    pub volume: f32,
+    pub muted: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AudioEndpointDto {
+    pub endpoint_id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct AudioMixerSnapshot {
+    pub master_volume: f32,
+    pub master_muted: bool,
+    pub sessions: Vec<AudioSessionDto>,
+    pub outputs: Vec<AudioEndpointDto>,
+}
+
+pub trait PlatformBackend: Send + Sync {
+    fn platform_name(&self) -> &'static str;
+    fn hostname(&self) -> String;
+    fn check_firewall(&self, port: u16) -> FirewallStatus;
+    fn ensure_private_firewall_rule(&self, port: u16) -> Result<String, String>;
+    fn process_ram_mb(&self) -> f64;
+    fn system_accent_hex(&self) -> Option<String>;
+    fn is_launch_on_startup(&self) -> bool;
+    fn set_launch_on_startup(&self, enabled: bool) -> Result<(), String>;
+    fn send_unicode_text(&self, text: &str) -> Result<(), String>;
+    fn try_acquire_single_instance(&self, on_wake: Box<dyn Fn() + Send + Sync>) -> bool;
+    fn start_global_otp_hotkey(&self, on_hotkey: Box<dyn Fn() + Send + Sync>);
+
+    // Phase 3: Native OLE Drag-and-Drop
+    fn drag_file_out(&self, local_path: &str) -> Result<(), String>;
+
+    // Phase 4: Notifications, SMTC Media, Telemetry, Power
+    fn show_native_toast(&self, title: &str, body: &str);
+    fn get_media_state(&self) -> MediaSnapshot;
+    fn control_media(&self, action: &str) -> Result<(), String>;
+    fn system_cpu_ram_pct(&self) -> (f32, f32);
+    fn execute_power_action(&self, action: &str) -> Result<(), String>;
+
+    // Phase 5: Audio Mixer, Foreground Context, Trackpad/Keyboard Input
+    fn get_audio_mixer(&self) -> AudioMixerSnapshot;
+    fn set_audio_session_volume(
+        &self,
+        target_id: &str,
+        volume: Option<f32>,
+        muted: Option<bool>,
+    ) -> Result<(), String>;
+    fn set_default_audio_output(&self, endpoint_id: &str) -> Result<(), String>;
+    fn foreground_process_name(&self) -> String;
+    fn mouse_move_rel(&self, dx: i32, dy: i32) -> Result<(), String>;
+    fn mouse_button(&self, button: u32, pressed: bool) -> Result<(), String>;
+    fn mouse_scroll(&self, dy: i32) -> Result<(), String>;
+    fn send_vk_key(&self, vk: u16, pressed: bool) -> Result<(), String>;
+    fn send_hotkey_combo(&self, combo: &str) -> Result<(), String>;
+}
+
+pub fn create_backend() -> Box<dyn PlatformBackend> {
+    #[cfg(windows)]
+    {
+        Box::new(windows::WindowsBackend::new())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Box::new(macos::MacosBackend)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Box::new(FallbackBackend)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+struct FallbackBackend;
+
+#[cfg(not(any(windows, target_os = "macos")))]
+impl PlatformBackend for FallbackBackend {
+    fn platform_name(&self) -> &'static str {
+        "linux"
+    }
+    fn hostname(&self) -> String {
+        std::env::var("HOSTNAME").unwrap_or_else(|_| "BirdgerDroid-PC".to_string())
+    }
+    fn check_firewall(&self, _port: u16) -> FirewallStatus {
+        FirewallStatus {
+            supported: false,
+            private_rule_present: true,
+            details: "Firewall probe not required on this platform".to_string(),
+        }
+    }
+    fn ensure_private_firewall_rule(&self, _port: u16) -> Result<String, String> {
+        Ok("Not applicable".to_string())
+    }
+    fn process_ram_mb(&self) -> f64 {
+        0.0
+    }
+    fn system_accent_hex(&self) -> Option<String> {
+        None
+    }
+    fn is_launch_on_startup(&self) -> bool {
+        false
+    }
+    fn set_launch_on_startup(&self, _enabled: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn send_unicode_text(&self, _text: &str) -> Result<(), String> {
+        Err("Not implemented on this platform".to_string())
+    }
+    fn try_acquire_single_instance(&self, _on_wake: Box<dyn Fn() + Send + Sync>) -> bool {
+        true
+    }
+    fn start_global_otp_hotkey(&self, _on_hotkey: Box<dyn Fn() + Send + Sync>) {}
+    fn drag_file_out(&self, _local_path: &str) -> Result<(), String> {
+        Err("Native OLE drag not supported on Linux".to_string())
+    }
+    fn show_native_toast(&self, _title: &str, _body: &str) {}
+    fn get_media_state(&self) -> MediaSnapshot {
+        MediaSnapshot::default()
+    }
+    fn control_media(&self, _action: &str) -> Result<(), String> {
+        Err("Media control not implemented".to_string())
+    }
+    fn system_cpu_ram_pct(&self) -> (f32, f32) {
+        (0.0, 0.0)
+    }
+    fn execute_power_action(&self, _action: &str) -> Result<(), String> {
+        Err("Power control not implemented".to_string())
+    }
+    fn get_audio_mixer(&self) -> AudioMixerSnapshot {
+        AudioMixerSnapshot::default()
+    }
+    fn set_audio_session_volume(&self, _target_id: &str, _volume: Option<f32>, _muted: Option<bool>) -> Result<(), String> {
+        Err("Audio mixer not implemented".to_string())
+    }
+    fn set_default_audio_output(&self, _endpoint_id: &str) -> Result<(), String> {
+        Err("Output switcher not implemented".to_string())
+    }
+    fn foreground_process_name(&self) -> String {
+        String::new()
+    }
+    fn mouse_move_rel(&self, _dx: i32, _dy: i32) -> Result<(), String> {
+        Err("Input not implemented".to_string())
+    }
+    fn mouse_button(&self, _button: u32, _pressed: bool) -> Result<(), String> {
+        Err("Input not implemented".to_string())
+    }
+    fn mouse_scroll(&self, _dy: i32) -> Result<(), String> {
+        Err("Input not implemented".to_string())
+    }
+    fn send_vk_key(&self, _vk: u16, _pressed: bool) -> Result<(), String> {
+        Err("Input not implemented".to_string())
+    }
+    fn send_hotkey_combo(&self, _combo: &str) -> Result<(), String> {
+        Err("Input not implemented".to_string())
+    }
+}

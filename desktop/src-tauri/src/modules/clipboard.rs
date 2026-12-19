@@ -1,0 +1,622 @@
+use std::collections::VecDeque;
+use std::io::Cursor;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use arboard::{Clipboard, ImageData};
+use base64::Engine;
+use image::{DynamicImage, ImageFormat, RgbaImage};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::core::config::AppSettings;
+use crate::core::diagnostics::DiagnosticsStore;
+use crate::core::session::SessionManager;
+use crate::proto::v1;
+
+const MAX_HISTORY_ITEMS: usize = 80;
+const MAX_CLIPBOARD_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardHistoryItem {
+    pub id: String,
+    pub kind: String, // "text" | "image"
+    pub text: String,
+    pub image_data_url: Option<String>,
+    pub content_hash: String,
+    pub source: String, // "pc" | "phone"
+    pub pinned: bool,
+    pub is_sensitive: bool,
+    pub created_unix: i64,
+    pub expires_unix: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OtpAlertState {
+    pub id: String,
+    pub code: String,
+    pub sender: String,
+    pub preview: String,
+    pub received_unix: i64,
+    pub expires_unix: i64,
+}
+
+struct ClipboardInner {
+    history: VecDeque<ClipboardHistoryItem>,
+    latest_otp: Option<OtpAlertState>,
+    last_local_hash: String,
+    suppress_hash: Option<(String, Instant)>,
+    auto_sync_enabled: bool,
+    sensitive_expiry_sec: u32,
+    otp_auto_copy: bool,
+}
+
+pub struct ClipboardModule {
+    device_id: String,
+    session: Arc<SessionManager>,
+    diag: Arc<DiagnosticsStore>,
+    inner: Arc<Mutex<ClipboardInner>>,
+}
+
+impl ClipboardModule {
+    pub fn new(
+        device_id: String,
+        session: Arc<SessionManager>,
+        diag: Arc<DiagnosticsStore>,
+        settings: &AppSettings,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            device_id,
+            session,
+            diag,
+            inner: Arc::new(Mutex::new(ClipboardInner {
+                history: VecDeque::with_capacity(MAX_HISTORY_ITEMS),
+                latest_otp: None,
+                last_local_hash: String::new(),
+                suppress_hash: None,
+                auto_sync_enabled: settings.clipboard_auto_sync,
+                sensitive_expiry_sec: settings.clipboard_sensitive_expiry_sec,
+                otp_auto_copy: settings.otp_auto_copy,
+            })),
+        })
+    }
+
+    pub fn update_preferences(&self, settings: &AppSettings) {
+        let mut g = self.inner.lock().expect("clipboard lock");
+        g.auto_sync_enabled = settings.clipboard_auto_sync;
+        g.sensitive_expiry_sec = settings.clipboard_sensitive_expiry_sec;
+        g.otp_auto_copy = settings.otp_auto_copy;
+    }
+
+    pub fn list_history(&self) -> Vec<ClipboardHistoryItem> {
+        let mut g = self.inner.lock().expect("clipboard lock");
+        let now = chrono::Utc::now().timestamp();
+        g.history.retain(|item| keeps_history_item(item, now));
+        g.history.iter().cloned().collect()
+    }
+
+    pub fn latest_otp(&self) -> Option<OtpAlertState> {
+        let mut g = self.inner.lock().expect("clipboard lock");
+        let now = chrono::Utc::now().timestamp();
+        if let Some(otp) = &g.latest_otp {
+            if otp.expires_unix <= now {
+                g.latest_otp = None;
+            }
+        }
+        g.latest_otp.clone()
+    }
+
+    pub fn dismiss_otp(&self) {
+        self.inner.lock().expect("clipboard lock").latest_otp = None;
+    }
+
+    pub fn toggle_pin(&self, id: &str) {
+        let mut g = self.inner.lock().expect("clipboard lock");
+        if let Some(item) = g.history.iter_mut().find(|i| i.id == id) {
+            item.pinned = !item.pinned;
+            if item.pinned && !item.is_sensitive {
+                item.expires_unix = None;
+            }
+        }
+    }
+
+    pub fn delete_item(&self, id: &str) {
+        let mut g = self.inner.lock().expect("clipboard lock");
+        g.history.retain(|i| i.id != id);
+    }
+
+    pub fn clear_unpinned(&self) {
+        let mut g = self.inner.lock().expect("clipboard lock");
+        g.history.retain(|i| i.pinned);
+    }
+
+    pub fn copy_history_item_to_pc(&self, id: &str) -> Result<(), String> {
+        let item = {
+            let g = self.inner.lock().expect("clipboard lock");
+            g.history
+                .iter()
+                .find(|i| i.id == id)
+                .cloned()
+                .ok_or_else(|| "Clipboard item expired or removed".to_string())?
+        };
+        let mut cb = Clipboard::new().map_err(|e| format!("Clipboard open failed: {e}"))?;
+        if item.kind == "image" {
+            if let Some(data_url) = &item.image_data_url {
+                let b64 = data_url.split(',').nth(1).unwrap_or("");
+                let png = base64::engine::general_purpose::STANDARD
+                    .decode(b64)
+                    .map_err(|e| format!("decode image: {e}"))?;
+                let dyn_img = image::load_from_memory(&png)
+                    .map_err(|e| format!("load image: {e}"))?;
+                let rgba = dyn_img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                let img = ImageData {
+                    width: w as usize,
+                    height: h as usize,
+                    bytes: rgba.into_raw().into(),
+                };
+                cb.set_image(img).map_err(|e| format!("set_image: {e}"))?;
+            }
+        } else {
+            cb.set_text(item.text.clone())
+                .map_err(|e| format!("set_text: {e}"))?;
+        }
+        let mut g = self.inner.lock().expect("clipboard lock");
+        g.suppress_hash = Some((item.content_hash, Instant::now() + Duration::from_millis(1600)));
+        Ok(())
+    }
+
+    pub fn push_text_to_phone(&self, text: String, sensitive: bool) -> Result<(), String> {
+        if text.is_empty() {
+            return Err("Text cannot be empty".to_string());
+        }
+        let hash = sha256_hex(text.as_bytes());
+        let expiry = {
+            let g = self.inner.lock().expect("clipboard lock");
+            if sensitive { g.sensitive_expiry_sec } else { 0 }
+        };
+        self.record_item(
+            "text",
+            text.clone(),
+            None,
+            hash.clone(),
+            "pc",
+            sensitive,
+            expiry,
+        );
+        self.session
+            .send_payload_blocking(v1::envelope::Payload::ClipboardSync(v1::ClipboardSync {
+                item_id: Uuid::new_v4().to_string(),
+                kind: v1::ClipboardKind::ClipText as i32,
+                text,
+                html: String::new(),
+                binary_data: Vec::new(),
+                content_hash: hash,
+                source_device_id: self.device_id.clone(),
+                is_sensitive: sensitive,
+                auto_expire_sec: expiry,
+            }))
+    }
+
+    pub fn start(self: Arc<Self>) {
+        // 1. Inbound Protobuf listener (Phone -> PC Clipboard & OTP)
+        let mod_in = Arc::clone(&self);
+        let mut rx = self.session.subscribe_inbound();
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(env) => match env.payload {
+                        Some(v1::envelope::Payload::ClipboardSync(sync)) => {
+                            mod_in.handle_remote_clipboard(sync);
+                        }
+                        Some(v1::envelope::Payload::OtpAlert(otp)) => {
+                            mod_in.handle_remote_otp(otp);
+                        }
+                        _ => {}
+                    },
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+
+        // 2. Local PC Clipboard watcher (PC -> Phone)
+        let mod_watch = Arc::clone(&self);
+        std::thread::spawn(move || {
+            let mut cb = match Clipboard::new() {
+                Ok(c) => c,
+                Err(e) => {
+                    mod_watch
+                        .diag
+                        .warn("Clipboard", format!("Could not open OS clipboard: {e}"));
+                    return;
+                }
+            };
+            // Initialize last_local_hash without syncing stale pre-launch clipboard
+            if let Ok(text) = cb.get_text() {
+                let mut g = mod_watch.inner.lock().expect("clipboard lock");
+                g.last_local_hash = sha256_hex(text.as_bytes());
+            }
+
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+
+                // Expire sensitive history items & Windows clipboard if hash matches
+                mod_watch.purge_expired(&mut cb);
+
+                let (enabled, connected, expiry_sec) = {
+                    let g = mod_watch.inner.lock().expect("clipboard lock");
+                    (
+                        g.auto_sync_enabled,
+                        mod_watch.session.snapshot().connected,
+                        g.sensitive_expiry_sec,
+                    )
+                };
+                if !enabled || !connected {
+                    continue;
+                }
+
+                // Prefer text first; fall back to image
+                if let Ok(text) = cb.get_text() {
+                    if !text.is_empty() {
+                        let hash = sha256_hex(text.as_bytes());
+                        if mod_watch.should_emit_local(&hash) {
+                            let sensitive = is_sensitive_text(&text);
+                            let exp = if sensitive { expiry_sec } else { 0 };
+                            mod_watch.record_item(
+                                "text",
+                                text.clone(),
+                                None,
+                                hash.clone(),
+                                "pc",
+                                sensitive,
+                                exp,
+                            );
+                            let res = mod_watch.session.send_payload_blocking(
+                                v1::envelope::Payload::ClipboardSync(v1::ClipboardSync {
+                                    item_id: Uuid::new_v4().to_string(),
+                                    kind: v1::ClipboardKind::ClipText as i32,
+                                    text,
+                                    html: String::new(),
+                                    binary_data: Vec::new(),
+                                    content_hash: hash,
+                                    source_device_id: mod_watch.device_id.clone(),
+                                    is_sensitive: sensitive,
+                                    auto_expire_sec: exp,
+                                }),
+                            );
+                            if res.is_ok() {
+                                mod_watch.diag.info("Clipboard", "Synced PC text -> Phone");
+                            }
+                        }
+                        continue;
+                    }
+                }
+
+                if let Ok(img) = cb.get_image() {
+                    let hash = sha256_hex(&img.bytes);
+                    if mod_watch.should_emit_local(&hash) {
+                        if let Ok(png_bytes) = encode_rgba_to_png(&img) {
+                            if png_bytes.len() <= MAX_CLIPBOARD_IMAGE_BYTES {
+                                let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+                                let data_url = format!("data:image/png;base64,{b64}");
+                                mod_watch.record_item(
+                                    "image",
+                                    format!("Image {}×{}", img.width, img.height),
+                                    Some(data_url),
+                                    hash.clone(),
+                                    "pc",
+                                    false,
+                                    0,
+                                );
+                                let res = mod_watch.session.send_payload_blocking(
+                                    v1::envelope::Payload::ClipboardSync(v1::ClipboardSync {
+                                        item_id: Uuid::new_v4().to_string(),
+                                        kind: v1::ClipboardKind::ClipImagePng as i32,
+                                        text: String::new(),
+                                        html: String::new(),
+                                        binary_data: png_bytes,
+                                        content_hash: hash,
+                                        source_device_id: mod_watch.device_id.clone(),
+                                        is_sensitive: false,
+                                        auto_expire_sec: 0,
+                                    }),
+                                );
+                                if res.is_ok() {
+                                    mod_watch.diag.info("Clipboard", "Synced PC image -> Phone");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    fn should_emit_local(&self, hash: &str) -> bool {
+        let mut g = self.inner.lock().expect("clipboard lock");
+        if let Some((sup, until)) = &g.suppress_hash {
+            if Instant::now() < *until && sup == hash {
+                g.last_local_hash = hash.to_string();
+                return false;
+            }
+        }
+        if g.last_local_hash == hash {
+            return false;
+        }
+        g.last_local_hash = hash.to_string();
+        true
+    }
+
+    fn handle_remote_clipboard(&self, sync: v1::ClipboardSync) {
+        if sync.source_device_id == self.device_id {
+            return;
+        }
+        let kind = v1::ClipboardKind::try_from(sync.kind).unwrap_or(v1::ClipboardKind::ClipText);
+        match kind {
+            v1::ClipboardKind::ClipImagePng | v1::ClipboardKind::ClipImageWebp => {
+                let raw = sync.binary_data;
+                if raw.is_empty() || raw.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+                    return;
+                }
+                if let Ok(dyn_img) = image::load_from_memory(&raw) {
+                    let rgba = dyn_img.to_rgba8();
+                    let (w, h) = rgba.dimensions();
+                    let hash = if sync.content_hash.is_empty() {
+                        sha256_hex(rgba.as_raw())
+                    } else {
+                        sync.content_hash.clone()
+                    };
+                    let mut png_out = Vec::new();
+                    let _ = DynamicImage::ImageRgba8(rgba.clone())
+                        .write_to(&mut Cursor::new(&mut png_out), ImageFormat::Png);
+                    let data_url = format!(
+                        "data:image/png;base64,{}",
+                        base64::engine::general_purpose::STANDARD.encode(&png_out)
+                    );
+
+                    {
+                        let mut g = self.inner.lock().expect("clipboard lock");
+                        g.suppress_hash =
+                            Some((hash.clone(), Instant::now() + Duration::from_millis(1800)));
+                        g.last_local_hash = hash.clone();
+                    }
+
+                    if let Ok(mut cb) = Clipboard::new() {
+                        let _ = cb.set_image(ImageData {
+                            width: w as usize,
+                            height: h as usize,
+                            bytes: rgba.into_raw().into(),
+                        });
+                    }
+                    self.record_item(
+                        "image",
+                        format!("Phone Image {w}×{h}"),
+                        Some(data_url),
+                        hash,
+                        "phone",
+                        false,
+                        0,
+                    );
+                    self.diag.info("Clipboard", format!("Received image ({w}×{h}) from Phone"));
+                }
+            }
+            _ => {
+                if sync.text.is_empty() {
+                    return;
+                }
+                let hash = if sync.content_hash.is_empty() {
+                    sha256_hex(sync.text.as_bytes())
+                } else {
+                    sync.content_hash.clone()
+                };
+                {
+                    let mut g = self.inner.lock().expect("clipboard lock");
+                    g.suppress_hash =
+                        Some((hash.clone(), Instant::now() + Duration::from_millis(1800)));
+                    g.last_local_hash = hash.clone();
+                }
+                if let Ok(mut cb) = Clipboard::new() {
+                    let _ = cb.set_text(sync.text.clone());
+                }
+                let exp = if sync.is_sensitive {
+                    if sync.auto_expire_sec > 0 {
+                        sync.auto_expire_sec
+                    } else {
+                        self.inner.lock().expect("clipboard lock").sensitive_expiry_sec
+                    }
+                } else {
+                    0
+                };
+                self.record_item(
+                    "text",
+                    sync.text,
+                    None,
+                    hash,
+                    "phone",
+                    sync.is_sensitive,
+                    exp,
+                );
+                self.diag.info("Clipboard", "Received text from Phone -> PC clipboard");
+            }
+        }
+    }
+
+    fn handle_remote_otp(&self, otp: v1::OtpAlert) {
+        if otp.code.is_empty() {
+            return;
+        }
+        let now = chrono::Utc::now().timestamp();
+        let ttl = if otp.auto_expire_sec > 0 {
+            otp.auto_expire_sec
+        } else {
+            self.inner.lock().expect("clipboard lock").sensitive_expiry_sec
+        };
+        let hash = sha256_hex(otp.code.as_bytes());
+        let auto_copy = {
+            let mut g = self.inner.lock().expect("clipboard lock");
+            g.latest_otp = Some(OtpAlertState {
+                id: otp.id.clone(),
+                code: otp.code.clone(),
+                sender: otp.sender.clone(),
+                preview: otp.preview.clone(),
+                received_unix: now,
+                expires_unix: now + ttl as i64,
+            });
+            if g.otp_auto_copy {
+                g.suppress_hash =
+                    Some((hash.clone(), Instant::now() + Duration::from_millis(1800)));
+                g.last_local_hash = hash.clone();
+            }
+            g.otp_auto_copy
+        };
+
+        if auto_copy {
+            if let Ok(mut cb) = Clipboard::new() {
+                let _ = cb.set_text(otp.code.clone());
+            }
+        }
+        self.record_item(
+            "text",
+            otp.code.clone(),
+            None,
+            hash,
+            "phone",
+            true,
+            ttl,
+        );
+        self.diag.info(
+            "OTP",
+            format!("OTP {} detected from {} (auto-expires in {}s)", otp.code, otp.sender, ttl),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_item(
+        &self,
+        kind: &str,
+        text: String,
+        image_data_url: Option<String>,
+        content_hash: String,
+        source: &str,
+        is_sensitive: bool,
+        expiry_sec: u32,
+    ) {
+        let now = chrono::Utc::now().timestamp();
+        let expires_unix = if is_sensitive && expiry_sec > 0 {
+            Some(now + expiry_sec as i64)
+        } else {
+            None
+        };
+        let mut g = self.inner.lock().expect("clipboard lock");
+        // Deduplicate consecutive identical hashes
+        g.history.retain(|item| item.content_hash != content_hash);
+        if g.history.len() >= MAX_HISTORY_ITEMS {
+            if let Some(pos) = g.history.iter().rposition(|i| !i.pinned) {
+                g.history.remove(pos);
+            } else {
+                g.history.pop_back();
+            }
+        }
+        g.history.push_front(ClipboardHistoryItem {
+            id: Uuid::new_v4().to_string(),
+            kind: kind.to_string(),
+            text,
+            image_data_url,
+            content_hash,
+            source: source.to_string(),
+            pinned: false,
+            is_sensitive,
+            created_unix: now,
+            expires_unix,
+        });
+    }
+
+    fn purge_expired(&self, cb: &mut Clipboard) {
+        let now = chrono::Utc::now().timestamp();
+        let mut expired_hashes = Vec::new();
+        {
+            let mut g = self.inner.lock().expect("clipboard lock");
+            g.history.retain(|item| {
+                let keep = keeps_history_item(item, now);
+                if !keep {
+                    expired_hashes.push(item.content_hash.clone());
+                }
+                keep
+            });
+            if let Some(otp) = &g.latest_otp {
+                if otp.expires_unix <= now {
+                    g.latest_otp = None;
+                }
+            }
+        }
+        if !expired_hashes.is_empty() {
+            if let Ok(cur) = cb.get_text() {
+                let cur_hash = sha256_hex(cur.as_bytes());
+                if expired_hashes.contains(&cur_hash) {
+                    let _ = cb.clear();
+                    self.diag.info("Clipboard", "Auto-purged expired sensitive item from Windows clipboard");
+                }
+            }
+        }
+    }
+}
+
+fn keeps_history_item(item: &ClipboardHistoryItem, now: i64) -> bool {
+    if item.is_sensitive {
+        return item.expires_unix.map(|exp| exp > now).unwrap_or(false);
+    }
+    item.pinned || item.expires_unix.map(|exp| exp > now).unwrap_or(true)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex::encode(hasher.finalize())
+}
+
+fn encode_rgba_to_png(img: &ImageData<'_>) -> Result<Vec<u8>, String> {
+    let rgba = RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.to_vec())
+        .ok_or_else(|| "invalid RGBA buffer".to_string())?;
+    let mut out = Vec::new();
+    DynamicImage::ImageRgba8(rgba)
+        .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
+        .map_err(|e| format!("png encode: {e}"))?;
+    Ok(out)
+}
+
+pub fn is_sensitive_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.len() > 256 || trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+    if lower.starts_with("sk-")
+        || lower.starts_with("ghp_")
+        || lower.starts_with("github_pat_")
+        || lower.starts_with("akia")
+    {
+        return true;
+    }
+    let otp_re = Regex::new(r"(?i)\b(otp|one[- ]time|verification code|passcode|2fa)\b").ok();
+    if let Some(re) = otp_re {
+        if re.is_match(trimmed) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_sensitive_tokens_and_otps() {
+        assert!(is_sensitive_text("Your OTP is 482910"));
+        assert!(is_sensitive_text("ghp_1234567890abcdef"));
+        assert!(!is_sensitive_text("https://example.com/docs/getting-started"));
+    }
+}
