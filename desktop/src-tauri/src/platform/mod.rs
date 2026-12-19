@@ -45,6 +45,32 @@ pub struct AudioMixerSnapshot {
     pub outputs: Vec<AudioEndpointDto>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct RichToastAction {
+    pub action_key: String,
+    pub title: String,
+    pub supports_inline_reply: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RichToastPayload {
+    pub notif_key: String,
+    pub tag: String,
+    pub group: String,
+    pub attribution: String,
+    pub title: String,
+    pub body: String,
+    pub app_logo_path: Option<String>,
+    pub hero_image_path: Option<String>,
+    pub silent: bool,
+    pub progress_title: Option<String>,
+    pub progress_value: Option<f32>,
+    pub progress_indeterminate: bool,
+    pub actions: Vec<RichToastAction>,
+}
+
+pub type ToastActionCallback = std::sync::Arc<dyn Fn(String, String, String) + Send + Sync>;
+
 pub trait PlatformBackend: Send + Sync {
     fn platform_name(&self) -> &'static str;
     fn hostname(&self) -> String;
@@ -63,6 +89,12 @@ pub trait PlatformBackend: Send + Sync {
 
     // Phase 4: Notifications, SMTC Media, Telemetry, Power
     fn show_native_toast(&self, title: &str, body: &str);
+    fn show_rich_toast(&self, payload: RichToastPayload, on_action: Option<ToastActionCallback>) {
+        let _ = on_action;
+        self.show_native_toast(&payload.title, &payload.body);
+    }
+    fn remove_toast(&self, _tag: &str, _group: &str) {}
+    fn clear_all_toasts(&self) {}
     fn get_media_state(&self) -> MediaSnapshot;
     fn control_media(&self, action: &str) -> Result<(), String>;
     fn system_cpu_ram_pct(&self) -> (f32, f32);

@@ -424,6 +424,32 @@ fn notification_dismiss_all(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
+fn sync_notifications_from_phone(state: State<'_, AppState>) -> Result<(), String> {
+    state.notifications.request_sync_all()
+}
+
+#[tauri::command]
+fn clear_notification_history(state: State<'_, AppState>) {
+    state.notifications.clear_history();
+}
+
+#[tauri::command]
+fn export_notification_history_json(state: State<'_, AppState>) -> Result<String, String> {
+    state.notifications.export_history_json()
+}
+
+#[tauri::command]
+fn copy_notification_image(state: State<'_, AppState>, key: String) -> Result<(), String> {
+    state.notifications.copy_image_to_clipboard(&key)
+}
+
+#[tauri::command]
+fn open_notification_image(state: State<'_, AppState>, key: String) -> Result<(), String> {
+    let path = state.notifications.image_temp_path(&key)?;
+    open_local_path(path)
+}
+
+#[tauri::command]
 fn send_reverse_alert(
     state: State<'_, AppState>,
     title: String,
@@ -821,6 +847,11 @@ pub fn run() {
             update_notification_prefs,
             notification_action,
             notification_dismiss_all,
+            sync_notifications_from_phone,
+            clear_notification_history,
+            export_notification_history_json,
+            copy_notification_image,
+            open_notification_image,
             send_reverse_alert,
             request_sms_sync,
             send_sms,

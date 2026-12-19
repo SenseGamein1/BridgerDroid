@@ -288,6 +288,7 @@ enum NotificationOp {
   NOTIF_POSTED = 0;
   NOTIF_UPDATED = 1;
   NOTIF_REMOVED = 2;
+  NOTIF_SYNC_ALL = 3;
 }
 
 message NotificationActionButton {
@@ -309,6 +310,21 @@ message NotificationEvent {
   bytes app_icon_png = 10;
   bytes large_icon_png = 11;
   repeated NotificationActionButton actions = 12;
+  bytes small_icon_png = 13;
+  bytes big_picture_png = 14;
+  string category = 15;
+  int32 progress_max = 16;
+  int32 progress_current = 17;
+  bool progress_indeterminate = 18;
+  string channel_name = 19;
+  int64 post_time_ms = 20;
+  int32 priority = 21;
+  uint32 accent_color_argb = 22;
+  repeated string message_lines = 23;
+  bool is_group_summary = 24;
+  uint32 badge_count = 25;
+  bool is_clearable = 26;
+  bool is_silent = 27;
 }
 
 message NotificationAction {

@@ -99,10 +99,13 @@ class BridgeForegroundService : Service() {
             }
         }
         BridgeNotificationListener.onNotificationEvent = { event ->
-            if (moduleManager.isEnabled("notifications")) {
+            if (moduleManager.isEnabled("notifications") && session.state.value.connected) {
                 session.sendEnvelope(serviceScope) {
                     setNotificationEvent(event)
                 }
+                true
+            } else {
+                false
             }
         }
 

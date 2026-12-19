@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use super::{
     AudioEndpointDto, AudioMixerSnapshot, AudioSessionDto, FirewallStatus, MediaSnapshot,
-    PlatformBackend,
+    PlatformBackend, RichToastPayload, ToastActionCallback,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -388,28 +388,188 @@ impl PlatformBackend for WindowsBackend {
     }
 
     fn show_native_toast(&self, title: &str, body: &str) {
-        use windows::core::HSTRING;
-        use windows::Data::Xml::Dom::XmlDocument;
-        use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+        self.show_rich_toast(
+            RichToastPayload {
+                title: title.to_string(),
+                body: body.to_string(),
+                ..Default::default()
+            },
+            None,
+        );
+    }
 
-        // Ensure AUMID shortcut/registry exists for unpackaged Windows 11 notifications
+    fn show_rich_toast(&self, payload: RichToastPayload, on_action: Option<ToastActionCallback>) {
+        use windows::core::{Interface, HSTRING};
+        use windows::Data::Xml::Dom::XmlDocument;
+        use windows::Foundation::TypedEventHandler;
+        use windows::UI::Notifications::{
+            ToastActivatedEventArgs, ToastNotification, ToastNotificationManager,
+        };
+
         ensure_toast_aumid();
 
-        let safe_title = xml_escape(title);
-        let safe_body = xml_escape(body);
+        let mut visual_parts = String::new();
+        if let Some(logo) = &payload.app_logo_path {
+            let uri = path_to_file_uri(logo);
+            visual_parts.push_str(&format!(
+                "<image placement=\"appLogoOverride\" hint-crop=\"circle\" src=\"{}\"/>",
+                xml_escape(&uri)
+            ));
+        }
+        visual_parts.push_str(&format!(
+            "<text>{}</text>",
+            xml_escape(&payload.title)
+        ));
+        if !payload.body.is_empty() {
+            visual_parts.push_str(&format!(
+                "<text>{}</text>",
+                xml_escape(&payload.body)
+            ));
+        }
+        if !payload.attribution.is_empty() {
+            visual_parts.push_str(&format!(
+                "<text placement=\"attribution\">{}</text>",
+                xml_escape(&payload.attribution)
+            ));
+        }
+        if let Some(hero) = &payload.hero_image_path {
+            let uri = path_to_file_uri(hero);
+            visual_parts.push_str(&format!(
+                "<image placement=\"hero\" src=\"{}\"/>",
+                xml_escape(&uri)
+            ));
+        }
+        if payload.progress_indeterminate || payload.progress_value.is_some() {
+            let p_title = xml_escape(payload.progress_title.as_deref().unwrap_or("Progress"));
+            let p_val = if payload.progress_indeterminate {
+                "indeterminate".to_string()
+            } else {
+                format!("{:.2}", payload.progress_value.unwrap_or(0.0).clamp(0.0, 1.0))
+            };
+            let p_status = if payload.progress_indeterminate {
+                "In progress...".to_string()
+            } else {
+                format!("{}%", (payload.progress_value.unwrap_or(0.0).clamp(0.0, 1.0) * 100.0).round() as u32)
+            };
+            visual_parts.push_str(&format!(
+                "<progress title=\"{p_title}\" value=\"{p_val}\" status=\"{p_status}\"/>"
+            ));
+        }
+
+        let mut actions_xml = String::new();
+        let reply_act = payload.actions.iter().find(|a| a.supports_inline_reply);
+        if let Some(ra) = reply_act {
+            let args = xml_escape(&format!("reply\t{}\t{}", payload.notif_key, ra.action_key));
+            let label = xml_escape(&ra.title);
+            actions_xml.push_str(&format!(
+                "<input id=\"replyBox\" type=\"text\" placeHolderContent=\"Reply...\"/>\
+                 <action activationType=\"background\" arguments=\"{args}\" content=\"{label}\" hint-inputId=\"replyBox\"/>"
+            ));
+        }
+        for act in payload.actions.iter().filter(|a| !a.supports_inline_reply).take(3) {
+            let args = xml_escape(&format!("btn\t{}\t{}", payload.notif_key, act.action_key));
+            let label = xml_escape(&act.title);
+            actions_xml.push_str(&format!(
+                "<action activationType=\"background\" arguments=\"{args}\" content=\"{label}\"/>"
+            ));
+        }
+        if !payload.notif_key.is_empty() && actions_xml.is_empty() {
+            let open_args = xml_escape(&format!("btn\t{}\t__open__", payload.notif_key));
+            actions_xml.push_str(&format!(
+                "<action activationType=\"background\" arguments=\"{open_args}\" content=\"Open on Phone\"/>"
+            ));
+        }
+
+        let actions_block = if actions_xml.is_empty() {
+            String::new()
+        } else {
+            format!("<actions>{actions_xml}</actions>")
+        };
+        let audio_block = if payload.silent {
+            "<audio silent=\"true\"/>"
+        } else {
+            ""
+        };
+        let launch_args = xml_escape(&format!("open\t{}\t__open__", payload.notif_key));
         let xml = format!(
-            "<toast><visual><binding template=\"ToastGeneric\"><text>{safe_title}</text><text>{safe_body}</text></binding></visual></toast>"
+            "<toast launch=\"{launch_args}\"><visual><binding template=\"ToastGeneric\">{visual_parts}</binding></visual>{actions_block}{audio_block}</toast>"
         );
-        if let Ok(doc) = XmlDocument::new() {
-            if doc.LoadXml(&HSTRING::from(xml)).is_ok() {
-                if let Ok(toast) = ToastNotification::CreateToastNotification(&doc) {
-                    if let Ok(notifier) = ToastNotificationManager::CreateToastNotifierWithId(
-                        &HSTRING::from("io.birdgerdroid.desktop"),
-                    ) {
-                        let _ = notifier.Show(&toast);
+
+        let Ok(doc) = XmlDocument::new() else { return };
+        if doc.LoadXml(&HSTRING::from(xml)).is_err() {
+            return;
+        }
+        let Ok(toast) = ToastNotification::CreateToastNotification(&doc) else {
+            return;
+        };
+        if !payload.tag.is_empty() {
+            let _ = toast.SetTag(&HSTRING::from(&payload.tag));
+        }
+        if !payload.group.is_empty() {
+            let _ = toast.SetGroup(&HSTRING::from(&payload.group));
+        }
+        if let Some(cb) = on_action {
+            let handler = TypedEventHandler::<ToastNotification, windows::core::IInspectable>::new(
+                move |_sender, args_opt| {
+                    if let Some(insp) = args_opt {
+                        if let Ok(ta) = insp.cast::<ToastActivatedEventArgs>() {
+                            let arg_str = ta
+                                .Arguments()
+                                .map(|s| s.to_string_lossy())
+                                .unwrap_or_default();
+                            let mut parts = arg_str.splitn(3, '\t');
+                            let kind = parts.next().unwrap_or("");
+                            let key = parts.next().unwrap_or("").to_string();
+                            let act = parts.next().unwrap_or("").to_string();
+                            if !key.is_empty() && !act.is_empty() {
+                                let mut reply = String::new();
+                                if kind == "reply" {
+                                    if let Ok(user_in) = ta.UserInput() {
+                                        if let Ok(val) = user_in.Lookup(&HSTRING::from("replyBox")) {
+                                            if let Ok(pv) = val.cast::<windows::Foundation::IPropertyValue>() {
+                                                if let Ok(txt) = pv.GetString() {
+                                                    reply = txt.to_string_lossy();
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                cb(key, act, reply);
+                            }
+                        }
                     }
-                }
-            }
+                    Ok(())
+                },
+            );
+            let _ = toast.Activated(&handler);
+        }
+        if let Ok(notifier) = ToastNotificationManager::CreateToastNotifierWithId(
+            &HSTRING::from("io.birdgerdroid.desktop"),
+        ) {
+            let _ = notifier.Show(&toast);
+        }
+    }
+
+    fn remove_toast(&self, tag: &str, group: &str) {
+        use windows::core::HSTRING;
+        use windows::UI::Notifications::ToastNotificationManager;
+        if tag.is_empty() {
+            return;
+        }
+        if let Ok(hist) = ToastNotificationManager::History() {
+            let _ = hist.RemoveGroupedTagWithId(
+                &HSTRING::from(tag),
+                &HSTRING::from(group),
+                &HSTRING::from("io.birdgerdroid.desktop"),
+            );
+        }
+    }
+
+    fn clear_all_toasts(&self) {
+        use windows::core::HSTRING;
+        use windows::UI::Notifications::ToastNotificationManager;
+        if let Ok(hist) = ToastNotificationManager::History() {
+            let _ = hist.ClearWithId(&HSTRING::from("io.birdgerdroid.desktop"));
         }
     }
 
@@ -827,6 +987,15 @@ fn ensure_toast_aumid() {
             let _ = RegSetValueExW(hkey, w!("DisplayName"), 0, REG_SZ, Some(bytes));
             let _ = RegCloseKey(hkey);
         }
+    }
+}
+
+fn path_to_file_uri(path: &str) -> String {
+    let normalized = path.replace('\\', "/");
+    if normalized.starts_with('/') {
+        format!("file://{normalized}")
+    } else {
+        format!("file:///{normalized}")
     }
 }
 

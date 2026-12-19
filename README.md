@@ -43,9 +43,9 @@ A fast, open-source spiritual successor to Microsoft Phone Link — built with T
 | :---: | :---: |
 | ![Clipboard & OTP](docs/screenshots/desktop-clipboard.png) | ![Web ShareDrop](docs/screenshots/desktop-sharedrop.png) |
 
-| Material You Settings & Startup | Mirror & Virtual Camera (Protocol Ready) |
+| Material You Settings & Startup | Notification Rules, Quiet Hours & Privacy |
 | :---: | :---: |
-| ![Desktop Settings](docs/screenshots/desktop-settings.png) | ![Mirror & Cam](docs/screenshots/desktop-mirror.png) |
+| ![Desktop Settings](docs/screenshots/desktop-settings.png) | ![Notification Rules](docs/screenshots/desktop-notifications-rules.png) |
 
 ### Android (Material 3 · Edge-to-Edge · Low-End Optimized)
 
@@ -87,11 +87,12 @@ A fast, open-source spiritual successor to Microsoft Phone Link — built with T
   - Automatic USB ADB reverse tunneling (`127.0.0.1:53317`) verified at **4–5 ms round-trip latency**.
   - Mutual **TLS 1.3** with pinned **ECDSA P-256** SPKI fingerprints, 6-digit expiring pairing PINs & QR codes.
   - Always-on background across restarts (`HKCU\...\Run --minimized` tray auto-start on Windows; `BootReceiver` on `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` on Android).
-- **ALL Notifications (incl. Android System & One UI), Calls & SMS**
-  - Mirrors every notification — apps, `android`, `com.android.systemui`, Samsung One UI, and ongoing alerts — into Windows 11 Toasts & the unified Notification Hub (only BirdgerDroid's own service notification is skipped to prevent loops).
-  - Inline Quick Reply, custom action buttons, synced dismissal, DND sync, persistent blocklist + Mute button, Group by App, Copy text, and Search.
+- **ALL Notifications (incl. Android System & One UI), Images, Icons, Calls & SMS**
+  - Mirrors every notification — apps, `android`, `com.android.systemui`, Samsung One UI, and ongoing/silent alerts — with **real Android app icons, tinted status-bar small icon badges, `largeIcon` circular avatars, inline `BigPicture` WebP previews (with Lightbox + Copy/Open Image), `MessagingStyle` threads, progress bars, exact channel names, accent-color stripes, badge counts, and timestamps**.
+  - Rich **Windows 11 WinRT Toasts** with circular avatars/app logos, hero images, attribution text, progress bars, silent/Quiet Hours audio suppression, tag/group in-place replacement & synced removal, and live **inline Quick Reply** & action buttons.
+  - 4-subtab Notification Center (**Active** · **History** with JSON export · **Calls, SMS & Find Phone** · **Rules & Privacy**), app-icon quick-filter strip, Group by App, Search, **Open on Phone**, Privacy Mode (hide bodies in popups), Quiet Hours, DND sync, and **Blocked / Muted Toasts / Priority** per-app lists.
   - Incoming Call banner with Accept / Decline / Quick-SMS reply + **Auto-Pause PC Media** via Windows SMTC (auto-resumes on hangup).
-  - SMS sync & send hub, reverse PC→Phone alerts, Battery Full/Low alerts, Wi-Fi/storage telemetry, **Find / Ring My Phone** (overrides Silent/Vibrate via alarm stream), and remote Ringer Mode switcher.
+  - SMS sync & send hub, real reverse PC→Phone alerts, Battery Full/Low alerts, Wi-Fi/storage telemetry, **Find / Ring My Phone** (overrides Silent/Vibrate via alarm stream), and remote Ringer Mode switcher.
 - **Clipboard, History & OTP Auto-Type Bridge**
   - Two-way text & image clipboard sync with SHA-256 loop suppression, searchable/pinnable history, and **60s sensitive auto-expiry**.
   - Local Android OTP regex/context parser (SMS + Notifications) copies codes to Windows clipboard and enables global **`Ctrl+Shift+V`** Unicode auto-type (`SendInput`).
@@ -131,7 +132,7 @@ A fast, open-source spiritual successor to Microsoft Phone Link — built with T
 ## 3-Step Setup
 
 1. **Download from [Releases](https://github.com/SenseGamein1/BirdgerDroid/releases/latest):**
-   - Windows: `BirdgerDroid_1.0.0_x64-setup.exe` (automatically registers Private-LAN Windows Firewall rules for ports `53317` & `53318`).
+   - Windows: `BirdgerDroid_1.1.0_x64-setup.exe` (automatically registers Private-LAN Windows Firewall rules for ports `53317` & `53318`).
    - Android: `app-release.apk` (R8-minified, signed release build, Android 8.0+ / API 26–35).
    - Optional: `BirdgerDroid-ChromeExt.zip` (load unpacked in `chrome://extensions` with Developer Mode).
 2. **Install & Launch Both Apps:**

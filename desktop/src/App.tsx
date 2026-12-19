@@ -33,9 +33,9 @@ import {
   DockAudioTab,
   GalleryTab,
   MirrorInputsTab,
-  NotificationsTab,
   ShareDropFilesTab,
 } from "./components/SecondaryTabs";
+import { NotificationsTab } from "./components/NotificationsTab";
 import type {
   AppSettings,
   ClipboardHistoryItem,

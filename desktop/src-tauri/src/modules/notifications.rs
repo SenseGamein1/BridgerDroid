@@ -1,17 +1,22 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
+use chrono::Timelike;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::core::config::app_data_dir;
 use crate::core::diagnostics::DiagnosticsStore;
 use crate::core::session::SessionManager;
-use crate::platform::PlatformBackend;
+use crate::platform::{PlatformBackend, RichToastAction, RichToastPayload};
 use crate::proto::v1;
 
-const MAX_NOTIFICATIONS: usize = 200;
+const MAX_NOTIFICATIONS: usize = 250;
+const MAX_HISTORY: usize = 150;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NotificationActionDto {
@@ -29,10 +34,25 @@ pub struct NotificationRecordDto {
     pub text: String,
     pub sub_text: String,
     pub group_key: String,
+    pub category: String,
+    pub channel_name: String,
     pub is_ongoing: bool,
     pub is_system: bool,
+    pub is_silent: bool,
+    pub is_clearable: bool,
+    pub is_group_summary: bool,
+    pub badge_count: u32,
+    pub priority: i32,
+    pub accent_color_hex: Option<String>,
+    pub progress_max: i32,
+    pub progress_current: i32,
+    pub progress_indeterminate: bool,
+    pub message_lines: Vec<String>,
+    pub post_time_ms: i64,
     pub app_icon_data_url: Option<String>,
+    pub small_icon_data_url: Option<String>,
     pub large_icon_data_url: Option<String>,
+    pub big_picture_data_url: Option<String>,
     pub actions: Vec<NotificationActionDto>,
     pub updated_unix: i64,
 }
@@ -70,14 +90,24 @@ pub struct PhoneTelemetryDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NotificationPrefs {
     pub win_toasts_enabled: bool,
     pub mirror_system_notifications: bool,
     pub mirror_ongoing_notifications: bool,
+    pub mirror_silent_notifications: bool,
+    pub show_images_in_toasts: bool,
+    pub inline_reply_in_toasts: bool,
+    pub privacy_hide_body_in_toasts: bool,
+    pub quiet_hours_enabled: bool,
+    pub quiet_hours_start_hour: u32,
+    pub quiet_hours_end_hour: u32,
     pub dnd_enabled: bool,
     pub auto_pause_media_on_call: bool,
     pub battery_alerts_enabled: bool,
     pub blocked_packages: Vec<String>,
+    pub muted_toast_packages: Vec<String>,
+    pub priority_packages: Vec<String>,
 }
 
 impl Default for NotificationPrefs {
@@ -86,10 +116,19 @@ impl Default for NotificationPrefs {
             win_toasts_enabled: true,
             mirror_system_notifications: true,
             mirror_ongoing_notifications: true,
+            mirror_silent_notifications: true,
+            show_images_in_toasts: true,
+            inline_reply_in_toasts: true,
+            privacy_hide_body_in_toasts: false,
+            quiet_hours_enabled: false,
+            quiet_hours_start_hour: 23,
+            quiet_hours_end_hour: 7,
             dnd_enabled: false,
             auto_pause_media_on_call: true,
             battery_alerts_enabled: true,
             blocked_packages: Vec::new(),
+            muted_toast_packages: Vec::new(),
+            priority_packages: Vec::new(),
         }
     }
 }
@@ -97,6 +136,7 @@ impl Default for NotificationPrefs {
 #[derive(Debug, Clone, Serialize)]
 pub struct CommsSnapshotDto {
     pub notifications: Vec<NotificationRecordDto>,
+    pub history: Vec<NotificationRecordDto>,
     pub prefs: NotificationPrefs,
     pub active_call: Option<CallBannerDto>,
     pub sms_messages: Vec<SmsMessageDto>,
@@ -106,7 +146,11 @@ pub struct CommsSnapshotDto {
 
 struct NotifInner {
     items: VecDeque<NotificationRecordDto>,
-    icon_cache: HashMap<String, String>,
+    history: VecDeque<NotificationRecordDto>,
+    app_icon_cache: HashMap<String, String>,
+    app_icon_file_cache: HashMap<String, String>,
+    large_icon_cache: HashMap<String, (String, String)>, // key -> (data_url, temp_file_path)
+    big_pic_cache: HashMap<String, (String, String)>,    // key -> (data_url, temp_file_path)
     toast_dedupe: HashMap<String, Instant>,
     prefs: NotificationPrefs,
     active_call: Option<CallBannerDto>,
@@ -115,12 +159,15 @@ struct NotifInner {
     telemetry: Option<PhoneTelemetryDto>,
     last_battery_alert_pct: Option<u32>,
     blocked_set: HashSet<String>,
+    muted_toast_set: HashSet<String>,
+    priority_set: HashSet<String>,
 }
 
 pub struct NotificationsModule {
     session: Arc<SessionManager>,
     platform: Arc<dyn PlatformBackend>,
     diag: Arc<DiagnosticsStore>,
+    media_dir: PathBuf,
     inner: Arc<Mutex<NotifInner>>,
 }
 
@@ -130,18 +177,28 @@ impl NotificationsModule {
         platform: Arc<dyn PlatformBackend>,
         diag: Arc<DiagnosticsStore>,
     ) -> Arc<Self> {
-        let prefs: NotificationPrefs = std::fs::read_to_string(prefs_path())
+        let media_dir = std::env::temp_dir().join("BirdgerDroid").join("notif_media");
+        let _ = fs::create_dir_all(&media_dir);
+        let prefs: NotificationPrefs = fs::read_to_string(prefs_path())
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
         let blocked_set: HashSet<String> = prefs.blocked_packages.iter().cloned().collect();
+        let muted_toast_set: HashSet<String> = prefs.muted_toast_packages.iter().cloned().collect();
+        let priority_set: HashSet<String> = prefs.priority_packages.iter().cloned().collect();
+
         Arc::new(Self {
             session,
             platform,
             diag,
+            media_dir,
             inner: Arc::new(Mutex::new(NotifInner {
                 items: VecDeque::with_capacity(MAX_NOTIFICATIONS),
-                icon_cache: HashMap::new(),
+                history: VecDeque::with_capacity(MAX_HISTORY),
+                app_icon_cache: HashMap::new(),
+                app_icon_file_cache: HashMap::new(),
+                large_icon_cache: HashMap::new(),
+                big_pic_cache: HashMap::new(),
                 toast_dedupe: HashMap::new(),
                 prefs,
                 active_call: None,
@@ -150,6 +207,8 @@ impl NotificationsModule {
                 telemetry: None,
                 last_battery_alert_pct: None,
                 blocked_set,
+                muted_toast_set,
+                priority_set,
             })),
         })
     }
@@ -158,6 +217,7 @@ impl NotificationsModule {
         let g = self.inner.lock().expect("notif lock");
         CommsSnapshotDto {
             notifications: g.items.iter().cloned().collect(),
+            history: g.history.iter().cloned().collect(),
             prefs: g.prefs.clone(),
             active_call: g.active_call.clone(),
             sms_messages: g.sms_messages.clone(),
@@ -167,15 +227,19 @@ impl NotificationsModule {
     }
 
     pub fn update_prefs(&self, prefs: NotificationPrefs) {
-        let set: HashSet<String> = prefs.blocked_packages.iter().cloned().collect();
+        let blocked_set: HashSet<String> = prefs.blocked_packages.iter().cloned().collect();
+        let muted_toast_set: HashSet<String> = prefs.muted_toast_packages.iter().cloned().collect();
+        let priority_set: HashSet<String> = prefs.priority_packages.iter().cloned().collect();
         let dnd = prefs.dnd_enabled;
         if let Ok(json) = serde_json::to_string_pretty(&prefs) {
-            let _ = std::fs::write(prefs_path(), json);
+            let _ = fs::write(prefs_path(), json);
         }
         {
             let mut g = self.inner.lock().expect("notif lock");
             g.prefs = prefs;
-            g.blocked_set = set;
+            g.blocked_set = blocked_set;
+            g.muted_toast_set = muted_toast_set;
+            g.priority_set = priority_set;
         }
         let _ = self
             .session
@@ -184,10 +248,82 @@ impl NotificationsModule {
             }));
     }
 
-    pub fn reply_or_action(&self, key: String, action_key: String, reply_text: String) -> Result<(), String> {
+    pub fn request_sync_all(&self) -> Result<(), String> {
+        self.session
+            .send_payload_blocking(v1::envelope::Payload::NotificationEvent(
+                v1::NotificationEvent {
+                    key: String::new(),
+                    op: v1::NotificationOp::NotifSyncAll as i32,
+                    ..Default::default()
+                },
+            ))
+    }
+
+    pub fn clear_history(&self) {
+        self.inner.lock().expect("notif lock").history.clear();
+    }
+
+    pub fn export_history_json(&self) -> Result<String, String> {
+        let g = self.inner.lock().expect("notif lock");
+        let combined: Vec<&NotificationRecordDto> = g.items.iter().chain(g.history.iter()).collect();
+        serde_json::to_string_pretty(&combined).map_err(|e| format!("export: {e}"))
+    }
+
+    pub fn copy_image_to_clipboard(&self, key: &str) -> Result<(), String> {
+        let path = self.cached_image_path(key)?;
+        let img = image::open(&path).map_err(|e| format!("decode image: {e}"))?.to_rgba8();
+        let (w, h) = img.dimensions();
+        let mut cb = arboard::Clipboard::new().map_err(|e| format!("clipboard: {e}"))?;
+        cb.set_image(arboard::ImageData {
+            width: w as usize,
+            height: h as usize,
+            bytes: img.into_raw().into(),
+        })
+        .map_err(|e| format!("set_image: {e}"))?;
+        self.diag.info("Notif", "Copied notification image to Windows clipboard");
+        Ok(())
+    }
+
+    pub fn image_temp_path(&self, key: &str) -> Result<String, String> {
+        self.cached_image_path(key)
+    }
+
+    fn cached_image_path(&self, key: &str) -> Result<String, String> {
+        let g = self.inner.lock().expect("notif lock");
+        g.big_pic_cache
+            .get(key)
+            .map(|(_, p)| p.clone())
+            .or_else(|| g.large_icon_cache.get(key).map(|(_, p)| p.clone()))
+            .filter(|p| PathBuf::from(p).exists())
+            .ok_or_else(|| "No image cached for this notification".to_string())
+    }
+
+    pub fn reply_or_action(
+        &self,
+        key: String,
+        action_key: String,
+        reply_text: String,
+    ) -> Result<(), String> {
         if action_key == "__dismiss__" {
-            let mut g = self.inner.lock().expect("notif lock");
-            g.items.retain(|n| n.key != key);
+            let pkg_opt = {
+                let mut g = self.inner.lock().expect("notif lock");
+                let removed = g
+                    .items
+                    .iter()
+                    .find(|n| n.key == key)
+                    .cloned();
+                g.items.retain(|n| n.key != key);
+                if let Some(rec) = removed {
+                    let pkg = rec.package_name.clone();
+                    push_history(&mut g.history, rec);
+                    Some(pkg)
+                } else {
+                    None
+                }
+            };
+            if let Some(pkg) = pkg_opt {
+                self.platform.remove_toast(&toast_tag(&key), &toast_group(&pkg));
+            }
         }
         self.session
             .send_payload_blocking(v1::envelope::Payload::NotificationAction(
@@ -202,10 +338,14 @@ impl NotificationsModule {
     pub fn dismiss_all(&self) {
         let keys: Vec<String> = {
             let mut g = self.inner.lock().expect("notif lock");
-            let k = g.items.iter().map(|n| n.key.clone()).collect();
-            g.items.clear();
+            let k: Vec<String> = g.items.iter().map(|n| n.key.clone()).collect();
+            let drained: Vec<NotificationRecordDto> = g.items.drain(..).collect();
+            for rec in drained {
+                push_history(&mut g.history, rec);
+            }
             k
         };
+        self.platform.clear_all_toasts();
         for key in keys {
             let _ = self
                 .session
@@ -229,12 +369,8 @@ impl NotificationsModule {
                     app_name: "BirdgerDroid PC".to_string(),
                     title,
                     text,
-                    sub_text: String::new(),
                     group_key: "pc_alerts".to_string(),
-                    is_ongoing: false,
-                    app_icon_png: Vec::new(),
-                    large_icon_png: Vec::new(),
-                    actions: Vec::new(),
+                    ..Default::default()
                 },
             ))
     }
@@ -373,16 +509,41 @@ impl NotificationsModule {
         });
     }
 
-    fn handle_notification(&self, ev: v1::NotificationEvent) {
+    fn save_temp_media(&self, prefix: &str, id: &str, bytes: &[u8]) -> Option<String> {
+        let ext = detect_image_ext(bytes);
+        let file_name = format!("{prefix}_{}.{ext}", short_hash(id));
+        let path = self.media_dir.join(file_name);
+        if fs::write(&path, bytes).is_ok() {
+            Some(path.to_string_lossy().to_string())
+        } else {
+            None
+        }
+    }
+
+    fn handle_notification(self: &Arc<Self>, ev: v1::NotificationEvent) {
         let op = v1::NotificationOp::try_from(ev.op).unwrap_or(v1::NotificationOp::NotifPosted);
         if op == v1::NotificationOp::NotifRemoved {
-            let mut g = self.inner.lock().expect("notif lock");
-            g.items.retain(|n| n.key != ev.key);
+            let pkg_opt = {
+                let mut g = self.inner.lock().expect("notif lock");
+                let removed = g.items.iter().find(|n| n.key == ev.key).cloned();
+                g.items.retain(|n| n.key != ev.key);
+                g.large_icon_cache.remove(&ev.key);
+                g.big_pic_cache.remove(&ev.key);
+                removed.map(|rec| {
+                    let pkg = rec.package_name.clone();
+                    push_history(&mut g.history, rec);
+                    pkg
+                })
+            };
+            if let Some(pkg) = pkg_opt {
+                self.platform
+                    .remove_toast(&toast_tag(&ev.key), &toast_group(&pkg));
+            }
             return;
         }
 
         let is_system = is_android_system_package(&ev.package_name);
-        let (show_toast, allowed) = {
+        let toast_payload_opt = {
             let mut g = self.inner.lock().expect("notif lock");
             if g.blocked_set.contains(&ev.package_name) {
                 return;
@@ -393,26 +554,80 @@ impl NotificationsModule {
             if ev.is_ongoing && !g.prefs.mirror_ongoing_notifications {
                 return;
             }
+            if ev.is_silent && !g.prefs.mirror_silent_notifications {
+                return;
+            }
 
-            let app_icon = if !ev.app_icon_png.is_empty() {
-                let url = format!(
-                    "data:image/png;base64,{}",
-                    base64::engine::general_purpose::STANDARD.encode(&ev.app_icon_png)
-                );
-                g.icon_cache.insert(ev.package_name.clone(), url.clone());
-                Some(url)
+            // App launcher icon (cached per package)
+            let (app_icon, app_icon_path) = if !ev.app_icon_png.is_empty() {
+                let url = bytes_to_data_url(&ev.app_icon_png);
+                let path = self.save_temp_media("app", &ev.package_name, &ev.app_icon_png);
+                g.app_icon_cache.insert(ev.package_name.clone(), url.clone());
+                if let Some(p) = &path {
+                    g.app_icon_file_cache.insert(ev.package_name.clone(), p.clone());
+                }
+                (Some(url), path)
             } else {
-                g.icon_cache.get(&ev.package_name).cloned()
+                (
+                    g.app_icon_cache.get(&ev.package_name).cloned(),
+                    g.app_icon_file_cache.get(&ev.package_name).cloned(),
+                )
             };
 
-            let large_icon = if !ev.large_icon_png.is_empty() {
-                Some(format!(
-                    "data:image/png;base64,{}",
-                    base64::engine::general_purpose::STANDARD.encode(&ev.large_icon_png)
-                ))
+            let small_icon = if !ev.small_icon_png.is_empty() {
+                Some(bytes_to_data_url(&ev.small_icon_png))
             } else {
                 None
             };
+
+            // Large icon (avatar, album art, sender photo) — preserved across text-only updates
+            let (large_icon, large_icon_path) = if !ev.large_icon_png.is_empty() {
+                let url = bytes_to_data_url(&ev.large_icon_png);
+                let path = self
+                    .save_temp_media("lg", &ev.key, &ev.large_icon_png)
+                    .unwrap_or_default();
+                g.large_icon_cache
+                    .insert(ev.key.clone(), (url.clone(), path.clone()));
+                (Some(url), if path.is_empty() { None } else { Some(path) })
+            } else if let Some((url, path)) = g.large_icon_cache.get(&ev.key) {
+                (Some(url.clone()), if path.is_empty() { None } else { Some(path.clone()) })
+            } else {
+                (None, None)
+            };
+
+            // BigPicture image (WhatsApp photo, screenshot, news preview) — preserved across updates
+            let (big_pic, big_pic_path) = if !ev.big_picture_png.is_empty() {
+                let url = bytes_to_data_url(&ev.big_picture_png);
+                let path = self
+                    .save_temp_media("bp", &ev.key, &ev.big_picture_png)
+                    .unwrap_or_default();
+                g.big_pic_cache
+                    .insert(ev.key.clone(), (url.clone(), path.clone()));
+                (Some(url), if path.is_empty() { None } else { Some(path) })
+            } else if let Some((url, path)) = g.big_pic_cache.get(&ev.key) {
+                (Some(url.clone()), if path.is_empty() { None } else { Some(path.clone()) })
+            } else {
+                (None, None)
+            };
+
+            let accent_hex = if ev.accent_color_argb != 0 {
+                let r = (ev.accent_color_argb >> 16) & 0xFF;
+                let gr = (ev.accent_color_argb >> 8) & 0xFF;
+                let b = ev.accent_color_argb & 0xFF;
+                Some(format!("#{r:02x}{gr:02x}{b:02x}"))
+            } else {
+                None
+            };
+
+            let actions_dto: Vec<NotificationActionDto> = ev
+                .actions
+                .iter()
+                .map(|a| NotificationActionDto {
+                    action_key: a.action_key.clone(),
+                    title: a.title.clone(),
+                    supports_inline_reply: a.supports_inline_reply,
+                })
+                .collect();
 
             let dto = NotificationRecordDto {
                 key: ev.key.clone(),
@@ -426,30 +641,51 @@ impl NotificationsModule {
                 text: ev.text.clone(),
                 sub_text: ev.sub_text.clone(),
                 group_key: ev.group_key.clone(),
+                category: ev.category.clone(),
+                channel_name: ev.channel_name.clone(),
                 is_ongoing: ev.is_ongoing,
                 is_system,
+                is_silent: ev.is_silent,
+                is_clearable: ev.is_clearable,
+                is_group_summary: ev.is_group_summary,
+                badge_count: ev.badge_count,
+                priority: ev.priority,
+                accent_color_hex: accent_hex,
+                progress_max: ev.progress_max,
+                progress_current: ev.progress_current,
+                progress_indeterminate: ev.progress_indeterminate,
+                message_lines: ev.message_lines.clone(),
+                post_time_ms: if ev.post_time_ms > 0 {
+                    ev.post_time_ms
+                } else {
+                    chrono::Utc::now().timestamp_millis()
+                },
                 app_icon_data_url: app_icon,
+                small_icon_data_url: small_icon,
                 large_icon_data_url: large_icon,
-                actions: ev
-                    .actions
-                    .into_iter()
-                    .map(|a| NotificationActionDto {
-                        action_key: a.action_key,
-                        title: a.title,
-                        supports_inline_reply: a.supports_inline_reply,
-                    })
-                    .collect(),
+                big_picture_data_url: big_pic,
+                actions: actions_dto,
                 updated_unix: chrono::Utc::now().timestamp(),
             };
 
             let is_new = !g.items.iter().any(|n| n.key == dto.key);
             g.items.retain(|n| n.key != dto.key);
             if g.items.len() >= MAX_NOTIFICATIONS {
-                g.items.pop_back();
+                if let Some(old) = g.items.pop_back() {
+                    push_history(&mut g.history, old);
+                }
             }
-            g.items.push_front(dto);
+            g.items.push_front(dto.clone());
 
-            // Dedupe rapid progress-bar updates for Windows Toast popups (Hub always updates!)
+            let is_priority = g.priority_set.contains(&ev.package_name);
+            let is_muted_toast = g.muted_toast_set.contains(&ev.package_name);
+            let in_quiet = g.prefs.quiet_hours_enabled
+                && is_hour_in_quiet_window(
+                    chrono::Local::now().hour(),
+                    g.prefs.quiet_hours_start_hour,
+                    g.prefs.quiet_hours_end_hour,
+                );
+
             let dedupe_key = format!("{}|{}|{}", ev.key, ev.title, ev.text);
             let now = Instant::now();
             let recently_toasted = g
@@ -457,38 +693,121 @@ impl NotificationsModule {
                 .get(&dedupe_key)
                 .map(|t| now.duration_since(*t) < Duration::from_secs(4))
                 .unwrap_or(false);
+
             let fire_toast = g.prefs.win_toasts_enabled
-                && !g.prefs.dnd_enabled
+                && (!g.prefs.dnd_enabled || is_priority)
+                && !is_muted_toast
                 && !recently_toasted
                 && (is_new || !ev.is_ongoing);
+
             if fire_toast {
                 g.toast_dedupe.insert(dedupe_key, now);
-                if g.toast_dedupe.len() > 200 {
-                    g.toast_dedupe.retain(|_, v| now.duration_since(*v) < Duration::from_secs(30));
+                if g.toast_dedupe.len() > 250 {
+                    g.toast_dedupe
+                        .retain(|_, v| now.duration_since(*v) < Duration::from_secs(30));
                 }
+
+                let app_label = if ev.app_name.is_empty() {
+                    &ev.package_name
+                } else {
+                    &ev.app_name
+                };
+                let attribution = if is_system {
+                    if ev.channel_name.is_empty() {
+                        format!("Android System · {app_label}")
+                    } else {
+                        format!("Android System · {}", ev.channel_name)
+                    }
+                } else if ev.channel_name.is_empty() {
+                    app_label.to_string()
+                } else {
+                    format!("{app_label} · {}", ev.channel_name)
+                };
+
+                let title = if ev.title.is_empty() {
+                    app_label.to_string()
+                } else {
+                    ev.title.clone()
+                };
+                let raw_body = if !ev.message_lines.is_empty() {
+                    ev.message_lines.iter().rev().take(3).rev().cloned().collect::<Vec<_>>().join("\n")
+                } else if ev.text.is_empty() {
+                    ev.sub_text.clone()
+                } else {
+                    ev.text.clone()
+                };
+                let body = if g.prefs.privacy_hide_body_in_toasts && !is_priority {
+                    "New notification (content hidden by Privacy Mode)".to_string()
+                } else {
+                    raw_body
+                };
+
+                let progress_value = if ev.progress_max > 0 {
+                    Some(ev.progress_current as f32 / ev.progress_max as f32)
+                } else {
+                    None
+                };
+                let toast_actions = if g.prefs.inline_reply_in_toasts {
+                    ev.actions
+                        .into_iter()
+                        .map(|a| RichToastAction {
+                            action_key: a.action_key,
+                            title: a.title,
+                            supports_inline_reply: a.supports_inline_reply,
+                        })
+                        .collect()
+                } else {
+                    ev.actions
+                        .into_iter()
+                        .filter(|a| !a.supports_inline_reply)
+                        .map(|a| RichToastAction {
+                            action_key: a.action_key,
+                            title: a.title,
+                            supports_inline_reply: false,
+                        })
+                        .collect()
+                };
+
+                Some(RichToastPayload {
+                    notif_key: ev.key.clone(),
+                    tag: toast_tag(&ev.key),
+                    group: toast_group(&ev.package_name),
+                    attribution,
+                    title,
+                    body,
+                    app_logo_path: large_icon_path.or(app_icon_path),
+                    hero_image_path: if g.prefs.show_images_in_toasts && !g.prefs.privacy_hide_body_in_toasts {
+                        big_pic_path
+                    } else {
+                        None
+                    },
+                    silent: ev.is_silent || ev.is_ongoing || (in_quiet && !is_priority),
+                    progress_title: if progress_value.is_some() || ev.progress_indeterminate {
+                        Some(if ev.sub_text.is_empty() {
+                            app_label.to_string()
+                        } else {
+                            ev.sub_text.clone()
+                        })
+                    } else {
+                        None
+                    },
+                    progress_value,
+                    progress_indeterminate: ev.progress_indeterminate,
+                    actions: toast_actions,
+                })
+            } else {
+                None
             }
-            (fire_toast, true)
         };
 
-        if allowed && show_toast {
-            let label = if ev.app_name.is_empty() {
-                &ev.package_name
-            } else {
-                &ev.app_name
-            };
-            let title = if ev.title.is_empty() {
-                label.to_string()
-            } else if is_system {
-                format!("[System] {} — {}", label, ev.title)
-            } else {
-                format!("{} — {}", label, ev.title)
-            };
-            let body = if ev.text.is_empty() {
-                ev.sub_text.clone()
-            } else {
-                ev.text.clone()
-            };
-            self.platform.show_native_toast(&title, &body);
+        if let Some(payload) = toast_payload_opt {
+            let me = Arc::clone(self);
+            let cb = Arc::new(move |key: String, action_key: String, reply_text: String| {
+                if let Err(e) = me.reply_or_action(key, action_key, reply_text) {
+                    me.diag.warn("NotifToast", format!("Toast action failed: {e}"));
+                }
+            });
+            self.platform.show_rich_toast(payload, Some(cb));
         }
     }
 
@@ -602,8 +921,63 @@ impl NotificationsModule {
     }
 }
 
-fn prefs_path() -> std::path::PathBuf {
+fn push_history(history: &mut VecDeque<NotificationRecordDto>, rec: NotificationRecordDto) {
+    history.retain(|h| h.key != rec.key);
+    if history.len() >= MAX_HISTORY {
+        history.pop_back();
+    }
+    history.push_front(rec);
+}
+
+fn prefs_path() -> PathBuf {
     app_data_dir().join("notification_prefs.json")
+}
+
+fn short_hash(s: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(s.as_bytes());
+    hex::encode(h.finalize())[..12].to_string()
+}
+
+fn toast_tag(key: &str) -> String {
+    short_hash(key)
+}
+
+fn toast_group(pkg: &str) -> String {
+    format!("bd_{}", short_hash(pkg))
+}
+
+fn detect_image_ext(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"RIFF") && bytes.len() >= 12 && &bytes[8..12] == b"WEBP" {
+        "webp"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "jpg"
+    } else {
+        "png"
+    }
+}
+
+fn bytes_to_data_url(bytes: &[u8]) -> String {
+    let mime = match detect_image_ext(bytes) {
+        "webp" => "image/webp",
+        "jpg" => "image/jpeg",
+        _ => "image/png",
+    };
+    format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
+
+pub fn is_hour_in_quiet_window(hour: u32, start: u32, end: u32) -> bool {
+    if start == end {
+        return false;
+    }
+    if start < end {
+        hour >= start && hour < end
+    } else {
+        hour >= start || hour < end
+    }
 }
 
 pub fn is_android_system_package(pkg: &str) -> bool {
@@ -626,5 +1000,16 @@ mod tests {
         assert!(is_android_system_package("com.android.systemui"));
         assert!(is_android_system_package("com.samsung.android.app.smartcapture"));
         assert!(!is_android_system_package("com.whatsapp"));
+    }
+
+    #[test]
+    fn detects_image_mime_and_quiet_hours() {
+        assert_eq!(detect_image_ext(b"RIFF\x00\x00\x00\x00WEBP"), "webp");
+        assert_eq!(detect_image_ext(&[0xFF, 0xD8, 0xFF, 0xE0]), "jpg");
+        assert_eq!(detect_image_ext(&[0x89, 0x50, 0x4E, 0x47]), "png");
+        assert!(is_hour_in_quiet_window(23, 23, 7));
+        assert!(is_hour_in_quiet_window(3, 23, 7));
+        assert!(!is_hour_in_quiet_window(12, 23, 7));
+        assert!(is_hour_in_quiet_window(14, 13, 17));
     }
 }

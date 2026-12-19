@@ -222,10 +222,25 @@ export interface NotificationRecordDto {
   text: string;
   sub_text: string;
   group_key: string;
+  category: string;
+  channel_name: string;
   is_ongoing: boolean;
   is_system: boolean;
+  is_silent: boolean;
+  is_clearable: boolean;
+  is_group_summary: boolean;
+  badge_count: number;
+  priority: number;
+  accent_color_hex: string | null;
+  progress_max: number;
+  progress_current: number;
+  progress_indeterminate: boolean;
+  message_lines: string[];
+  post_time_ms: number;
   app_icon_data_url: string | null;
+  small_icon_data_url: string | null;
   large_icon_data_url: string | null;
+  big_picture_data_url: string | null;
   actions: NotificationActionDto[];
   updated_unix: number;
 }
@@ -234,10 +249,19 @@ export interface NotificationPrefs {
   win_toasts_enabled: boolean;
   mirror_system_notifications: boolean;
   mirror_ongoing_notifications: boolean;
+  mirror_silent_notifications: boolean;
+  show_images_in_toasts: boolean;
+  inline_reply_in_toasts: boolean;
+  privacy_hide_body_in_toasts: boolean;
+  quiet_hours_enabled: boolean;
+  quiet_hours_start_hour: number;
+  quiet_hours_end_hour: number;
   dnd_enabled: boolean;
   auto_pause_media_on_call: boolean;
   battery_alerts_enabled: boolean;
   blocked_packages: string[];
+  muted_toast_packages: string[];
+  priority_packages: string[];
 }
 
 export interface CallBannerDto {
@@ -279,6 +303,7 @@ export interface MediaSnapshot {
 
 export interface CommsSnapshotDto {
   notifications: NotificationRecordDto[];
+  history: NotificationRecordDto[];
   prefs: NotificationPrefs;
   active_call: CallBannerDto | null;
   sms_messages: SmsMessageDto[];

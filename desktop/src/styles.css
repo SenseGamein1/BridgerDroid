@@ -200,20 +200,127 @@ body,
 }
 
 .m3-notif-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
   flex-shrink: 0;
   background: var(--md-surface-highest);
+  display: grid;
+  place-items: center;
+  overflow: visible;
+}
+
+.m3-notif-icon > img.m3-notif-main-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 13px;
+  object-fit: cover;
+  display: block;
+}
+
+.m3-notif-icon > img.m3-notif-main-img.circle {
+  border-radius: 50%;
+}
+
+.m3-notif-sub-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--md-surface);
+  border: 2px solid var(--md-surface-high);
   display: grid;
   place-items: center;
   overflow: hidden;
 }
 
-.m3-notif-icon img {
+.m3-notif-sub-badge img {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
+.m3-notif-bigpic {
   width: 100%;
+  max-height: 260px;
+  object-fit: contain;
+  background: color-mix(in srgb, var(--md-bg) 85%, transparent);
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--md-outline) 35%, transparent);
+  cursor: zoom-in;
+  display: block;
+}
+
+.m3-notif-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-outline) 35%, transparent);
+  overflow: hidden;
+}
+
+.m3-notif-progress > div {
   height: 100%;
+  border-radius: 999px;
+  background: var(--md-primary);
+  transition: width 220ms ease;
+}
+
+.m3-notif-progress.indeterminate > div {
+  width: 40%;
+  animation: m3Pulse 1.4s ease-in-out infinite;
+}
+
+.m3-notif-app-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.m3-notif-app-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px 5px 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--md-outline) 50%, transparent);
+  background: var(--md-surface-high);
+  color: var(--md-text);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.m3-notif-app-pill.active {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  border-color: transparent;
+}
+
+.m3-notif-app-pill img {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
   object-fit: cover;
+}
+
+.m3-notif-threads {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--md-bg) 70%, transparent);
+  font-size: 12.5px;
+}
+
+.m3-subtabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .m3-dock-grid {

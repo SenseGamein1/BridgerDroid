@@ -2,7 +2,12 @@ package io.birdgerdroid.app.modules
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationChannel
 import android.app.NotificationManager
+import androidx.core.app.NotificationCompat
+import io.birdgerdroid.app.R
+import io.birdgerdroid.app.proto.NotificationEvent
+import io.birdgerdroid.app.proto.NotificationOp
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -65,6 +70,7 @@ class CommsModule(
     private var activeRingtone: Ringtone? = null
     private var prevAlarmVol: Int = -1
     private var phoneStateReceiver: BroadcastReceiver? = null
+    private var lastIncomingNumber: String = ""
 
     private val _pcMedia = MutableStateFlow(PcMediaInfo())
     val pcMedia: StateFlow<PcMediaInfo> = _pcMedia.asStateFlow()
@@ -80,6 +86,9 @@ class CommsModule(
                 when {
                     env.hasNotificationAction() -> {
                         BridgeNotificationListener.instance?.handleActionFromPc(env.notificationAction)
+                    }
+                    env.hasNotificationEvent() -> {
+                        handleReverseNotification(env.notificationEvent)
                     }
                     env.hasDndSync() -> {
                         applyDnd(env.dndSync.enabled)
@@ -102,12 +111,12 @@ class CommsModule(
             }
         }
 
-        // Send all active notifications (including Android System!) whenever a PC connects
+        // Send all active notifications (including Android System + fresh icons!) whenever a PC connects
         scope.launch(Dispatchers.IO) {
             session.state.collectLatest { st ->
                 if (st.connected) {
                     delay(600L)
-                    BridgeNotificationListener.instance?.syncAllActiveNotifications()
+                    BridgeNotificationListener.instance?.syncAllActiveNotifications(resetIcons = true)
                     pushTelemetry(scope)
                 }
             }
@@ -329,9 +338,60 @@ class CommsModule(
                         telecom.endCall()
                     }
                 }
+                CallAction.CALL_QUICK_SMS -> {
+                    val target = lastIncomingNumber
+                    if (target.isNotBlank() && cmd.quickSmsText.isNotBlank()) {
+                        sendSms(
+                            SmsSendRequest.newBuilder()
+                                .setAddress(target)
+                                .setBody(cmd.quickSmsText)
+                                .build()
+                        )
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.ANSWER_PHONE_CALLS)
+                        == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        @Suppress("DEPRECATION")
+                        telecom.endCall()
+                    }
+                }
                 else -> {}
             }
         }
+    }
+
+    private fun handleReverseNotification(ev: NotificationEvent) {
+        if (ev.op == NotificationOp.NOTIF_SYNC_ALL) {
+            BridgeNotificationListener.instance?.syncAllActiveNotifications(resetIcons = true)
+            DiagnosticsLog.info("NotifListener", "Re-syncing all active notifications & icons to PC")
+            return
+        }
+        if (ev.op != NotificationOp.NOTIF_POSTED) return
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channelId = "birdgerdroid_pc_alerts"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        channelId,
+                        "PC Alerts & Reverse Notifications",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "Alerts pushed from BirdgerDroid Desktop"
+                    }
+                )
+            }
+            val notif = NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_stat_bridge)
+                .setContentTitle(ev.title.ifBlank { "BirdgerDroid PC" })
+                .setContentText(ev.text)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .build()
+            nm.notify((System.currentTimeMillis() and 0x7FFF_FFFF).toInt(), notif)
+            DiagnosticsLog.info("Notif", "Displayed reverse PC alert '${ev.title}'")
+        }.onFailure { DiagnosticsLog.warn("Notif", "Reverse alert failed: ${it.message}") }
     }
 
     private fun registerPhoneStateReceiver(scope: CoroutineScope) {
@@ -341,6 +401,7 @@ class CommsModule(
                 val stateStr = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
                 @Suppress("DEPRECATION")
                 val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER).orEmpty()
+                if (number.isNotBlank()) lastIncomingNumber = number
                 val status = when (stateStr) {
                     TelephonyManager.EXTRA_STATE_RINGING -> CallStatus.CALL_RINGING
                     TelephonyManager.EXTRA_STATE_OFFHOOK -> CallStatus.CALL_OFFHOOK
