@@ -8,6 +8,8 @@ import {
   Heart,
   Image as ImageIcon,
   Link2,
+  Mic,
+  MicOff,
   MonitorSmartphone,
   Pause,
   Play,
@@ -36,6 +38,7 @@ import type {
 } from "../types";
 
 type NotifyFn = (kind: "info" | "warn" | "err", text: string) => void;
+type NotifyUndoFn = (text: string, undo: () => void) => void;
 
 const TILE_COLORS = ["#4F5DE8", "#0284C7", "#0D9488", "#16A34A", "#D97706", "#DC2626", "#7C3AED", "#334155"];
 
@@ -315,6 +318,10 @@ export function ShareDropFilesTab({
   const [dlDir, setDlDir] = useState(defaultDlDir);
   const [snip, setSnip] = useState("");
 
+  useEffect(() => {
+    if (defaultDlDir && !dlDir) setDlDir(defaultDlDir);
+  }, [defaultDlDir, dlDir]);
+
   const load = () => {
     invoke<ShareDropStatus>("get_sharedrop_status").then(setSd).catch(() => {});
     invoke<TransferItemDto[]>("get_transfers").then(setTransfers).catch(() => {});
@@ -512,6 +519,23 @@ export function ShareDropFilesTab({
             <input value={dlDir} onChange={(e) => setDlDir(e.target.value)} />
           </div>
           <button
+            className="m3-btn tonal"
+            style={{ alignSelf: "flex-end" }}
+            onClick={() =>
+              invoke<string | null>("pick_download_folder")
+                .then((picked) => {
+                  if (!picked) return;
+                  setDlDir(picked);
+                  return invoke("set_download_dir", { path: picked }).then(() =>
+                    notify("info", `Download folder set to ${picked}`)
+                  );
+                })
+                .catch((e) => notify("err", String(e)))
+            }
+          >
+            <FolderOpen size={14} /> Browse Folder…
+          </button>
+          <button
             className="m3-btn outlined"
             style={{ alignSelf: "flex-end" }}
             onClick={() =>
@@ -586,7 +610,13 @@ export function ShareDropFilesTab({
   );
 }
 
-export function DockAudioTab({ notify }: { notify: NotifyFn }) {
+export function DockAudioTab({
+  notify,
+  notifyUndo,
+}: {
+  notify: NotifyFn;
+  notifyUndo?: NotifyUndoFn;
+}) {
   const [snap, setSnap] = useState<PeripheralsSnapshotDto | null>(null);
   const [selectedPageIdx, setSelectedPageIdx] = useState(0);
   const [newTileLabel, setNewTileLabel] = useState("");
@@ -597,6 +627,9 @@ export function DockAudioTab({ notify }: { notify: NotifyFn }) {
   const [newPageProc, setNewPageProc] = useState("");
   const [newCmdLabel, setNewCmdLabel] = useState("");
   const [newCmdLine, setNewCmdLine] = useState("");
+  const [micSampleRate, setMicSampleRate] = useState<16000 | 48000>(48000);
+  const [micGain, setMicGain] = useState(1.2);
+  const [micMuted, setMicMuted] = useState(false);
 
   const load = () => {
     invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot").then(setSnap).catch(() => {});
@@ -604,9 +637,18 @@ export function DockAudioTab({ notify }: { notify: NotifyFn }) {
 
   useEffect(() => {
     load();
-    const t = window.setInterval(load, 2000);
+    const t = window.setInterval(load, snap?.mic.active ? 350 : 2000);
     return () => window.clearInterval(t);
-  }, []);
+  }, [snap?.mic.active]);
+
+  const sendMicControl = (start: boolean, rate = micSampleRate, gain = micGain, mute = micMuted) => {
+    invoke("control_phone_mic", { start, sampleRate: rate, gain, mute })
+      .then(() => {
+        notify("info", start ? `Phone Mic streaming at ${rate / 1000} kHz (zero camera).` : "Stopped Phone Mic.");
+        load();
+      })
+      .catch((e) => notify("warn", String(e)));
+  };
 
   const saveDock = (next: DockConfig, msg: string) => {
     invoke("save_dock_config", { config: next })
@@ -754,6 +796,105 @@ export function DockAudioTab({ notify }: { notify: NotifyFn }) {
       </div>
 
       <div className="m3-card">
+        <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+          <h2 className="m3-title">
+            {micMuted ? <MicOff size={17} /> : <Mic size={17} />} Dedicated Phone Mic-Only Stream
+          </h2>
+          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+            {snap?.mic.virtual_cable_name && (
+              <span className="m3-assist-chip connected" title="Detected virtual audio cable">
+                Cable: {snap.mic.virtual_cable_name}
+              </span>
+            )}
+            <span className={`m3-assist-chip ${snap?.mic.active ? "connected" : ""}`}>
+              {snap?.mic.active
+                ? `Live · ${(snap.mic.sample_rate_hz / 1000).toFixed(0)} kHz · ${snap.mic.packets_received} pkts`
+                : "Idle (Zero Camera)"}
+            </span>
+          </div>
+        </div>
+        <div className="m3-muted">
+          Streams pure mono PCM16 microphone audio from your phone without opening the camera.
+          Enable Monitor/Playback to hear it live or route it to a Virtual Audio Cable (VB-Cable / VoiceMeeter) as a PC mic.
+        </div>
+        <div className="m3-vu-track">
+          <div className="m3-vu-fill" style={{ width: `${snap?.mic.active ? snap.mic.vu_level_pct : 0}%` }} />
+        </div>
+        <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+          <button
+            className={`m3-btn ${snap?.mic.active ? "danger" : ""}`}
+            onClick={() => sendMicControl(!snap?.mic.active)}
+          >
+            {snap?.mic.active ? <MicOff size={14} /> : <Mic size={14} />}
+            {snap?.mic.active ? "Stop Mic" : "Start Mic-Only"}
+          </button>
+          <button
+            className={`m3-swatch ${micMuted ? "active" : ""}`}
+            onClick={() => {
+              const next = !micMuted;
+              setMicMuted(next);
+              if (snap?.mic.active) sendMicControl(true, micSampleRate, micGain, next);
+            }}
+          >
+            {micMuted ? "Muted" : "Mute Mic"}
+          </button>
+          <button
+            className={`m3-swatch ${snap?.mic.monitor_enabled ? "active" : ""}`}
+            onClick={() =>
+              invoke("set_mic_monitor", { enabled: !snap?.mic.monitor_enabled }).then(() => {
+                notify(
+                  "info",
+                  !snap?.mic.monitor_enabled
+                    ? "Playing Phone Mic on default PC audio output."
+                    : "Stopped local Phone Mic playback."
+                );
+                load();
+              })
+            }
+          >
+            Monitor on PC Output: {snap?.mic.monitor_enabled ? "ON" : "OFF"}
+          </button>
+          {([16000, 48000] as const).map((sr) => (
+            <button
+              key={sr}
+              className={`m3-swatch ${micSampleRate === sr ? "active" : ""}`}
+              onClick={() => {
+                setMicSampleRate(sr);
+                if (snap?.mic.active) sendMicControl(true, sr, micGain, micMuted);
+              }}
+            >
+              {sr / 1000} kHz
+            </button>
+          ))}
+        </div>
+        <div className="m3-row" style={{ padding: 0 }}>
+          <span className="m3-muted" style={{ minWidth: 110 }}>
+            Mic Gain: <strong>{micGain.toFixed(1)}×</strong>
+          </span>
+          <input
+            type="range"
+            min={0.4}
+            max={3.5}
+            step={0.1}
+            className="m3-range"
+            value={micGain}
+            onChange={(e) => {
+              const g = Number(e.target.value);
+              setMicGain(g);
+              if (snap?.mic.active) {
+                invoke("control_phone_mic", {
+                  start: true,
+                  sampleRate: micSampleRate,
+                  gain: g,
+                  mute: micMuted,
+                }).catch(() => {});
+              }
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="m3-card">
         <div className="m3-card-head">
           <h2 className="m3-title">Custom PC Dock Builder (Synced to Phone)</h2>
           <div className="m3-chips" style={{ flexWrap: "wrap" }}>
@@ -782,7 +923,7 @@ export function DockAudioTab({ notify }: { notify: NotifyFn }) {
             </button>
           </div>
         </div>
-        <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+        <div className="m3-chips" style={{ flexWrap: "wrap", alignItems: "center" }}>
           {(snap?.dock.pages ?? []).map((p, i) => (
             <button
               key={p.id}
@@ -793,6 +934,31 @@ export function DockAudioTab({ notify }: { notify: NotifyFn }) {
               {p.match_process ? ` (${p.match_process})` : ""}
             </button>
           ))}
+          {snap && page && snap.dock.pages.length > 1 && (
+            <button
+              className="m3-btn text"
+              title="Delete current deck page"
+              onClick={() => {
+                const prevDock = snap.dock;
+                const nextPages = snap.dock.pages.filter((p) => p.id !== page.id);
+                invoke("save_dock_config", { config: { ...snap.dock, pages: nextPages } })
+                  .then(() => {
+                    setSelectedPageIdx(0);
+                    load();
+                    if (notifyUndo) {
+                      notifyUndo(`Deleted page '${page.name}'`, () =>
+                        saveDock(prevDock, `Restored page '${page.name}'.`)
+                      );
+                    } else {
+                      notify("info", `Deleted page '${page.name}'.`);
+                    }
+                  })
+                  .catch((e) => notify("warn", String(e)));
+              }}
+            >
+              <Trash2 size={13} /> Delete Page
+            </button>
+          )}
         </div>
         <div className="m3-dock-grid">
           {(page?.tiles ?? []).map((t) => (
@@ -807,10 +973,22 @@ export function DockAudioTab({ notify }: { notify: NotifyFn }) {
                 title="Delete tile"
                 onClick={() => {
                   if (!snap || !page) return;
+                  const prevDock = snap.dock;
                   const pages = snap.dock.pages.map((p) =>
                     p.id === page.id ? { ...p, tiles: p.tiles.filter((x) => x.id !== t.id) } : p
                   );
-                  saveDock({ ...snap.dock, pages }, `Removed tile '${t.label}'.`);
+                  invoke("save_dock_config", { config: { ...snap.dock, pages } })
+                    .then(() => {
+                      load();
+                      if (notifyUndo) {
+                        notifyUndo(`Removed tile '${t.label}'`, () =>
+                          saveDock(prevDock, `Restored tile '${t.label}'.`)
+                        );
+                      } else {
+                        notify("info", `Removed tile '${t.label}'.`);
+                      }
+                    })
+                    .catch((e) => notify("warn", String(e)));
                 }}
               >
                 <Trash2 size={13} />
@@ -1003,13 +1181,24 @@ export function DockAudioTab({ notify }: { notify: NotifyFn }) {
                 className="m3-btn text"
                 onClick={() => {
                   if (!snap) return;
-                  saveDock(
-                    {
+                  const prevDock = snap.dock;
+                  invoke("save_dock_config", {
+                    config: {
                       ...snap.dock,
                       whitelisted_commands: snap.dock.whitelisted_commands.filter((c) => c.id !== cmd.id),
                     },
-                    `Removed command '${cmd.label}'.`
-                  );
+                  })
+                    .then(() => {
+                      load();
+                      if (notifyUndo) {
+                        notifyUndo(`Removed command '${cmd.label}'`, () =>
+                          saveDock(prevDock, `Restored command '${cmd.label}'.`)
+                        );
+                      } else {
+                        notify("info", `Removed command '${cmd.label}'.`);
+                      }
+                    })
+                    .catch((e) => notify("warn", String(e)));
                 }}
               >
                 <Trash2 size={14} />
@@ -1119,8 +1308,8 @@ export function MirrorInputsTab({ notify }: { notify: NotifyFn }) {
         <div className="m3-muted">
           Protocol signaling &amp; quality presets are live; hardware{" "}
           <code>MediaProjection</code> H.264 capture on Android and WebCodecs{" "}
-          <code>VideoDecoder</code> rendering on Windows are scheduled for the next milestone
-          release (v1.1). Presets tune target bitrate, resolution cap, and FPS.
+          <code>VideoDecoder</code> rendering on Windows are scheduled for an upcoming milestone
+          release. Presets tune target bitrate, resolution cap, and FPS.
         </div>
         <div className="m3-chips" style={{ flexWrap: "wrap" }}>
           {(["light", "balanced", "crisp"] as const).map((p) => (
@@ -1196,8 +1385,9 @@ export function MirrorInputsTab({ notify }: { notify: NotifyFn }) {
         </div>
         <div className="m3-muted">
           The Windows 11 <code>MFCreateVirtualCamera</code> COM DLL lives in{" "}
-          <code>windows-vcam/</code> (placeholder). On Android 14+ you can also use built-in USB
-          Webcam mode over cable right alongside BirdgerDroid.
+          <code>windows-vcam/</code> (placeholder). For <strong>Mic-Only streaming</strong> (zero camera),
+          use the live <strong>Phone Mic-Only Stream</strong> card in <strong>PC Dock &amp; Audio</strong>.
+          On Android 14+ you can also use built-in USB Webcam mode over cable alongside BirdgerDroid.
         </div>
         <div className="m3-chips" style={{ flexWrap: "wrap" }}>
           {(["front", "rear", "ultrawide"] as const).map((l) => (

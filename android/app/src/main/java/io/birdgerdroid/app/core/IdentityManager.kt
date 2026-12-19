@@ -173,9 +173,11 @@ class IdentityManager(private val filesDir: File) {
                             "Pinned fingerprint mismatch: expected $expectedFingerprint, got $actualFp"
                         )
                     }
-                } else if (!isTrustedFingerprint(actualFp) && trustedPeers.isNotEmpty()) {
-                    // During PIN-only manual pairing without known fp, server identity is verified
-                    // via Hello/HelloAck secret; once paired, subsequent connects require pinned fp.
+                } else if (trustedPeers.isNotEmpty() && !isTrustedFingerprint(actualFp)) {
+                    // Reject untrusted LAN servers during background reconnect; explicit PIN pairing sets a pin window.
+                    throw java.security.cert.CertificateException(
+                        "Untrusted server certificate ($actualFp); pair with the 6-digit PIN or QR code first."
+                    )
                 }
             }
 

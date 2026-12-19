@@ -199,8 +199,34 @@ fn toggle_clipboard_pin(state: State<'_, AppState>, id: String) {
 }
 
 #[tauri::command]
-fn delete_clipboard_item(state: State<'_, AppState>, id: String) {
-    state.clipboard.delete_item(&id);
+fn delete_clipboard_item(state: State<'_, AppState>, id: String) -> Option<ClipboardHistoryItem> {
+    state.clipboard.delete_item(&id)
+}
+
+#[tauri::command]
+fn restore_clipboard_item(state: State<'_, AppState>, item: ClipboardHistoryItem) {
+    state.clipboard.restore_item(item);
+}
+
+#[tauri::command]
+fn pick_download_folder(state: State<'_, AppState>) -> Option<String> {
+    state.platform.pick_folder_dialog()
+}
+
+#[tauri::command]
+fn control_phone_mic(
+    state: State<'_, AppState>,
+    start: bool,
+    sample_rate: u32,
+    gain: f32,
+    mute: bool,
+) -> Result<(), String> {
+    state.dock.control_mic(start, sample_rate, gain, mute)
+}
+
+#[tauri::command]
+fn set_mic_monitor(state: State<'_, AppState>, enabled: bool) {
+    state.dock.set_mic_monitor(enabled);
 }
 
 #[tauri::command]
@@ -819,6 +845,10 @@ pub fn run() {
             copy_clipboard_item,
             toggle_clipboard_pin,
             delete_clipboard_item,
+            restore_clipboard_item,
+            pick_download_folder,
+            control_phone_mic,
+            set_mic_monitor,
             clear_clipboard_unpinned,
             dismiss_latest_otp,
             auto_type_otp,

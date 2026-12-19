@@ -96,7 +96,9 @@ pub struct NotificationPrefs {
     pub mirror_system_notifications: bool,
     pub mirror_ongoing_notifications: bool,
     pub mirror_silent_notifications: bool,
+    pub filter_input_method_notifications: bool,
     pub show_images_in_toasts: bool,
+    pub show_big_picture_in_hub: bool,
     pub inline_reply_in_toasts: bool,
     pub privacy_hide_body_in_toasts: bool,
     pub quiet_hours_enabled: bool,
@@ -104,7 +106,9 @@ pub struct NotificationPrefs {
     pub quiet_hours_end_hour: u32,
     pub dnd_enabled: bool,
     pub auto_pause_media_on_call: bool,
+    pub auto_resume_media_after_call: bool,
     pub battery_alerts_enabled: bool,
+    pub noise_keywords: Vec<String>,
     pub blocked_packages: Vec<String>,
     pub muted_toast_packages: Vec<String>,
     pub priority_packages: Vec<String>,
@@ -117,7 +121,9 @@ impl Default for NotificationPrefs {
             mirror_system_notifications: true,
             mirror_ongoing_notifications: true,
             mirror_silent_notifications: true,
+            filter_input_method_notifications: true,
             show_images_in_toasts: true,
+            show_big_picture_in_hub: true,
             inline_reply_in_toasts: true,
             privacy_hide_body_in_toasts: false,
             quiet_hours_enabled: false,
@@ -125,12 +131,32 @@ impl Default for NotificationPrefs {
             quiet_hours_end_hour: 7,
             dnd_enabled: false,
             auto_pause_media_on_call: true,
+            auto_resume_media_after_call: true,
             battery_alerts_enabled: true,
+            noise_keywords: default_noise_keywords(),
             blocked_packages: Vec::new(),
             muted_toast_packages: Vec::new(),
             priority_packages: Vec::new(),
         }
     }
+}
+
+fn default_noise_keywords() -> Vec<String> {
+    vec![
+        "select keyboard",
+        "choose input method",
+        "virtual keyboard",
+        "change keyboard",
+        "samsung keyboard",
+        "input method",
+        "keyboard layout",
+        "physical keyboard",
+        "usb charging this device",
+        "charging this device via usb",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -557,6 +583,17 @@ impl NotificationsModule {
             if ev.is_silent && !g.prefs.mirror_silent_notifications {
                 return;
             }
+            if g.prefs.filter_input_method_notifications
+                && is_noise_notification(
+                    &ev.package_name,
+                    &ev.channel_name,
+                    &ev.title,
+                    &ev.text,
+                    &g.prefs.noise_keywords,
+                )
+            {
+                return;
+            }
 
             // App launcher icon (cached per package)
             let (app_icon, app_icon_path) = if !ev.app_icon_png.is_empty() {
@@ -668,7 +705,18 @@ impl NotificationsModule {
                 updated_unix: chrono::Utc::now().timestamp(),
             };
 
-            let is_new = !g.items.iter().any(|n| n.key == dto.key);
+            let existing_snapshot = g
+                .items
+                .iter()
+                .find(|n| n.key == dto.key)
+                .map(|n| (n.title.clone(), n.text.clone(), n.message_lines.clone()));
+            let is_new = existing_snapshot.is_none();
+            let content_changed = match existing_snapshot {
+                Some((ot, ox, om)) => {
+                    ot != dto.title || ox != dto.text || om != dto.message_lines
+                }
+                None => true,
+            };
             g.items.retain(|n| n.key != dto.key);
             if g.items.len() >= MAX_NOTIFICATIONS {
                 if let Some(old) = g.items.pop_back() {
@@ -698,7 +746,7 @@ impl NotificationsModule {
                 && (!g.prefs.dnd_enabled || is_priority)
                 && !is_muted_toast
                 && !recently_toasted
-                && (is_new || !ev.is_ongoing);
+                && (is_new || (content_changed && !ev.is_ongoing));
 
             if fire_toast {
                 g.toast_dedupe.insert(dedupe_key, now);
@@ -818,7 +866,7 @@ impl NotificationsModule {
             v1::CallStatus::CallOffhook => "offhook",
             v1::CallStatus::CallIdle => "idle",
         };
-        let (should_pause, should_resume, show_toast) = {
+        let (should_try_pause, should_resume, show_toast) = {
             let mut g = self.inner.lock().expect("notif lock");
             g.active_call = if status == v1::CallStatus::CallIdle {
                 None
@@ -830,26 +878,34 @@ impl NotificationsModule {
                     updated_unix: chrono::Utc::now().timestamp(),
                 })
             };
-            let pause = status == v1::CallStatus::CallRinging
+            let try_pause = (status == v1::CallStatus::CallRinging
+                || status == v1::CallStatus::CallOffhook)
                 && g.prefs.auto_pause_media_on_call
                 && !g.auto_paused_media;
-            let resume = status == v1::CallStatus::CallIdle && g.auto_paused_media;
-            if pause {
-                g.auto_paused_media = true;
-            }
-            if resume {
+            let resume = status == v1::CallStatus::CallIdle
+                && g.auto_paused_media
+                && g.prefs.auto_resume_media_after_call;
+            if status == v1::CallStatus::CallIdle {
+                // Always clear auto_paused_media on call end so stale state never plays media later
                 g.auto_paused_media = false;
             }
-            (pause, resume, status == v1::CallStatus::CallRinging)
+            (try_pause, resume, status == v1::CallStatus::CallRinging)
         };
 
-        if should_pause && self.platform.get_media_state().is_playing {
-            let _ = self.platform.control_media("pause");
-            self.diag.info("Calls", "Auto-paused PC media for incoming phone call");
+        // Check actual playback state BEFORE marking auto_paused_media = true!
+        // Fixes the bug where declining a call started playing previously-paused videos/music.
+        if should_try_pause
+            && self.platform.get_media_state().is_playing
+            && self.platform.control_media("pause").is_ok()
+        {
+            self.inner.lock().expect("notif lock").auto_paused_media = true;
+            self.diag
+                .info("Calls", "Auto-paused actively playing PC media for call");
         }
         if should_resume {
             let _ = self.platform.control_media("play");
-            self.diag.info("Calls", "Resumed PC media after phone call ended");
+            self.diag
+                .info("Calls", "Resumed PC media that BirdgerDroid paused during the call");
         }
         if show_toast {
             let caller = if ev.display_name.is_empty() {
@@ -980,6 +1036,25 @@ pub fn is_hour_in_quiet_window(hour: u32, start: u32, end: u32) -> bool {
     }
 }
 
+pub fn is_noise_notification(
+    pkg: &str,
+    channel: &str,
+    title: &str,
+    text: &str,
+    keywords: &[String],
+) -> bool {
+    let pkg_low = pkg.to_lowercase();
+    if pkg_low.contains("inputmethod") || pkg_low.contains("honeyboard") && title.to_lowercase().contains("keyboard") {
+        return true;
+    }
+    let hay = format!("{channel} {title} {text}").to_lowercase();
+    keywords
+        .iter()
+        .map(|k| k.trim().to_lowercase())
+        .filter(|k| !k.is_empty())
+        .any(|k| hay.contains(&k))
+}
+
 pub fn is_android_system_package(pkg: &str) -> bool {
     pkg == "android"
         || pkg.starts_with("com.android.")
@@ -1011,5 +1086,10 @@ mod tests {
         assert!(is_hour_in_quiet_window(3, 23, 7));
         assert!(!is_hour_in_quiet_window(12, 23, 7));
         assert!(is_hour_in_quiet_window(14, 13, 17));
+        let kws = default_noise_keywords();
+        assert!(is_noise_notification("android", "Virtual keyboard", "Choose input method", "Samsung Keyboard", &kws));
+        assert!(is_noise_notification("com.android.systemui", "Input", "Select keyboard", "", &kws));
+        assert!(!is_noise_notification("android", "USB connection", "Transferring media files via USB", "", &kws));
+        assert!(!is_noise_notification("com.termux", "Termux App", "1 session", "", &kws));
     }
 }

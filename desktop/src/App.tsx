@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Activity,
@@ -11,6 +11,7 @@ import {
   Keyboard,
   Laptop,
   Link2,
+  Mic,
   MonitorSmartphone,
   Palette,
   PhoneCall,
@@ -23,6 +24,7 @@ import {
   Sliders,
   Smartphone,
   Trash2,
+  Undo2,
   Usb,
   Volume2,
   Wifi,
@@ -82,17 +84,52 @@ function BirdgerDroidLogo({ size = 32 }: { size?: number }) {
   );
 }
 
-const TAB_TITLES: Record<NavTab, string> = {
-  connect: "Home & Pairing",
-  notifications: "All Notifications (incl. Android System), Calls & SMS",
-  clipboard: "Clipboard, History & OTP Auto-Type",
-  gallery: "Native Phone Gallery",
-  files: "ShareDrop Web Portal & File Transfers",
-  dock: "Custom PC Dock, Core Audio Mixer & Power",
-  mirror: "Screen Mirroring & Virtual Camera",
-  health: "Permission Health, ADB Booster & Live Logs",
-  settings: "Appearance, Background & Portability",
+const TAB_META: Record<NavTab, { title: string; subtitle: string }> = {
+  connect: {
+    title: "Home & Pairing",
+    subtitle: "Encrypted USB + LAN link, single-use PIN pairing & quick controls",
+  },
+  notifications: {
+    title: "Notifications, Calls & SMS",
+    subtitle: "Every Android & System alert (incl. Termux), IME noise filter & 1-tap toggles",
+  },
+  clipboard: {
+    title: "Clipboard, History & OTP",
+    subtitle: "Seamless two-way text & image sync, custom retention & Ctrl+Shift+V auto-type",
+  },
+  gallery: {
+    title: "Native Phone Gallery",
+    subtitle: "Direct MediaStore albums, crisp WebP thumbnails & instant screenshot pop",
+  },
+  files: {
+    title: "ShareDrop & File Transfers",
+    subtitle: "Zero-install LAN portal for iPhone/Mac/Linux & native folder picker",
+  },
+  dock: {
+    title: "PC Dock, Audio Mixer & Mic",
+    subtitle: "Custom decks, Core Audio mixer, dedicated Mic-Only stream & remote power",
+  },
+  mirror: {
+    title: "Screen Mirroring & Cam",
+    subtitle: "Instant link handoff and signaling controls for mirroring & webcam",
+  },
+  health: {
+    title: "Health, Firewall & Logs",
+    subtitle: "Windows Firewall check, 1-click USB ADB Booster & live Rust diagnostics",
+  },
+  settings: {
+    title: "Settings & Appearance",
+    subtitle: "Material You dynamic accent, always-on tray startup & clipboard retention",
+  },
 };
+
+function formatRetentionLabel(sec: number): string {
+  if (sec <= 0) return "Never";
+  if (sec < 120) return `${sec}s`;
+  if (sec < 3600) return `${Math.round(sec / 60)} min`;
+  if (sec < 86400) return `${Math.round(sec / 3600)} hr`;
+  return `${Math.round(sec / 86400)} d`;
+}
 
 export function App() {
   const [tab, setTab] = useState<NavTab>("connect");
@@ -102,6 +139,8 @@ export function App() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [clipHistory, setClipHistory] = useState<ClipboardHistoryItem[]>([]);
   const [banner, setBanner] = useState<{ kind: "info" | "warn" | "err"; text: string } | null>(null);
+  const [undoToast, setUndoToast] = useState<{ text: string; undo: () => void } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
 
   const [manualIp, setManualIp] = useState("");
   const [manualPort, setManualPort] = useState("53317");
@@ -111,10 +150,24 @@ export function App() {
   const [clipSearch, setClipSearch] = useState("");
   const [draftClipText, setDraftClipText] = useState("");
   const [draftSensitive, setDraftSensitive] = useState(false);
+  const [customRetentionMin, setCustomRetentionMin] = useState("60");
+  const [customSensSec, setCustomSensSec] = useState("60");
   const [boostReport, setBoostReport] = useState<string[] | null>(null);
 
   const notify = useCallback((kind: "info" | "warn" | "err", text: string) => {
     setBanner({ kind, text });
+  }, []);
+
+  const notifyUndo = useCallback((text: string, undo: () => void) => {
+    if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
+    setUndoToast({ text, undo });
+    undoTimerRef.current = window.setTimeout(() => setUndoToast(null), 8000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
+    };
   }, []);
 
   const refresh = useCallback(async () => {
@@ -221,44 +274,52 @@ export function App() {
   return (
     <div className="m3-scaffold">
       <aside className="m3-rail">
-        <div className="m3-brand" style={{ padding: "4px 6px 12px" }}>
-          <BirdgerDroidLogo size={34} />
+        <div className="m3-brand" style={{ padding: "4px 6px 10px" }}>
+          <BirdgerDroidLogo size={36} />
           <div>
-            <div className="m3-brand-title" style={{ fontSize: 16 }}>
+            <div className="m3-brand-title" style={{ fontSize: 16.5 }}>
               BirdgerDroid
             </div>
             <div className="m3-muted" style={{ fontSize: 11 }}>
-              Always-On Continuity
+              v1.2.0 · Always-On
             </div>
           </div>
         </div>
 
+        <div className="m3-rail-section">Overview</div>
         <button className={`m3-rail-item ${tab === "connect" ? "active" : ""}`} onClick={() => setTab("connect")}>
-          <Link2 size={17} /> Home &amp; Pair
+          <Link2 size={17} /> <span>Home &amp; Pair</span>
         </button>
+
+        <div className="m3-rail-section">Continuity</div>
         <button className={`m3-rail-item ${tab === "notifications" ? "active" : ""}`} onClick={() => setTab("notifications")}>
-          <Bell size={17} /> Notifications {notifCount > 0 ? `(${notifCount})` : ""}
+          <Bell size={17} /> <span>Notifications</span>
+          {notifCount > 0 && <span className="m3-rail-badge">{notifCount}</span>}
         </button>
         <button className={`m3-rail-item ${tab === "clipboard" ? "active" : ""}`} onClick={() => { setTab("clipboard"); refreshClipboard(); }}>
-          <ClipboardCopy size={17} /> Clipboard &amp; OTP
+          <ClipboardCopy size={17} /> <span>Clipboard &amp; OTP</span>
         </button>
         <button className={`m3-rail-item ${tab === "gallery" ? "active" : ""}`} onClick={() => setTab("gallery")}>
-          <ImageIcon size={17} /> Phone Gallery
+          <ImageIcon size={17} /> <span>Phone Gallery</span>
         </button>
         <button className={`m3-rail-item ${tab === "files" ? "active" : ""}`} onClick={() => setTab("files")}>
-          <Share2 size={17} /> ShareDrop &amp; Files
+          <Share2 size={17} /> <span>ShareDrop &amp; Files</span>
         </button>
+
+        <div className="m3-rail-section">Controls</div>
         <button className={`m3-rail-item ${tab === "dock" ? "active" : ""}`} onClick={() => setTab("dock")}>
-          <Sliders size={17} /> PC Dock &amp; Audio
+          <Sliders size={17} /> <span>PC Dock &amp; Audio</span>
         </button>
         <button className={`m3-rail-item ${tab === "mirror" ? "active" : ""}`} onClick={() => setTab("mirror")}>
-          <MonitorSmartphone size={17} /> Mirror &amp; Cam
+          <MonitorSmartphone size={17} /> <span>Mirror &amp; Cam</span>
         </button>
+
+        <div className="m3-rail-section">System</div>
         <button className={`m3-rail-item ${tab === "health" ? "active" : ""}`} onClick={() => { setTab("health"); refreshLogs(); }}>
-          <HeartPulse size={17} /> Health &amp; Logs
+          <HeartPulse size={17} /> <span>Health &amp; Logs</span>
         </button>
         <button className={`m3-rail-item ${tab === "settings" ? "active" : ""}`} onClick={() => setTab("settings")}>
-          <SettingsIcon size={17} /> Settings
+          <SettingsIcon size={17} /> <span>Settings</span>
         </button>
 
         <div className="m3-rail-foot">
@@ -271,7 +332,12 @@ export function App() {
 
       <div className="m3-main-col">
         <header className="m3-topbar">
-          <div style={{ fontWeight: 600, fontSize: 15.5 }}>{TAB_TITLES[tab]}</div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 650, fontSize: 17, letterSpacing: "-0.015em" }}>
+              {TAB_META[tab].title}
+            </div>
+            <div className="m3-topbar-sub">{TAB_META[tab].subtitle}</div>
+          </div>
           <div className="m3-chips">
             <button className="m3-assist-chip" onClick={() => refresh()}>
               <Activity size={14} /> {snap ? `${snap.ram_mb.toFixed(1)} MB` : "--"}
@@ -430,16 +496,21 @@ export function App() {
 
                 <div className="m3-card">
                   <h2 className="m3-title">Quick Launch Features</h2>
-                  <div className="m3-dock-grid">
+                  <div className="m3-dock-grid quick-5">
                     <button className="m3-dock-tile" onClick={() => setTab("notifications")}>
                       <Bell size={18} />
                       <strong>All Notifications</strong>
-                      <span className="m3-muted">{notifCount} active incl. System</span>
+                      <span className="m3-muted">{notifCount} active · Termux &amp; System</span>
+                    </button>
+                    <button className="m3-dock-tile" onClick={() => setTab("clipboard")}>
+                      <ClipboardCopy size={18} />
+                      <strong>Clipboard &amp; OTP</strong>
+                      <span className="m3-muted">Auto 2-way sync &amp; retention</span>
                     </button>
                     <button className="m3-dock-tile" onClick={() => setTab("gallery")}>
                       <ImageIcon size={18} />
                       <strong>Phone Gallery</strong>
-                      <span className="m3-muted">Photos, Videos &amp; Drag</span>
+                      <span className="m3-muted">MediaStore photos &amp; drag</span>
                     </button>
                     <button className="m3-dock-tile" onClick={() => setTab("files")}>
                       <Share2 size={18} />
@@ -447,13 +518,14 @@ export function App() {
                       <span className="m3-muted">iPhone / Mac / Guest QR</span>
                     </button>
                     <button className="m3-dock-tile" onClick={() => setTab("dock")}>
-                      <Sliders size={18} />
-                      <strong>PC Dock &amp; Mixer</strong>
-                      <span className="m3-muted">Per-app volume &amp; macros</span>
+                      <Mic size={18} />
+                      <strong>PC Dock &amp; Mic-Only</strong>
+                      <span className="m3-muted">Audio mixer, macros &amp; mic</span>
                     </button>
                   </div>
                 </div>
 
+                <div className="m3-bento">
                 <div className="m3-card">
                   <div className="m3-card-head">
                     <h2 className="m3-title">
@@ -550,6 +622,7 @@ export function App() {
                     </button>
                   </div>
                 </div>
+                </div>
               </>
             )}
 
@@ -558,7 +631,7 @@ export function App() {
             {tab === "files" && (
               <ShareDropFilesTab notify={notify} defaultDlDir={snap?.download_dir ?? ""} />
             )}
-            {tab === "dock" && <DockAudioTab notify={notify} />}
+            {tab === "dock" && <DockAudioTab notify={notify} notifyUndo={notifyUndo} />}
             {tab === "mirror" && <MirrorInputsTab notify={notify} />}
 
             {tab === "clipboard" && (
@@ -605,7 +678,9 @@ export function App() {
                         checked={draftSensitive}
                         onChange={(e) => setDraftSensitive(e.target.checked)}
                       />
-                      <span className="m3-muted">Sensitive (60s auto-expiry)</span>
+                      <span className="m3-muted">
+                        Sensitive ({formatRetentionLabel(snap?.settings.clipboard_sensitive_expiry_sec ?? 60)} auto-expiry)
+                      </span>
                     </label>
                     <button
                       className="m3-btn"
@@ -627,6 +702,111 @@ export function App() {
                     </button>
                   </div>
                 </div>
+
+                {snap && (
+                  <div className="m3-card tonal">
+                    <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+                      <strong>Clipboard Auto-Delete &amp; Retention</strong>
+                      <span className="m3-muted" style={{ fontSize: 12 }}>
+                        Normal: {formatRetentionLabel(snap.settings.clipboard_history_retention_sec)} · Sensitive:{" "}
+                        {formatRetentionLabel(snap.settings.clipboard_sensitive_expiry_sec)}
+                      </span>
+                    </div>
+                    <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                      <span className="m3-muted" style={{ fontSize: 12, minWidth: 96 }}>Normal History:</span>
+                      {[
+                        { label: "Never", sec: 0 },
+                        { label: "10 min", sec: 600 },
+                        { label: "1 hr", sec: 3600 },
+                        { label: "24 hr", sec: 86400 },
+                        { label: "7 days", sec: 604800 },
+                      ].map((opt) => (
+                        <button
+                          key={opt.sec}
+                          className={`m3-swatch ${snap.settings.clipboard_history_retention_sec === opt.sec ? "active" : ""}`}
+                          onClick={() =>
+                            saveSettings({ ...snap.settings, clipboard_history_retention_sec: opt.sec })
+                          }
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min={0}
+                        style={{
+                          width: 78,
+                          borderRadius: 10,
+                          border: "1px solid var(--md-outline)",
+                          background: "var(--md-bg)",
+                          color: "var(--md-text)",
+                          padding: "4px 8px",
+                        }}
+                        value={customRetentionMin}
+                        onChange={(e) => setCustomRetentionMin(e.target.value)}
+                        title="Custom retention in minutes (0 = never delete)"
+                      />
+                      <button
+                        className="m3-btn text"
+                        onClick={() => {
+                          const mins = Math.max(0, Number(customRetentionMin) || 0);
+                          saveSettings({
+                            ...snap.settings,
+                            clipboard_history_retention_sec: Math.round(mins * 60),
+                          });
+                        }}
+                      >
+                        Set min
+                      </button>
+                    </div>
+                    <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                      <span className="m3-muted" style={{ fontSize: 12, minWidth: 96 }}>Sensitive / OTP:</span>
+                      {[
+                        { label: "Never", sec: 0 },
+                        { label: "30s", sec: 30 },
+                        { label: "60s", sec: 60 },
+                        { label: "5 min", sec: 300 },
+                      ].map((opt) => (
+                        <button
+                          key={opt.sec}
+                          className={`m3-swatch ${snap.settings.clipboard_sensitive_expiry_sec === opt.sec ? "active" : ""}`}
+                          onClick={() =>
+                            saveSettings({ ...snap.settings, clipboard_sensitive_expiry_sec: opt.sec })
+                          }
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min={0}
+                        style={{
+                          width: 78,
+                          borderRadius: 10,
+                          border: "1px solid var(--md-outline)",
+                          background: "var(--md-bg)",
+                          color: "var(--md-text)",
+                          padding: "4px 8px",
+                        }}
+                        value={customSensSec}
+                        onChange={(e) => setCustomSensSec(e.target.value)}
+                        title="Custom sensitive expiry in seconds (0 = never delete)"
+                      />
+                      <button
+                        className="m3-btn text"
+                        onClick={() => {
+                          const sec = Math.max(0, Number(customSensSec) || 0);
+                          saveSettings({
+                            ...snap.settings,
+                            clipboard_sensitive_expiry_sec: Math.round(sec),
+                          });
+                        }}
+                      >
+                        Set sec
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="m3-card">
                   <div className="m3-card-head">
@@ -655,7 +835,9 @@ export function App() {
                       <div className="m3-row" style={{ padding: 0 }}>
                         <span className="m3-muted">
                           {item.source === "pc" ? "From PC" : "From Phone"}
-                          {item.is_sensitive ? " · Sensitive (60s)" : ""}
+                          {item.is_sensitive
+                            ? ` · Sensitive (${item.expires_unix ? formatRetentionLabel(snap?.settings.clipboard_sensitive_expiry_sec ?? 60) : "Kept"})`
+                            : ""}
                           {item.pinned ? " · Pinned" : ""}
                         </span>
                         <div className="m3-chips">
@@ -678,7 +860,22 @@ export function App() {
                           </button>
                           <button
                             className="m3-btn text"
-                            onClick={() => invoke("delete_clipboard_item", { id: item.id }).then(refreshClipboard)}
+                            title="Delete item (Undo available)"
+                            onClick={async () => {
+                              const deleted = await invoke<ClipboardHistoryItem | null>(
+                                "delete_clipboard_item",
+                                { id: item.id }
+                              );
+                              refreshClipboard();
+                              if (deleted) {
+                                notifyUndo("Deleted clipboard item", () => {
+                                  invoke("restore_clipboard_item", { item: deleted }).then(() => {
+                                    refreshClipboard();
+                                    notify("info", "Restored clipboard item.");
+                                  });
+                                });
+                              }
+                            }}
                           >
                             <Trash2 size={14} />
                           </button>
@@ -758,8 +955,9 @@ export function App() {
 
             {tab === "settings" && snap && (
               <>
-                <div className="m3-section-title">Material You Appearance</div>
+                <div className="m3-bento">
                 <div className="m3-card">
+                  <div className="m3-section-title" style={{ margin: 0 }}>Material You Appearance</div>
                   <div className="m3-row">
                     <div>
                       <strong>Theme Mode</strong>
@@ -799,8 +997,8 @@ export function App() {
                   </div>
                 </div>
 
-                <div className="m3-section-title">Always-On Background &amp; Sync</div>
                 <div className="m3-card">
+                  <div className="m3-section-title" style={{ margin: 0 }}>Always-On Background &amp; Sync</div>
                   <div className="m3-row">
                     <div>
                       <strong>Launch on Windows Startup (Minimized to Tray)</strong>
@@ -850,6 +1048,58 @@ export function App() {
                     />
                   </div>
                 </div>
+                </div>
+
+                <div className="m3-card">
+                  <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+                    <div className="m3-section-title" style={{ margin: 0 }}>
+                      Clipboard History Retention
+                    </div>
+                    <span className="m3-muted" style={{ fontSize: 12 }}>
+                      Normal: {formatRetentionLabel(snap.settings.clipboard_history_retention_sec)} · Sensitive:{" "}
+                      {formatRetentionLabel(snap.settings.clipboard_sensitive_expiry_sec)}
+                    </span>
+                  </div>
+                  <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                    <span className="m3-muted" style={{ minWidth: 96 }}>Normal items:</span>
+                    {[
+                      { label: "Never Delete", sec: 0 },
+                      { label: "10 min", sec: 600 },
+                      { label: "1 hr", sec: 3600 },
+                      { label: "24 hr", sec: 86400 },
+                      { label: "7 days", sec: 604800 },
+                    ].map((opt) => (
+                      <button
+                        key={opt.sec}
+                        className={`m3-swatch ${snap.settings.clipboard_history_retention_sec === opt.sec ? "active" : ""}`}
+                        onClick={() =>
+                          saveSettings({ ...snap.settings, clipboard_history_retention_sec: opt.sec })
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                    <span className="m3-muted" style={{ minWidth: 96 }}>Sensitive / OTP:</span>
+                    {[
+                      { label: "Never Delete", sec: 0 },
+                      { label: "30s", sec: 30 },
+                      { label: "60s", sec: 60 },
+                      { label: "5 min", sec: 300 },
+                    ].map((opt) => (
+                      <button
+                        key={opt.sec}
+                        className={`m3-swatch ${snap.settings.clipboard_sensitive_expiry_sec === opt.sec ? "active" : ""}`}
+                        onClick={() =>
+                          saveSettings({ ...snap.settings, clipboard_sensitive_expiry_sec: opt.sec })
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 <div className="m3-section-title">Backup &amp; Portability</div>
                 <div className="m3-card">
@@ -897,6 +1147,24 @@ export function App() {
           </div>
         </main>
       </div>
+
+      {undoToast && (
+        <div className="m3-snackbar" role="status">
+          <span style={{ fontSize: 13.5 }}>{undoToast.text}</span>
+          <button
+            className="m3-btn tonal"
+            style={{ padding: "6px 12px" }}
+            onClick={() => {
+              const fn = undoToast.undo;
+              setUndoToast(null);
+              if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
+              fn();
+            }}
+          >
+            <Undo2 size={14} /> Undo
+          </button>
+        </div>
+      )}
     </div>
   );
 }

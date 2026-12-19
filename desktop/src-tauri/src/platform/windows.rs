@@ -20,12 +20,19 @@ struct CpuTimesState {
 
 pub struct WindowsBackend {
     cpu_state: Mutex<CpuTimesState>,
+    mic_tx: Mutex<Option<std::sync::mpsc::Sender<MicAudioMsg>>>,
+}
+
+enum MicAudioMsg {
+    Pcm(u32, Vec<u8>),
+    Stop,
 }
 
 impl WindowsBackend {
     pub fn new() -> Self {
         Self {
             cpu_state: Mutex::new(CpuTimesState::default()),
+            mic_tx: Mutex::new(None),
         }
     }
 }
@@ -409,7 +416,11 @@ impl PlatformBackend for WindowsBackend {
         ensure_toast_aumid();
 
         let mut visual_parts = String::new();
-        if let Some(logo) = &payload.app_logo_path {
+        let logo_owned = payload
+            .app_logo_path
+            .clone()
+            .or_else(birdgerdroid_logo_path);
+        if let Some(logo) = &logo_owned {
             let uri = path_to_file_uri(logo);
             visual_parts.push_str(&format!(
                 "<image placement=\"appLogoOverride\" hint-crop=\"circle\" src=\"{}\"/>",
@@ -570,6 +581,43 @@ impl PlatformBackend for WindowsBackend {
         use windows::UI::Notifications::ToastNotificationManager;
         if let Ok(hist) = ToastNotificationManager::History() {
             let _ = hist.ClearWithId(&HSTRING::from("io.birdgerdroid.desktop"));
+        }
+    }
+
+    fn pick_folder_dialog(&self) -> Option<String> {
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+            COINIT_APARTMENTTHREADED,
+        };
+        use windows::Win32::UI::Shell::{
+            FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
+            SIGDN_FILESYSPATH,
+        };
+
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let mut result: Option<String> = None;
+            if let Ok(dialog) = CoCreateInstance::<_, IFileOpenDialog>(
+                &FileOpenDialog,
+                None,
+                CLSCTX_ALL,
+            ) {
+                if let Ok(opts) = dialog.GetOptions() {
+                    let _ = dialog.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+                }
+                if dialog.Show(None).is_ok() {
+                    if let Ok(item) = dialog.GetResult() {
+                        if let Ok(pwstr) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+                            result = pwstr.to_string().ok();
+                            CoTaskMemFree(Some(pwstr.0 as *const _));
+                        }
+                    }
+                }
+            }
+            if hr.is_ok() {
+                CoUninitialize();
+            }
+            result
         }
     }
 
@@ -910,6 +958,122 @@ impl PlatformBackend for WindowsBackend {
         }
         Ok(())
     }
+
+    fn play_mic_pcm(&self, sample_rate: u32, pcm_le16: &[u8]) {
+        let mut g = self.mic_tx.lock().expect("mic lock");
+        if g.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel::<MicAudioMsg>();
+            std::thread::spawn(move || run_waveout_player(rx));
+            *g = Some(tx);
+        }
+        if let Some(tx) = g.as_ref() {
+            let _ = tx.send(MicAudioMsg::Pcm(sample_rate, pcm_le16.to_vec()));
+        }
+    }
+
+    fn stop_mic_playback(&self) {
+        if let Some(tx) = self.mic_tx.lock().expect("mic lock").as_ref() {
+            let _ = tx.send(MicAudioMsg::Stop);
+        }
+    }
+}
+
+fn run_waveout_player(rx: std::sync::mpsc::Receiver<MicAudioMsg>) {
+    use std::collections::VecDeque;
+    use windows::Win32::Media::Audio::{
+        waveOutClose, waveOutOpen, waveOutPrepareHeader, waveOutReset, waveOutUnprepareHeader,
+        waveOutWrite, HWAVEOUT, WAVEFORMATEX, WAVEHDR, WAVE_MAPPER, WHDR_DONE,
+    };
+    const WAVE_FORMAT_PCM: u16 = 1;
+
+    let mut handle: Option<HWAVEOUT> = None;
+    let mut active_sr: u32 = 0;
+    let mut pending: VecDeque<(Box<WAVEHDR>, Vec<u8>)> = VecDeque::new();
+
+    while let Ok(msg) = rx.recv() {
+        match msg {
+            MicAudioMsg::Stop => unsafe {
+                if let Some(h) = handle.take() {
+                    let _ = waveOutReset(h);
+                    while let Some((mut hdr, _buf)) = pending.pop_front() {
+                        let _ = waveOutUnprepareHeader(h, &mut *hdr, size_of::<WAVEHDR>() as u32);
+                    }
+                    let _ = waveOutClose(h);
+                }
+                active_sr = 0;
+            },
+            MicAudioMsg::Pcm(sr, data) => unsafe {
+                let target_sr = sr.clamp(8000, 48000);
+                if handle.is_none() || active_sr != target_sr {
+                    if let Some(h) = handle.take() {
+                        let _ = waveOutReset(h);
+                        while let Some((mut hdr, _buf)) = pending.pop_front() {
+                            let _ = waveOutUnprepareHeader(h, &mut *hdr, size_of::<WAVEHDR>() as u32);
+                        }
+                        let _ = waveOutClose(h);
+                    }
+                    let fmt = WAVEFORMATEX {
+                        wFormatTag: WAVE_FORMAT_PCM,
+                        nChannels: 1,
+                        nSamplesPerSec: target_sr,
+                        nAvgBytesPerSec: target_sr * 2,
+                        nBlockAlign: 2,
+                        wBitsPerSample: 16,
+                        cbSize: 0,
+                    };
+                    let mut h = HWAVEOUT::default();
+                    let mmr = waveOutOpen(
+                        Some(&mut h),
+                        WAVE_MAPPER,
+                        &fmt,
+                        0,
+                        0,
+                        windows::Win32::Media::Audio::MIDI_WAVE_OPEN_TYPE(0),
+                    );
+                    if mmr == 0 {
+                        handle = Some(h);
+                        active_sr = target_sr;
+                    } else {
+                        continue;
+                    }
+                }
+                let Some(h) = handle else { continue };
+                // Reap finished buffers
+                while let Some((hdr, _)) = pending.front() {
+                    if (hdr.dwFlags & WHDR_DONE) != 0 {
+                        if let Some((mut done_hdr, _)) = pending.pop_front() {
+                            let _ = waveOutUnprepareHeader(h, &mut *done_hdr, size_of::<WAVEHDR>() as u32);
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                if pending.len() > 24 {
+                    continue; // drop to prevent unbounded audio latency
+                }
+                let mut buf = data;
+                let mut hdr = Box::new(WAVEHDR {
+                    lpData: windows::core::PSTR(buf.as_mut_ptr()),
+                    dwBufferLength: buf.len() as u32,
+                    ..Default::default()
+                });
+                if waveOutPrepareHeader(h, &mut *hdr, size_of::<WAVEHDR>() as u32) == 0
+                    && waveOutWrite(h, &mut *hdr, size_of::<WAVEHDR>() as u32) == 0
+                {
+                    pending.push_back((hdr, buf));
+                }
+            },
+        }
+    }
+    unsafe {
+        if let Some(h) = handle.take() {
+            let _ = waveOutReset(h);
+            while let Some((mut hdr, _buf)) = pending.pop_front() {
+                let _ = waveOutUnprepareHeader(h, &mut *hdr, size_of::<WAVEHDR>() as u32);
+            }
+            let _ = waveOutClose(h);
+        }
+    }
 }
 
 fn map_key_name(name: &str) -> Option<u16> {
@@ -961,12 +1125,26 @@ fn map_key_name(name: &str) -> Option<u16> {
     })
 }
 
+fn birdgerdroid_logo_path() -> Option<String> {
+    let path = crate::core::config::app_data_dir().join("birdgerdroid-logo.png");
+    if !path.exists() {
+        let bytes = include_bytes!("../../icons/128x128.png");
+        let _ = std::fs::write(&path, bytes);
+    }
+    if path.exists() {
+        Some(path.to_string_lossy().to_string())
+    } else {
+        None
+    }
+}
+
 fn ensure_toast_aumid() {
     use windows::core::{w, HSTRING};
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
         REG_OPTION_NON_VOLATILE, REG_SZ,
     };
+    let logo_path = birdgerdroid_logo_path();
     unsafe {
         let mut hkey = HKEY::default();
         if RegCreateKeyExW(
@@ -985,6 +1163,14 @@ fn ensure_toast_aumid() {
             let name = HSTRING::from("BirdgerDroid");
             let bytes = std::slice::from_raw_parts(name.as_ptr() as *const u8, (name.len() + 1) * 2);
             let _ = RegSetValueExW(hkey, w!("DisplayName"), 0, REG_SZ, Some(bytes));
+            if let Some(lp) = logo_path {
+                let icon_h = HSTRING::from(lp);
+                let ib = std::slice::from_raw_parts(icon_h.as_ptr() as *const u8, (icon_h.len() + 1) * 2);
+                let _ = RegSetValueExW(hkey, w!("IconUri"), 0, REG_SZ, Some(ib));
+            }
+            let bg = HSTRING::from("FF121420");
+            let bb = std::slice::from_raw_parts(bg.as_ptr() as *const u8, (bg.len() + 1) * 2);
+            let _ = RegSetValueExW(hkey, w!("IconBackgroundColor"), 0, REG_SZ, Some(bb));
             let _ = RegCloseKey(hkey);
         }
     }

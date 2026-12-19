@@ -72,6 +72,7 @@ export interface AppSettings {
   auto_usb_tunnel: boolean;
   auto_lan_discovery: boolean;
   clipboard_auto_sync: boolean;
+  clipboard_history_retention_sec: number;
   clipboard_sensitive_expiry_sec: number;
   otp_auto_copy: boolean;
   otp_show_pill: boolean;
@@ -250,7 +251,9 @@ export interface NotificationPrefs {
   mirror_system_notifications: boolean;
   mirror_ongoing_notifications: boolean;
   mirror_silent_notifications: boolean;
+  filter_input_method_notifications: boolean;
   show_images_in_toasts: boolean;
+  show_big_picture_in_hub: boolean;
   inline_reply_in_toasts: boolean;
   privacy_hide_body_in_toasts: boolean;
   quiet_hours_enabled: boolean;
@@ -258,7 +261,9 @@ export interface NotificationPrefs {
   quiet_hours_end_hour: number;
   dnd_enabled: boolean;
   auto_pause_media_on_call: boolean;
+  auto_resume_media_after_call: boolean;
   battery_alerts_enabled: boolean;
+  noise_keywords: string[];
   blocked_packages: string[];
   muted_toast_packages: string[];
   priority_packages: string[];
@@ -375,12 +380,23 @@ export interface StreamFrameDto {
   nal_b64: string;
 }
 
+export interface MicStatusDto {
+  active: boolean;
+  sample_rate_hz: number;
+  vu_level_pct: number;
+  packets_received: number;
+  last_packet_unix: number;
+  monitor_enabled: boolean;
+  virtual_cable_name: string | null;
+}
+
 export interface PeripheralsSnapshotDto {
   dock: DockConfig;
   mixer: AudioMixerSnapshot;
   active_foreground_process: string;
   mirroring_active: boolean;
   webcam_active: boolean;
+  mic: MicStatusDto;
   latest_mirror_frame: StreamFrameDto | null;
   latest_camera_frame: StreamFrameDto | null;
   pc_cpu_pct: number;

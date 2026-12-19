@@ -95,6 +95,9 @@ pub trait PlatformBackend: Send + Sync {
     }
     fn remove_toast(&self, _tag: &str, _group: &str) {}
     fn clear_all_toasts(&self) {}
+    fn pick_folder_dialog(&self) -> Option<String> {
+        None
+    }
     fn get_media_state(&self) -> MediaSnapshot;
     fn control_media(&self, action: &str) -> Result<(), String>;
     fn system_cpu_ram_pct(&self) -> (f32, f32);
@@ -115,6 +118,8 @@ pub trait PlatformBackend: Send + Sync {
     fn mouse_scroll(&self, dy: i32) -> Result<(), String>;
     fn send_vk_key(&self, vk: u16, pressed: bool) -> Result<(), String>;
     fn send_hotkey_combo(&self, combo: &str) -> Result<(), String>;
+    fn play_mic_pcm(&self, _sample_rate: u32, _pcm_le16: &[u8]) {}
+    fn stop_mic_playback(&self) {}
 }
 
 pub fn create_backend() -> Box<dyn PlatformBackend> {

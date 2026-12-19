@@ -69,9 +69,12 @@ A fast, open-source spiritual successor to Microsoft Phone Link — built with T
 | **Account / Cloud Required** | **None** — 100% local TLS 1.3 + pinned ECDSA P-256 | Microsoft Account required |
 | **Ethernet-Only PC Support** | **Yes** — mDNS + UDP broadcast fallback | Limited / Wi-Fi oriented |
 | **Wired USB (<5 ms latency)** | **Yes** — automatic ADB reverse port tunneling | No |
-| **Mirror Android System / One UI Alerts** | **Yes** — mirrors *every* app + SystemUI/Android alerts | Filtered / incomplete |
-| **Custom PC Dock & Per-App Audio Mixer** | **Yes** — customizable decks + Core Audio + `IPolicyConfig` | No |
-| **OTP Auto-Detect & `Ctrl+Shift+V` Auto-Type** | **Yes** — 60s auto-expiry sensitive purge | No |
+| **Native Phone Gallery (`MediaStore`)** | **Yes** — direct albums, crisp WebP thumbs & `CF_HDROP` drag (rare in open-source linkers!) | Yes (heavy) |
+| **Seamless Dual-Way Auto Clipboard** | **Yes** — automatic PC ↔ Phone text & image sync (no manual push button needed!) | Limited / buggy |
+| **ALL Android System & Termux Notifications** | **Yes** — mirrors *every* app, `android`, SystemUI, One UI & **Termux** (unlike other open-source linkers) | Filtered / incomplete |
+| **Dedicated Phone Mic-Only & Live Keyboard** | **Yes** — pure PCM16 mic stream (zero camera) + live real-time PC keyboard | No |
+| **Custom PC Dock & Horizontal Desk Stand** | **Yes** — AMOLED landscape display + Core Audio + `IPolicyConfig` mixer | No |
+| **OTP Auto-Detect & `Ctrl+Shift+V` Auto-Type** | **Yes** — custom retention or Never Delete | No |
 | **Universal Web ShareDrop (iOS / Mac / Linux)** | **Yes** — zero-install LAN web portal + QR | No |
 | **Heavy Blur / Liquid-Glass Overhead** | **Zero** — calm, crisp Material You / Fluent styling | Heavy Mica/effects |
 | **Open Source** | **MIT** | Proprietary |
@@ -82,32 +85,34 @@ A fast, open-source spiritual successor to Microsoft Phone Link — built with T
 
 ### Tier 1 — Native Windows 11 & Android (Live Hardware Verified)
 
-- **Self-Healing USB + LAN Connectivity**
+- **Self-Healing USB + LAN Connectivity & Hardened PIN Security**
   - Auto-discovery via mDNS (`_birdgerdroid._tcp.`) + UDP broadcast fallback — works great on **Ethernet-only PCs**.
   - Automatic USB ADB reverse tunneling (`127.0.0.1:53317`) verified at **4–5 ms round-trip latency**.
-  - Mutual **TLS 1.3** with pinned **ECDSA P-256** SPKI fingerprints, 6-digit expiring pairing PINs & QR codes.
-  - Always-on background across restarts (`HKCU\...\Run --minimized` tray auto-start on Windows; `BootReceiver` on `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` on Android).
-- **ALL Notifications (incl. Android System & One UI), Images, Icons, Calls & SMS**
-  - Mirrors every notification — apps, `android`, `com.android.systemui`, Samsung One UI, and ongoing/silent alerts — with **real Android app icons, tinted status-bar small icon badges, `largeIcon` circular avatars, inline `BigPicture` WebP previews (with Lightbox + Copy/Open Image), `MessagingStyle` threads, progress bars, exact channel names, accent-color stripes, badge counts, and timestamps**.
-  - Rich **Windows 11 WinRT Toasts** with circular avatars/app logos, hero images, attribution text, progress bars, silent/Quiet Hours audio suppression, tag/group in-place replacement & synced removal, and live **inline Quick Reply** & action buttons.
-  - 4-subtab Notification Center (**Active** · **History** with JSON export · **Calls, SMS & Find Phone** · **Rules & Privacy**), app-icon quick-filter strip, Group by App, Search, **Open on Phone**, Privacy Mode (hide bodies in popups), Quiet Hours, DND sync, and **Blocked / Muted Toasts / Priority** per-app lists.
-  - Incoming Call banner with Accept / Decline / Quick-SMS reply + **Auto-Pause PC Media** via Windows SMTC (auto-resumes on hangup).
+  - Mutual **TLS 1.3** with strict pinned **ECDSA P-256** SPKI fingerprints, **single-use 6-digit pairing PINs**, and **5-attempt brute-force lockout** so no random PC on the LAN can connect.
+  - Always-on background across updates & restarts (`HKCU\...\Run --minimized` tray auto-start written by the installer on Windows; `BootReceiver` on `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` on Android), plus an Android toggle to **minimize/hide the persistent connected notification**.
+- **ALL Notifications (incl. Android System & Termux), Images, Icons, Calls & SMS**
+  - **Standout feature vs other open-source linkers:** mirrors *every* notification — apps, `android`, `com.android.systemui`, Samsung One UI, and **Termux** — with **real Android app icons, tinted status-bar small icon badges, `largeIcon` circular avatars, inline `BigPicture` WebP previews (toggleable ON/OFF in hub + Lightbox + Copy/Open Image), `MessagingStyle` threads, progress bars, exact channel names, accent-color stripes, badge counts, and timestamps**.
+  - **Smart Keyboard / IME Noise Filter:** hide Samsung Keyboard / *"Select keyboard"* / *"Change input method"* system chatter (plus custom noise keywords) without turning off real Android System or Termux alerts.
+  - Rich **Windows 11 WinRT Toasts** branded with the **BirdgerDroid logo**, circular avatars/app logos, hero images, progress bars, silent/Quiet Hours audio suppression, **deduplicated in-place updates & synced dismissal** (clearing on Android removes the Windows toast), and live **inline Quick Reply**.
+  - 4-subtab Notification Center (**Active** · **History** with JSON export · **Calls, SMS & Find Phone** · **Rules & Privacy**) featuring a **1-tap Per-App Toggle Matrix** (`Allow` / `Toast` / `★ Priority`), app-icon quick-filter strip, Group by App, Search, **Open on Phone**, Privacy Mode, Quiet Hours, and DND sync.
+  - Incoming Call banner with Accept / Decline / Quick-SMS reply + **Auto-Pause PC Media** via Windows SMTC (only resumes if BirdgerDroid paused it for that call — never unpauses already-paused videos when declining).
   - SMS sync & send hub, real reverse PC→Phone alerts, Battery Full/Low alerts, Wi-Fi/storage telemetry, **Find / Ring My Phone** (overrides Silent/Vibrate via alarm stream), and remote Ringer Mode switcher.
-- **Clipboard, History & OTP Auto-Type Bridge**
-  - Two-way text & image clipboard sync with SHA-256 loop suppression, searchable/pinnable history, and **60s sensitive auto-expiry**.
+- **Seamless Dual-Way Auto Clipboard, History & OTP Auto-Type Bridge**
+  - **Standout feature vs other open-source linkers:** automatic **two-way text & image clipboard sync** in both directions (PC → Phone and Phone → PC seamlessly without needing a manual push button), SHA-256 loop suppression, searchable/pinnable history, **Undo snackbar** on delete, and **custom auto-delete retention or Never Delete** (separate settings for normal history and sensitive/OTP items).
   - Local Android OTP regex/context parser (SMS + Notifications) copies codes to Windows clipboard and enables global **`Ctrl+Shift+V`** Unicode auto-type (`SendInput`).
   - Built-in 1-click **USB ADB Permission Booster** grants background clipboard, overlay, notification listener, and One UI Doze battery whitelist without typing commands.
 - **Native Phone Gallery (`MediaStore`) & Quick Storage Browser**
-  - Streams paginated albums & crisp **WebP thumbnails** (~30 KB avg, 250 MB LRU disk cache; tested live against **6,016 photos & videos**).
-  - **Instant Screenshot Auto-Pop** banner, Lightbox viewer, Favorite/Delete requests, full-res fetch + Windows `CF_HDROP` clipboard staging, and separate Quick Phone Storage Browser.
-- **Custom PC Dock, Core Audio Mixer & Remote Input**
-  - 5 built-in preset decks (*Windows Essentials*, *Media & Audio*, *Browser & Productivity*, *Meetings & Calls*, *Developer & Creator*) + full **in-app Custom Tile & Page Builder** synced live to Android.
-  - **Desk Stand** AMOLED-dimmed mode & **context-aware foreground app auto-switching**.
+  - **Standout feature vs other open-source linkers:** full **Phone Link–style native Gallery** reading Android's `MediaStore` directly — paginated albums & crisp **WebP thumbnails** (~30 KB avg, 250 MB LRU disk cache; tested live against **6,016 photos & videos**).
+  - **Instant Screenshot Auto-Pop** banner, Lightbox viewer, Favorite/Delete requests, full-res fetch + Windows `CF_HDROP` clipboard staging, **native File Explorer folder picker** for downloads, and separate Quick Phone Storage Browser.
+- **Custom PC Dock, Horizontal Desk Stand, Core Audio Mixer, Mic-Only & Live Keyboard**
+  - 5 built-in preset decks (*Windows Essentials*, *Media & Audio*, *Browser & Productivity*, *Meetings & Calls*, *Developer & Creator*) + full **in-app Custom Tile & Page Builder** (with **Undo** on deleted tiles, pages, and commands) synced live to Android.
+  - **Horizontal Landscape Desk Stand Display** (AMOLED pure black with large clock/date/battery, PC CPU/RAM, Now Playing, master volume, and 4-column deck grid) & **context-aware foreground app auto-switching**.
+  - **Dedicated Phone Mic-Only Stream** (pure mono PCM16 `16/48 kHz`, zero camera usage, gain, mute, live VU meter, PC output monitor / virtual cable support).
   - Real **Windows Core Audio per-app mixer** (`IAudioSessionManager2`) + friendly device names (`PKEY_Device_FriendlyName`) + 1-click **`IPolicyConfig` output switching** (e.g., Headphones ↔ Speakers).
-  - Low-latency Phone **Trackpad**, scroll, `Win+Tab` gestures, wireless keyboard/dictation typing, SMTC two-way media controls, **PC→Phone Tab/URL Handoff**, and Remote PC Power + **whitelisted PowerShell commands**.
+  - Low-latency Phone **Trackpad**, scroll, `Win+Tab` gestures, **Live PC Keyboard** (real-time keystroke streaming as you type), SMTC two-way media controls, **PC→Phone Tab/URL Handoff**, and Remote PC Power + **whitelisted PowerShell commands**.
 - **Material You UI & Strict Android Lazy Loading**
-  - Desktop automatically harmonizes its tonal Material You palette with your live Windows 11 accent color (plus 6 presets and Dark/Light/System modes).
-  - Android uses strict lazy-loaded modules in `ModuleManager` — disabled modules allocate zero threads or observers.
+  - Redesigned Desktop dashboard with grouped sidebar navigation, bento grids, sleek custom scrollbars, live Windows 11 accent color sync (plus 6 presets and Dark/Light/System modes), and zero heavy blur/liquid-glass effects.
+  - Android uses strict lazy-loaded modules in `ModuleManager`, a **Back button navigation stack**, and auto-collapsing setup/permission cards once healthy.
 
 ### Universal Web ShareDrop (Zero-Install · Works Everywhere)
 
@@ -132,7 +137,7 @@ A fast, open-source spiritual successor to Microsoft Phone Link — built with T
 ## 3-Step Setup
 
 1. **Download from [Releases](https://github.com/SenseGamein1/BirdgerDroid/releases/latest):**
-   - Windows: `BirdgerDroid_1.1.0_x64-setup.exe` (automatically registers Private-LAN Windows Firewall rules for ports `53317` & `53318`).
+   - Windows: `BirdgerDroid_1.2.0_x64-setup.exe` (automatically registers Private-LAN Windows Firewall rules for ports `53317` & `53318` and tray auto-start).
    - Android: `app-release.apk` (R8-minified, signed release build, Android 8.0+ / API 26–35).
    - Optional: `BirdgerDroid-ChromeExt.zip` (load unpacked in `chrome://extensions` with Developer Mode).
 2. **Install & Launch Both Apps:**

@@ -69,7 +69,7 @@ fun FeaturesScreen(
                 "clipboard" -> onOpenClipboard
                 "otp_bridge", "notifications", "calls_sms", "gallery" -> onOpenHealth
                 "pc_dock" -> onOpenDock
-                "peripherals" -> onOpenTrackpad
+                "peripherals", "mic_only" -> onOpenTrackpad
                 else -> null
             }
             FeatureCard(

@@ -65,12 +65,24 @@ pub struct StreamFrameDto {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct MicStatusDto {
+    pub active: bool,
+    pub sample_rate_hz: u32,
+    pub vu_level_pct: f32,
+    pub packets_received: u64,
+    pub last_packet_unix: i64,
+    pub monitor_enabled: bool,
+    pub virtual_cable_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct PeripheralsSnapshotDto {
     pub dock: DockConfig,
     pub mixer: AudioMixerSnapshot,
     pub active_foreground_process: String,
     pub mirroring_active: bool,
     pub webcam_active: bool,
+    pub mic: MicStatusDto,
     pub latest_mirror_frame: Option<StreamFrameDto>,
     pub latest_camera_frame: Option<StreamFrameDto>,
     pub pc_cpu_pct: f32,
@@ -88,6 +100,11 @@ struct DockInner {
     latest_camera_frame: Option<StreamFrameDto>,
     last_fg_proc: String,
     audio_cache: HashMap<String, usize>,
+    mic_packets: u64,
+    mic_vu_pct: f32,
+    mic_sample_rate: u32,
+    mic_last_unix: i64,
+    mic_monitor_enabled: bool,
 }
 
 pub struct DockAndPeripheralsModule {
@@ -124,19 +141,44 @@ impl DockAndPeripheralsModule {
                 latest_camera_frame: None,
                 last_fg_proc: String::new(),
                 audio_cache: HashMap::new(),
+                mic_packets: 0,
+                mic_vu_pct: 0.0,
+                mic_sample_rate: 16000,
+                mic_last_unix: 0,
+                mic_monitor_enabled: false,
             })),
         })
     }
 
     pub fn snapshot(&self) -> PeripheralsSnapshotDto {
         let (cpu, ram) = self.platform.system_cpu_ram_pct();
+        let mixer = self.platform.get_audio_mixer();
+        let virtual_cable_name = mixer.outputs.iter().find_map(|o| {
+            let low = o.name.to_lowercase();
+            if low.contains("cable") || low.contains("voicemeeter") || low.contains("virtual") {
+                Some(o.name.clone())
+            } else {
+                None
+            }
+        });
+        let now = chrono::Utc::now().timestamp();
         let g = self.inner.lock().expect("dock lock");
+        let mic_active = g.mic_last_unix > 0 && now - g.mic_last_unix <= 3;
         PeripheralsSnapshotDto {
             dock: g.config.clone(),
-            mixer: self.platform.get_audio_mixer(),
+            mixer,
             active_foreground_process: g.last_fg_proc.clone(),
             mirroring_active: g.mirroring_active,
             webcam_active: g.webcam_active,
+            mic: MicStatusDto {
+                active: mic_active,
+                sample_rate_hz: g.mic_sample_rate,
+                vu_level_pct: if mic_active { g.mic_vu_pct } else { 0.0 },
+                packets_received: g.mic_packets,
+                last_packet_unix: g.mic_last_unix,
+                monitor_enabled: g.mic_monitor_enabled,
+                virtual_cable_name,
+            },
             latest_mirror_frame: g.latest_mirror_frame.clone(),
             latest_camera_frame: g.latest_camera_frame.clone(),
             pc_cpu_pct: cpu,
@@ -290,6 +332,41 @@ impl DockAndPeripheralsModule {
             }))
     }
 
+    pub fn set_mic_monitor(&self, enabled: bool) {
+        self.inner.lock().expect("dock lock").mic_monitor_enabled = enabled;
+        if !enabled {
+            self.platform.stop_mic_playback();
+        }
+    }
+
+    pub fn control_mic(&self, start: bool, sample_rate: u32, gain: f32, mute: bool) -> Result<(), String> {
+        {
+            let mut g = self.inner.lock().expect("dock lock");
+            if sample_rate > 0 {
+                g.mic_sample_rate = sample_rate;
+            }
+            if !start {
+                g.mic_last_unix = 0;
+                g.mic_vu_pct = 0.0;
+            }
+        }
+        if !start {
+            self.platform.stop_mic_playback();
+        }
+        self.session
+            .send_payload_blocking(v1::envelope::Payload::AudioControl(
+                v1::AudioStreamControl {
+                    direction: v1::AudioStreamDirection::AudioPhoneMicToPc as i32,
+                    start,
+                    sample_rate: sample_rate.max(16000),
+                    channels: 1,
+                    gain: gain.clamp(0.2, 4.0),
+                    mute,
+                    noise_suppress: true,
+                },
+            ))
+    }
+
     pub fn send_input_to_phone(&self, kind: i32, dx: f32, dy: f32, button_or_key: u32, pressed: bool, text: String) -> Result<(), String> {
         self.session
             .send_payload_blocking(v1::envelope::Payload::InputEvent(v1::InputEvent {
@@ -379,8 +456,22 @@ impl DockAndPeripheralsModule {
                             }
                         }
                         Some(v1::envelope::Payload::AudioPacket(pkt)) => {
-                            let mut g = me.inner.lock().expect("dock lock");
-                            *g.audio_cache.entry(format!("{:?}", pkt.direction)).or_insert(0) += 1;
+                            let is_mic = pkt.direction == v1::AudioStreamDirection::AudioPhoneMicToPc as i32;
+                            let vu = if is_mic { compute_pcm16_vu_pct(&pkt.opus_frame) } else { 0.0 };
+                            let now = chrono::Utc::now().timestamp();
+                            let (monitor, sr) = {
+                                let mut g = me.inner.lock().expect("dock lock");
+                                *g.audio_cache.entry(format!("{:?}", pkt.direction)).or_insert(0) += 1;
+                                if is_mic {
+                                    g.mic_packets += 1;
+                                    g.mic_vu_pct = vu;
+                                    g.mic_last_unix = now;
+                                }
+                                (g.mic_monitor_enabled, g.mic_sample_rate)
+                            };
+                            if is_mic && monitor && !pkt.opus_frame.is_empty() {
+                                me.platform.play_mic_pcm(sr.max(16000), &pkt.opus_frame);
+                            }
                         }
                         _ => {}
                     },
@@ -490,6 +581,26 @@ impl DockAndPeripheralsModule {
             }
             _ => {}
         }
+    }
+}
+
+fn compute_pcm16_vu_pct(bytes: &[u8]) -> f32 {
+    if bytes.len() < 2 {
+        return 0.0;
+    }
+    let mut sum_sq = 0.0f64;
+    let mut count = 0usize;
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        let s = i16::from_le_bytes([bytes[i], bytes[i + 1]]) as f64 / 32768.0;
+        sum_sq += s * s;
+        count += 1;
+        i += 2;
+    }
+    if count == 0 {
+        0.0
+    } else {
+        ((sum_sq / count as f64).sqrt() * 240.0).clamp(0.0, 100.0) as f32
     }
 }
 

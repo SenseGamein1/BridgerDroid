@@ -35,6 +35,7 @@ import java.util.concurrent.ConcurrentHashMap
 class BridgeNotificationListener : NotificationListenerService() {
     private val sentIconPackages = ConcurrentHashMap.newKeySet<String>()
     private val lastMediaHash = ConcurrentHashMap<String, String>()
+    private val lastContentDigest = ConcurrentHashMap<String, String>()
     private val actionMap = ConcurrentHashMap<String, Notification.Action>()
 
     override fun onListenerConnected() {
@@ -60,6 +61,7 @@ class BridgeNotificationListener : NotificationListenerService() {
         if (notif.packageName == packageName) return
         actionMap.keys.removeIf { it.startsWith("${notif.key}::") }
         lastMediaHash.remove(notif.key)
+        lastContentDigest.remove(notif.key)
         val event = NotificationEvent.newBuilder()
             .setKey(notif.key)
             .setOp(NotificationOp.NOTIF_REMOVED)
@@ -72,6 +74,7 @@ class BridgeNotificationListener : NotificationListenerService() {
         if (resetIcons) {
             sentIconPackages.clear()
             lastMediaHash.clear()
+            lastContentDigest.clear()
         }
         runCatching {
             activeNotifications?.forEach { sbn ->
@@ -141,15 +144,16 @@ class BridgeNotificationListener : NotificationListenerService() {
                 for (entry in rawMsgs.takeLast(12)) {
                     val b = entry as? Bundle ?: continue
                     val text = b.getCharSequence("text")?.toString().orEmpty()
-                    val senderObj = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    var senderName = b.getCharSequence("sender")?.toString().orEmpty()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         @Suppress("DEPRECATION")
-                        b.getParcelable<Person>("sender_person")
-                    } else null
-                    val senderName = senderObj?.name?.toString()
-                        ?: b.getCharSequence("sender")?.toString()
-                        ?: ""
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && senderObj?.icon != null) {
-                        messagingSenderIcon = senderObj.icon
+                        val senderObj = b.getParcelable<Person>("sender_person")
+                        if (senderObj != null) {
+                            senderName = senderObj.name?.toString().orEmpty().ifBlank { senderName }
+                            if (senderObj.icon != null) {
+                                messagingSenderIcon = senderObj.icon
+                            }
+                        }
                     }
                     if (text.isNotBlank()) {
                         msgLines.add(if (senderName.isNotBlank()) "$senderName: $text" else text)
@@ -207,6 +211,12 @@ class BridgeNotificationListener : NotificationListenerService() {
         val progMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val progCur = extras.getInt(Notification.EXTRA_PROGRESS, 0)
         val progIndet = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+
+        // Deduplicate unchanged refreshes (e.g. Android posting identical ongoing tick)
+        val contentDigest = "$title|$body|$subText|${msgLines.joinToString("\u001F")}|$progCur/$progMax/$progIndet"
+        if (!forceMedia && lastContentDigest[sbn.key] == contentDigest) {
+            return
+        }
 
         val builder = NotificationEvent.newBuilder()
             .setKey(sbn.key)
@@ -271,6 +281,7 @@ class BridgeNotificationListener : NotificationListenerService() {
 
         val sent = onNotificationEvent?.invoke(builder.build()) == true
         if (sent) {
+            lastContentDigest[sbn.key] = contentDigest
             if (needAppIcon && builder.appIconPng.size() > 0) {
                 sentIconPackages.add(sbn.packageName)
             }

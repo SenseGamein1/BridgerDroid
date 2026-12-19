@@ -12,10 +12,12 @@ import android.os.Bundle
 import android.os.IBinder
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
@@ -72,6 +74,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -122,6 +126,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            // Seamlessly sync any newly copied phone clipboard item -> PC whenever app regains focus
+            serviceState?.clipboardModule?.pushCurrentClipboard(lifecycleScope, silentIfEmpty = true)
+        }
+    }
+
     override fun onDestroy() {
         runCatching { unbindService(connection) }
         super.onDestroy()
@@ -142,19 +154,53 @@ private fun BirdgerDroidApp(service: BridgeForegroundService?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by remember { mutableStateOf(NavTab.CONNECT) }
+    var moreSubTab by remember { mutableIntStateOf(0) }
+    val navHistory = remember { mutableStateListOf<Pair<NavTab, Int>>() }
+    var deskStandActive by remember { mutableStateOf(false) }
+    var permRefreshSignal by remember { mutableIntStateOf(0) }
     var showQrScanner by remember { mutableStateOf(false) }
     var bannerMessage by remember { mutableStateOf<String?>(null) }
+
+    fun navigateTo(nextTab: NavTab, nextMoreSub: Int = moreSubTab) {
+        if (nextTab == tab && (nextTab != NavTab.MORE || nextMoreSub == moreSubTab)) return
+        navHistory.add(tab to moreSubTab)
+        if (navHistory.size > 20) navHistory.removeAt(0)
+        if (nextTab != NavTab.DOCK) deskStandActive = false
+        tab = nextTab
+        moreSubTab = nextMoreSub
+    }
+
+    // Back button pops previous menu/sub-tab instead of instantly exiting the app!
+    BackHandler(enabled = showQrScanner || deskStandActive || navHistory.isNotEmpty() || tab != NavTab.CONNECT) {
+        when {
+            showQrScanner -> showQrScanner = false
+            deskStandActive -> deskStandActive = false
+            navHistory.isNotEmpty() -> {
+                val (prevTab, prevSub) = navHistory.removeAt(navHistory.lastIndex)
+                tab = prevTab
+                moreSubTab = prevSub
+            }
+            else -> tab = NavTab.CONNECT
+        }
+    }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) showQrScanner = true
-        else bannerMessage = "Camera permission is required to scan the QR code."
+        permRefreshSignal++
+        if (granted) {
+            onBannerHint(tab) { showQrScanner = true }
+            bannerMessage = "Camera permission granted!"
+        } else {
+            bannerMessage = "Camera permission is required to scan the QR code."
+        }
     }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { }
+    ) {
+        permRefreshSignal++
+    }
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -187,59 +233,63 @@ private fun BirdgerDroidApp(service: BridgeForegroundService?) {
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = if (deskStandActive) androidx.compose.ui.graphics.Color.Black else MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                title = { Text("BirdgerDroid", fontWeight = FontWeight.SemiBold) },
-                actions = {
-                    StatusChip(
-                        connected = sessionState.connected,
-                        label = if (sessionState.connected) {
-                            val rtt = sessionState.rttMs?.let { " · ${it}ms" }.orEmpty()
-                            "${sessionState.transport}$rtt"
-                        } else "Ready",
-                        onClick = { service?.session?.sendPingNow(scope) }
-                    )
-                    Spacer(Modifier.width(12.dp))
-                }
-            )
+            if (!deskStandActive) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    ),
+                    title = { Text("BirdgerDroid", fontWeight = FontWeight.SemiBold) },
+                    actions = {
+                        StatusChip(
+                            connected = sessionState.connected,
+                            label = if (sessionState.connected) {
+                                val rtt = sessionState.rttMs?.let { " · ${it}ms" }.orEmpty()
+                                "${sessionState.transport}$rtt"
+                            } else "Ready",
+                            onClick = { service?.session?.sendPingNow(scope) }
+                        )
+                        Spacer(Modifier.width(12.dp))
+                    }
+                )
+            }
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                NavigationBarItem(
-                    selected = tab == NavTab.CONNECT,
-                    onClick = { tab = NavTab.CONNECT },
-                    icon = { Icon(Icons.Default.Link, contentDescription = null) },
-                    label = { Text(NavTab.CONNECT.label) }
-                )
-                NavigationBarItem(
-                    selected = tab == NavTab.DOCK,
-                    onClick = { tab = NavTab.DOCK },
-                    icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
-                    label = { Text(NavTab.DOCK.label) }
-                )
-                NavigationBarItem(
-                    selected = tab == NavTab.TRACKPAD,
-                    onClick = { tab = NavTab.TRACKPAD },
-                    icon = { Icon(Icons.Default.TouchApp, contentDescription = null) },
-                    label = { Text(NavTab.TRACKPAD.label) }
-                )
-                NavigationBarItem(
-                    selected = tab == NavTab.FEATURES,
-                    onClick = { tab = NavTab.FEATURES },
-                    icon = { Icon(Icons.Default.Apps, contentDescription = null) },
-                    label = { Text(NavTab.FEATURES.label) }
-                )
-                NavigationBarItem(
-                    selected = tab == NavTab.MORE,
-                    onClick = { tab = NavTab.MORE },
-                    icon = { Icon(Icons.Default.HealthAndSafety, contentDescription = null) },
-                    label = { Text(NavTab.MORE.label) }
-                )
+            if (!deskStandActive) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    NavigationBarItem(
+                        selected = tab == NavTab.CONNECT,
+                        onClick = { navigateTo(NavTab.CONNECT) },
+                        icon = { Icon(Icons.Default.Link, contentDescription = null) },
+                        label = { Text(NavTab.CONNECT.label) }
+                    )
+                    NavigationBarItem(
+                        selected = tab == NavTab.DOCK,
+                        onClick = { navigateTo(NavTab.DOCK) },
+                        icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
+                        label = { Text(NavTab.DOCK.label) }
+                    )
+                    NavigationBarItem(
+                        selected = tab == NavTab.TRACKPAD,
+                        onClick = { navigateTo(NavTab.TRACKPAD) },
+                        icon = { Icon(Icons.Default.TouchApp, contentDescription = null) },
+                        label = { Text(NavTab.TRACKPAD.label) }
+                    )
+                    NavigationBarItem(
+                        selected = tab == NavTab.FEATURES,
+                        onClick = { navigateTo(NavTab.FEATURES) },
+                        icon = { Icon(Icons.Default.Apps, contentDescription = null) },
+                        label = { Text(NavTab.FEATURES.label) }
+                    )
+                    NavigationBarItem(
+                        selected = tab == NavTab.MORE,
+                        onClick = { navigateTo(NavTab.MORE, 0) },
+                        icon = { Icon(Icons.Default.HealthAndSafety, contentDescription = null) },
+                        label = { Text(NavTab.MORE.label) }
+                    )
+                }
             }
         }
     ) { padding ->
@@ -281,9 +331,9 @@ private fun BirdgerDroidApp(service: BridgeForegroundService?) {
                     NavTab.CONNECT -> ConnectScreen(
                         service = service,
                         sessionState = sessionState,
-                        onOpenDock = { tab = NavTab.DOCK },
-                        onOpenTrackpad = { tab = NavTab.TRACKPAD },
-                        onOpenFeatures = { tab = NavTab.FEATURES },
+                        onOpenDock = { navigateTo(NavTab.DOCK) },
+                        onOpenTrackpad = { navigateTo(NavTab.TRACKPAD) },
+                        onOpenFeatures = { navigateTo(NavTab.FEATURES) },
                         onScanQr = {
                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
                                 == PackageManager.PERMISSION_GRANTED
@@ -295,6 +345,8 @@ private fun BirdgerDroidApp(service: BridgeForegroundService?) {
 
                     NavTab.DOCK -> DockScreen(
                         service = service,
+                        deskStandActive = deskStandActive,
+                        onDeskStandChanged = { deskStandActive = it },
                         onBanner = { bannerMessage = it }
                     )
 
@@ -305,14 +357,17 @@ private fun BirdgerDroidApp(service: BridgeForegroundService?) {
 
                     NavTab.FEATURES -> FeaturesScreen(
                         service = service,
-                        onOpenDock = { tab = NavTab.DOCK },
-                        onOpenTrackpad = { tab = NavTab.TRACKPAD },
-                        onOpenClipboard = { tab = NavTab.MORE },
-                        onOpenHealth = { tab = NavTab.MORE }
+                        onOpenDock = { navigateTo(NavTab.DOCK) },
+                        onOpenTrackpad = { navigateTo(NavTab.TRACKPAD) },
+                        onOpenClipboard = { navigateTo(NavTab.MORE, 1) },
+                        onOpenHealth = { navigateTo(NavTab.MORE, 0) }
                     )
 
                     NavTab.MORE -> PermissionHealthScreen(
                         service = service,
+                        subTab = moreSubTab,
+                        permRefreshSignal = permRefreshSignal,
+                        onSubTabChange = { nextSub -> navigateTo(NavTab.MORE, nextSub) },
                         onRequestCamera = { cameraLauncher.launch(Manifest.permission.CAMERA) },
                         onRequestNotifications = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -325,6 +380,10 @@ private fun BirdgerDroidApp(service: BridgeForegroundService?) {
             }
         }
     }
+}
+
+private fun onBannerHint(tab: NavTab, openScanner: () -> Unit) {
+    if (tab == NavTab.CONNECT) openScanner()
 }
 
 @Composable
@@ -446,7 +505,7 @@ private fun ConnectScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = onOpenDock) { Text("PC Dock") }
                             OutlinedButton(onClick = onOpenTrackpad) { Text("Trackpad") }
-                            OutlinedButton(onClick = onOpenFeatures) { Text("All") }
+                            OutlinedButton(onClick = onOpenFeatures) { Text("Features") }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { service?.commsModule?.stopRinging() }) { Text("Stop Ring") }

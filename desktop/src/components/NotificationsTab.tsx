@@ -57,6 +57,8 @@ export function NotificationsTab({ notify }: { notify: NotifyFn }) {
   const [blockPkg, setBlockPkg] = useState("");
   const [mutePkg, setMutePkg] = useState("");
   const [prioPkg, setPrioPkg] = useState("");
+  const [noiseDraft, setNoiseDraft] = useState("");
+  const [appMatrixSearch, setAppMatrixSearch] = useState("");
 
   const load = () => {
     invoke<CommsSnapshotDto>("get_comms_snapshot").then(setComms).catch(() => {});
@@ -88,6 +90,40 @@ export function NotificationsTab({ notify }: { notify: NotifyFn }) {
     }
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
   }, [comms?.notifications]);
+
+  const knownApps = useMemo(() => {
+    const map = new Map<string, { pkg: string; name: string; icon: string | null; count: number }>();
+    for (const n of [...(comms?.notifications ?? []), ...(comms?.history ?? [])]) {
+      const existing = map.get(n.package_name);
+      if (existing) {
+        existing.count += 1;
+        if (!existing.icon && (n.app_icon_data_url || n.small_icon_data_url)) {
+          existing.icon = n.app_icon_data_url || n.small_icon_data_url;
+        }
+      } else {
+        map.set(n.package_name, {
+          pkg: n.package_name,
+          name: n.app_name || n.package_name,
+          icon: n.app_icon_data_url || n.small_icon_data_url,
+          count: 1,
+        });
+      }
+    }
+    const extraPkgs = [
+      ...(comms?.prefs.blocked_packages ?? []),
+      ...(comms?.prefs.muted_toast_packages ?? []),
+      ...(comms?.prefs.priority_packages ?? []),
+    ];
+    for (const pkg of extraPkgs) {
+      if (!map.has(pkg)) {
+        map.set(pkg, { pkg, name: pkg, icon: null, count: 0 });
+      }
+    }
+    const q = appMatrixSearch.trim().toLowerCase();
+    return Array.from(map.values())
+      .filter((a) => !q || a.name.toLowerCase().includes(q) || a.pkg.toLowerCase().includes(q))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [comms?.notifications, comms?.history, comms?.prefs, appMatrixSearch]);
 
   const sourceList = subTab === "history" ? comms?.history ?? [] : comms?.notifications ?? [];
 
@@ -303,14 +339,42 @@ export function NotificationsTab({ notify }: { notify: NotifyFn }) {
         )}
 
         {n.big_picture_data_url && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <img
-              src={n.big_picture_data_url}
-              alt={n.title || n.app_name}
-              className="m3-notif-bigpic"
-              onClick={() => setLightboxNotif(n)}
-            />
-            <div className="m3-chips">
+          comms?.prefs.show_big_picture_in_hub !== false ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <img
+                src={n.big_picture_data_url}
+                alt={n.title || n.app_name}
+                className="m3-notif-bigpic"
+                onClick={() => setLightboxNotif(n)}
+              />
+              <div className="m3-chips">
+                <button
+                  className="m3-btn text"
+                  onClick={() =>
+                    invoke("copy_notification_image", { key: n.key })
+                      .then(() => notify("info", "Copied notification image to Windows clipboard."))
+                      .catch((e) => notify("warn", String(e)))
+                  }
+                >
+                  <ImageIcon size={13} /> Copy Image
+                </button>
+                <button
+                  className="m3-btn text"
+                  onClick={() =>
+                    invoke("open_notification_image", { key: n.key }).catch((e) =>
+                      notify("warn", String(e))
+                    )
+                  }
+                >
+                  <ExternalLink size={13} /> Open Image
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+              <button className="m3-assist-chip" onClick={() => setLightboxNotif(n)}>
+                <ImageIcon size={13} /> Preview hidden · Click to open
+              </button>
               <button
                 className="m3-btn text"
                 onClick={() =>
@@ -319,20 +383,10 @@ export function NotificationsTab({ notify }: { notify: NotifyFn }) {
                     .catch((e) => notify("warn", String(e)))
                 }
               >
-                <ImageIcon size={13} /> Copy Image
-              </button>
-              <button
-                className="m3-btn text"
-                onClick={() =>
-                  invoke("open_notification_image", { key: n.key }).catch((e) =>
-                    notify("warn", String(e))
-                  )
-                }
-              >
-                <ExternalLink size={13} /> Open Image
+                Copy Image
               </button>
             </div>
-          </div>
+          )
         )}
 
         {!isHistory && n.actions.length > 0 && (
@@ -781,6 +835,22 @@ export function NotificationsTab({ notify }: { notify: NotifyFn }) {
                 Images in Toasts: {comms.prefs.show_images_in_toasts ? "ON" : "OFF"}
               </button>
               <button
+                className={`m3-swatch ${comms.prefs.show_big_picture_in_hub ? "active" : ""}`}
+                onClick={() => updatePrefs({ show_big_picture_in_hub: !comms.prefs.show_big_picture_in_hub })}
+              >
+                Big Picture in Hub: {comms.prefs.show_big_picture_in_hub ? "ON" : "OFF"}
+              </button>
+              <button
+                className={`m3-swatch ${comms.prefs.filter_input_method_notifications ? "active" : ""}`}
+                onClick={() =>
+                  updatePrefs({
+                    filter_input_method_notifications: !comms.prefs.filter_input_method_notifications,
+                  })
+                }
+              >
+                Filter Keyboard / IME Noise: {comms.prefs.filter_input_method_notifications ? "ON" : "OFF"}
+              </button>
+              <button
                 className={`m3-swatch ${comms.prefs.inline_reply_in_toasts ? "active" : ""}`}
                 onClick={() => updatePrefs({ inline_reply_in_toasts: !comms.prefs.inline_reply_in_toasts })}
               >
@@ -809,12 +879,83 @@ export function NotificationsTab({ notify }: { notify: NotifyFn }) {
                 Auto-Pause Media on Call: {comms.prefs.auto_pause_media_on_call ? "ON" : "OFF"}
               </button>
               <button
+                className={`m3-swatch ${comms.prefs.auto_resume_media_after_call ? "active" : ""}`}
+                onClick={() =>
+                  updatePrefs({
+                    auto_resume_media_after_call: !comms.prefs.auto_resume_media_after_call,
+                  })
+                }
+              >
+                Auto-Resume Media After Call: {comms.prefs.auto_resume_media_after_call ? "ON" : "OFF"}
+              </button>
+              <button
                 className={`m3-swatch ${comms.prefs.battery_alerts_enabled ? "active" : ""}`}
                 onClick={() => updatePrefs({ battery_alerts_enabled: !comms.prefs.battery_alerts_enabled })}
               >
                 Battery Alerts: {comms.prefs.battery_alerts_enabled ? "ON" : "OFF"}
               </button>
             </div>
+
+            <div className="m3-muted" style={{ fontSize: 12 }}>
+              <strong>Keyboard / IME Noise Filter</strong> hides Samsung Keyboard / &ldquo;Select keyboard&rdquo; /
+              &ldquo;Change input method&rdquo; alerts while keeping Termux and real Android System notifications enabled.
+              <strong> Auto-Resume Media</strong> only resumes playback if BirdgerDroid paused it for that call.
+            </div>
+
+            <div className="m3-fields-row">
+              <div className="m3-field" style={{ flex: 2 }}>
+                <label>Extra System Noise Keywords to Hide (case-insensitive substring)</label>
+                <input
+                  value={noiseDraft}
+                  onChange={(e) => setNoiseDraft(e.target.value)}
+                  placeholder="e.g. select keyboard, usb charging"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && noiseDraft.trim()) {
+                      const kw = noiseDraft.trim().toLowerCase();
+                      const cur = comms.prefs.noise_keywords ?? [];
+                      if (!cur.includes(kw)) {
+                        updatePrefs({ noise_keywords: [...cur, kw] });
+                      }
+                      setNoiseDraft("");
+                    }
+                  }}
+                />
+              </div>
+              <button
+                className="m3-btn outlined"
+                style={{ alignSelf: "flex-end" }}
+                onClick={() => {
+                  const kw = noiseDraft.trim().toLowerCase();
+                  if (!kw) return;
+                  const cur = comms.prefs.noise_keywords ?? [];
+                  if (!cur.includes(kw)) {
+                    updatePrefs({ noise_keywords: [...cur, kw] });
+                    notify("info", `Added noise keyword "${kw}".`);
+                  }
+                  setNoiseDraft("");
+                }}
+              >
+                Add Keyword
+              </button>
+            </div>
+            {(comms.prefs.noise_keywords ?? []).length > 0 && (
+              <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                {comms.prefs.noise_keywords.map((kw) => (
+                  <button
+                    key={kw}
+                    className="m3-assist-chip"
+                    onClick={() =>
+                      updatePrefs({
+                        noise_keywords: comms.prefs.noise_keywords.filter((x) => x !== kw),
+                      })
+                    }
+                    title="Click to remove keyword"
+                  >
+                    {kw} <X size={12} />
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="m3-fields-row">
               <button
@@ -852,7 +993,86 @@ export function NotificationsTab({ notify }: { notify: NotifyFn }) {
           </div>
 
           <div className="m3-card">
-            <h2 className="m3-title">Per-App Lists (Blocked · Muted Toasts · Priority)</h2>
+            <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+              <h2 className="m3-title">1-Tap Per-App Notification Toggles</h2>
+              <span className="m3-muted">{knownApps.length} apps</span>
+            </div>
+            <div className="m3-field">
+              <input
+                value={appMatrixSearch}
+                onChange={(e) => setAppMatrixSearch(e.target.value)}
+                placeholder="Filter seen apps (e.g. WhatsApp, Termux, System UI)..."
+              />
+            </div>
+            {knownApps.length === 0 ? (
+              <div className="m3-muted">
+                Apps appear here automatically as notifications arrive, or add any package manually below.
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 340, overflowY: "auto" }}>
+                {knownApps.map((app) => {
+                  const isBlocked = comms.prefs.blocked_packages.includes(app.pkg);
+                  const isMuted = comms.prefs.muted_toast_packages.includes(app.pkg);
+                  const isPriority = comms.prefs.priority_packages.includes(app.pkg);
+                  return (
+                    <div key={app.pkg} className="m3-app-toggle-row">
+                      {app.icon ? (
+                        <img src={app.icon} alt="" />
+                      ) : (
+                        <span
+                          style={{
+                            width: 26,
+                            height: 26,
+                            borderRadius: 8,
+                            display: "grid",
+                            placeItems: "center",
+                            background: "var(--md-surface-highest)",
+                          }}
+                        >
+                          <Bell size={13} />
+                        </span>
+                      )}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {app.name}
+                        </div>
+                        <div className="m3-muted m3-mono" style={{ fontSize: 10.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {app.pkg}
+                        </div>
+                      </div>
+                      <div className="m3-chips" style={{ gap: 5, flexWrap: "nowrap" }}>
+                        <button
+                          className={`m3-swatch ${!isBlocked ? "active" : ""}`}
+                          style={{ padding: "4px 10px", fontSize: 11.5 }}
+                          onClick={() => toggleListPkg("blocked_packages", app.pkg, "Blocked Apps")}
+                        >
+                          {isBlocked ? "Blocked" : "Allow"}
+                        </button>
+                        <button
+                          className={`m3-swatch ${!isMuted && !isBlocked ? "active" : ""}`}
+                          style={{ padding: "4px 10px", fontSize: 11.5 }}
+                          disabled={isBlocked}
+                          onClick={() => toggleListPkg("muted_toast_packages", app.pkg, "Muted Toasts")}
+                        >
+                          {isMuted ? "Muted" : "Toast"}
+                        </button>
+                        <button
+                          className={`m3-swatch ${isPriority ? "active" : ""}`}
+                          style={{ padding: "4px 10px", fontSize: 11.5 }}
+                          onClick={() => toggleListPkg("priority_packages", app.pkg, "Priority Apps")}
+                        >
+                          ★ Priority
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="m3-card">
+            <h2 className="m3-title">Add Package Manually (Blocked · Muted Toasts · Priority)</h2>
             <div className="m3-fields-row">
               <div className="m3-field" style={{ flex: 1 }}>
                 <label>Block Completely (hidden from Hub &amp; Toasts)</label>

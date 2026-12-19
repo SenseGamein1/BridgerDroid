@@ -51,6 +51,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -111,15 +113,18 @@ class CommsModule(
             }
         }
 
-        // Send all active notifications (including Android System + fresh icons!) whenever a PC connects
+        // Send all active notifications ONLY on actual disconnect->connect transitions (never on RTT ping updates!)
         scope.launch(Dispatchers.IO) {
-            session.state.collectLatest { st ->
-                if (st.connected) {
-                    delay(600L)
-                    BridgeNotificationListener.instance?.syncAllActiveNotifications(resetIcons = true)
-                    pushTelemetry(scope)
+            session.state
+                .map { it.connected }
+                .distinctUntilChanged()
+                .collectLatest { isConnected ->
+                    if (isConnected) {
+                        delay(600L)
+                        BridgeNotificationListener.instance?.syncAllActiveNotifications(resetIcons = true)
+                        pushTelemetry(scope)
+                    }
                 }
-            }
         }
 
         telemetryJob = scope.launch(Dispatchers.IO) {

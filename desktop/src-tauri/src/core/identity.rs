@@ -34,6 +34,8 @@ pub struct TrustedPeer {
     pub paired_at: String,
 }
 
+type PendingPairState = (String, String, i64, u32); // (secret, 6-digit pin, expires_unix, failed_attempts)
+
 pub struct IdentityManager {
     pub device_id: String,
     pub device_name: String,
@@ -42,7 +44,7 @@ pub struct IdentityManager {
     pub key_der_bytes: Vec<u8>,
     peers_path: PathBuf,
     peers: Arc<Mutex<HashMap<String, TrustedPeer>>>,
-    pending_pair_secret: Arc<Mutex<Option<(String, String, i64)>>>, // (secret, 6-digit pin, expires_unix)
+    pending_pair_secret: Arc<Mutex<Option<PendingPairState>>>,
 }
 
 impl IdentityManager {
@@ -125,14 +127,14 @@ impl IdentityManager {
         let num = u32::from_be_bytes([raw.as_bytes()[0], raw.as_bytes()[1], raw.as_bytes()[2], raw.as_bytes()[3]]) % 1_000_000;
         let pin = format!("{num:06}");
         let exp = chrono::Utc::now().timestamp() + 300;
-        *self.pending_pair_secret.lock().expect("pair lock") = Some((secret.clone(), pin.clone(), exp));
+        *self.pending_pair_secret.lock().expect("pair lock") = Some((secret.clone(), pin.clone(), exp, 0));
         (secret, pin, exp)
     }
 
     pub fn current_pairing_window(&self) -> Option<(String, String, i64)> {
         let guard = self.pending_pair_secret.lock().expect("pair lock");
-        if let Some((sec, pin, exp)) = guard.as_ref() {
-            if chrono::Utc::now().timestamp() <= *exp {
+        if let Some((sec, pin, exp, fails)) = guard.as_ref() {
+            if chrono::Utc::now().timestamp() <= *exp && *fails < 5 {
                 return Some((sec.clone(), pin.clone(), *exp));
             }
         }
@@ -140,10 +142,21 @@ impl IdentityManager {
     }
 
     pub fn verify_pair_secret_or_pin(&self, token: &str) -> bool {
-        let guard = self.pending_pair_secret.lock().expect("pair lock");
-        if let Some((sec, pin, exp)) = guard.as_ref() {
-            if chrono::Utc::now().timestamp() <= *exp && !token.is_empty() && (token == sec || token == pin) {
+        let mut guard = self.pending_pair_secret.lock().expect("pair lock");
+        if let Some((sec, pin, exp, fails)) = guard.as_mut() {
+            if chrono::Utc::now().timestamp() > *exp || *fails >= 5 {
+                *guard = None;
+                return false;
+            }
+            if !token.is_empty() && (token == sec.as_str() || token == pin.as_str()) {
+                // Single-use pairing token reset on success so replay is blocked
+                *guard = None;
                 return true;
+            }
+            *fails += 1;
+            if *fails >= 5 {
+                // Lock out pairing window after 5 wrong PIN guesses to prevent LAN brute-forcing
+                *guard = None;
             }
         }
         false
@@ -374,8 +387,14 @@ mod tests {
         let (sec, pin, _) = id1.start_pairing_window();
         assert_eq!(pin.len(), 6);
         assert!(id1.verify_pair_secret_or_pin(&sec));
-        assert!(id1.verify_pair_secret_or_pin(&pin));
-        assert!(!id1.verify_pair_secret_or_pin("wrong"));
+        // Single-use token invalidated after successful match
+        assert!(!id1.verify_pair_secret_or_pin(&pin));
+        let (_, pin2, _) = id1.start_pairing_window();
+        for _ in 0..5 {
+            assert!(!id1.verify_pair_secret_or_pin("000000"));
+        }
+        // Locked out after 5 wrong guesses even with the real PIN
+        assert!(!id1.verify_pair_secret_or_pin(&pin2));
 
         let _ = fs::remove_dir_all(&dir);
     }

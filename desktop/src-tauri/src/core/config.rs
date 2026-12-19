@@ -14,7 +14,8 @@ pub struct AppSettings {
     pub auto_usb_tunnel: bool,
     pub auto_lan_discovery: bool,
     pub clipboard_auto_sync: bool,
-    pub clipboard_sensitive_expiry_sec: u32,
+    pub clipboard_history_retention_sec: u32, // 0 = never auto-delete
+    pub clipboard_sensitive_expiry_sec: u32,  // 0 = never auto-delete
     pub otp_auto_copy: bool,
     pub otp_show_pill: bool,
     pub modules: BTreeMap<String, bool>,
@@ -46,6 +47,7 @@ impl Default for AppSettings {
             auto_usb_tunnel: true,
             auto_lan_discovery: true,
             clipboard_auto_sync: true,
+            clipboard_history_retention_sec: 0,
             clipboard_sensitive_expiry_sec: 60,
             otp_auto_copy: true,
             otp_show_pill: true,

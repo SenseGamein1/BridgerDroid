@@ -6,9 +6,15 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import io.birdgerdroid.app.core.DiagnosticsLog
 import io.birdgerdroid.app.core.IdentityManager
@@ -66,7 +72,44 @@ class ClipboardModule(
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         val scope = activeScope ?: return@OnPrimaryClipChangedListener
-        pushCurrentClipboard(scope, silentIfEmpty = true)
+        // First try direct read (works in foreground or with READ_LOGS/appops on some ROMs)
+        if (!pushCurrentClipboard(scope, silentIfEmpty = true)) {
+            // Android 10-13+ background fallback: grab 1px transparent overlay focus briefly
+            readClipboardViaOverlayFocus(scope)
+        }
+    }
+
+    private fun readClipboardViaOverlayFocus(scope: CoroutineScope) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (!Settings.canDrawOverlays(context)) return
+        val handler = Handler(Looper.getMainLooper())
+        handler.post {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@post
+            val view = View(context)
+            val params = WindowManager.LayoutParams(
+                1,
+                1,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = 0
+                y = 0
+                alpha = 0f
+            }
+            val added = runCatching {
+                wm.addView(view, params)
+                true
+            }.getOrDefault(false)
+            if (!added) return@post
+            handler.postDelayed({
+                runCatching { pushCurrentClipboard(scope, silentIfEmpty = true) }
+                runCatching { wm.removeViewImmediate(view) }
+            }, 65L)
+        }
     }
 
     fun start(scope: CoroutineScope) {

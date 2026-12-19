@@ -49,6 +49,7 @@ struct ClipboardInner {
     last_local_hash: String,
     suppress_hash: Option<(String, Instant)>,
     auto_sync_enabled: bool,
+    history_retention_sec: u32,
     sensitive_expiry_sec: u32,
     otp_auto_copy: bool,
 }
@@ -77,6 +78,7 @@ impl ClipboardModule {
                 last_local_hash: String::new(),
                 suppress_hash: None,
                 auto_sync_enabled: settings.clipboard_auto_sync,
+                history_retention_sec: settings.clipboard_history_retention_sec,
                 sensitive_expiry_sec: settings.clipboard_sensitive_expiry_sec,
                 otp_auto_copy: settings.otp_auto_copy,
             })),
@@ -86,6 +88,7 @@ impl ClipboardModule {
     pub fn update_preferences(&self, settings: &AppSettings) {
         let mut g = self.inner.lock().expect("clipboard lock");
         g.auto_sync_enabled = settings.clipboard_auto_sync;
+        g.history_retention_sec = settings.clipboard_history_retention_sec;
         g.sensitive_expiry_sec = settings.clipboard_sensitive_expiry_sec;
         g.otp_auto_copy = settings.otp_auto_copy;
     }
@@ -122,9 +125,18 @@ impl ClipboardModule {
         }
     }
 
-    pub fn delete_item(&self, id: &str) {
+    pub fn delete_item(&self, id: &str) -> Option<ClipboardHistoryItem> {
         let mut g = self.inner.lock().expect("clipboard lock");
-        g.history.retain(|i| i.id != id);
+        if let Some(pos) = g.history.iter().position(|i| i.id == id) {
+            return g.history.remove(pos);
+        }
+        None
+    }
+
+    pub fn restore_item(&self, item: ClipboardHistoryItem) {
+        let mut g = self.inner.lock().expect("clipboard lock");
+        g.history.retain(|i| i.id != item.id && i.content_hash != item.content_hash);
+        g.history.push_front(item);
     }
 
     pub fn clear_unpinned(&self) {
@@ -505,12 +517,17 @@ impl ClipboardModule {
         expiry_sec: u32,
     ) {
         let now = chrono::Utc::now().timestamp();
-        let expires_unix = if is_sensitive && expiry_sec > 0 {
-            Some(now + expiry_sec as i64)
+        let mut g = self.inner.lock().expect("clipboard lock");
+        let effective_expiry = if is_sensitive {
+            expiry_sec
+        } else {
+            g.history_retention_sec
+        };
+        let expires_unix = if effective_expiry > 0 {
+            Some(now + effective_expiry as i64)
         } else {
             None
         };
-        let mut g = self.inner.lock().expect("clipboard lock");
         // Deduplicate consecutive identical hashes
         g.history.retain(|item| item.content_hash != content_hash);
         if g.history.len() >= MAX_HISTORY_ITEMS {
@@ -565,10 +582,11 @@ impl ClipboardModule {
 }
 
 fn keeps_history_item(item: &ClipboardHistoryItem, now: i64) -> bool {
-    if item.is_sensitive {
-        return item.expires_unix.map(|exp| exp > now).unwrap_or(false);
+    // expires_unix == None means "Never auto-delete" (both normal & sensitive if configured to 0)
+    if item.pinned {
+        return true;
     }
-    item.pinned || item.expires_unix.map(|exp| exp > now).unwrap_or(true)
+    item.expires_unix.map(|exp| exp > now).unwrap_or(true)
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

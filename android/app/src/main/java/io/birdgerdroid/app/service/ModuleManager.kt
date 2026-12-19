@@ -29,6 +29,7 @@ class ModuleManager(
             "calls_sms" to true,
             "pc_dock" to true,
             "peripherals" to true,
+            "mic_only" to true,
             "screen_mirror" to false
         )
     )
@@ -93,6 +94,13 @@ class ModuleManager(
             summary = "Multi-touch PC trackpad, scroll, keyboard typing, presentation remote & Lock/Sleep/Monitor Off.",
             availableNow = true,
             enabled = statesMap["peripherals"] == true
+        ),
+        FeatureModuleInfo(
+            key = "mic_only",
+            title = "Mic-Only Stream (Phone → PC)",
+            summary = "Streams your phone microphone cleanly with zero camera usage, gain slider, mute & live VU meter.",
+            availableNow = true,
+            enabled = statesMap["mic_only"] == true
         ),
         FeatureModuleInfo(
             key = "screen_mirror",
