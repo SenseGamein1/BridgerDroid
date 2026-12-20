@@ -66,13 +66,13 @@ impl IdentityManager {
             let key_pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
                 .map_err(|e| format!("ecdsa p256 keygen: {e}"))?;
             let mut params = CertificateParams::new(vec![
-                "birdgerdroid.local".to_string(),
+                "bridgerdroid.local".to_string(),
                 "localhost".to_string(),
                 device_id.clone(),
             ])
             .map_err(|e| format!("cert params: {e}"))?;
             let mut dn = DistinguishedName::new();
-            dn.push(rcgen::DnType::CommonName, format!("BirdgerDroid-{device_id}"));
+            dn.push(rcgen::DnType::CommonName, format!("BridgerDroid-{device_id}"));
             params.distinguished_name = dn;
             let cert = params
                 .self_signed(&key_pair)

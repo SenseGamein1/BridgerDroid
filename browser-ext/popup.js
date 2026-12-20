@@ -3,7 +3,7 @@ document.getElementById("copyTab").addEventListener("click", async () => {
   const url = tab?.url || "";
   if (!url) return;
   await navigator.clipboard.writeText(url);
-  document.getElementById("status").textContent = "Copied tab URL (auto-synced by BirdgerDroid Desktop): " + url;
+  document.getElementById("status").textContent = "Copied tab URL (auto-synced by BridgerDroid Desktop): " + url;
 });
 
 document.getElementById("openPortal").addEventListener("click", () => {

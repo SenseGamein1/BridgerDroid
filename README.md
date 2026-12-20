@@ -1,15 +1,15 @@
 <div align="center">
 
-<img src="docs/logo.svg" alt="BirdgerDroid Logo" width="112" height="112" />
+<img src="docs/logo.svg" alt="BridgerDroid Logo" width="112" height="112" />
 
-<h1>BirdgerDroid</h1>
+<h1>BridgerDroid</h1>
 
 <p><strong>Zero-bloat, privacy-first Windows 11 ↔ Android continuity &amp; control suite.</strong><br/>
 A fast, open-source spiritual successor to Microsoft Phone Link — built with Tauri v2, Rust, and Kotlin/Jetpack Compose.</p>
 
 <p>
-  <a href="https://github.com/SenseGamein1/BirdgerDroid/releases/latest">
-    <img src="https://img.shields.io/github/v/release/SenseGamein1/BirdgerDroid?style=flat-square&color=727CF5&label=Release" alt="Latest Release" />
+  <a href="https://github.com/SenseGamein1/BridgerDroid/releases/latest">
+    <img src="https://img.shields.io/github/v/release/SenseGamein1/BridgerDroid?style=flat-square&color=727CF5&label=Release" alt="Latest Release" />
   </a>
   <img src="https://img.shields.io/badge/Windows_11-Native_Tier_1-0078D4?style=flat-square&logo=windows11&logoColor=white" alt="Windows 11" />
   <img src="https://img.shields.io/badge/Android_8.0+-Native_Tier_1-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+" />
@@ -20,7 +20,7 @@ A fast, open-source spiritual successor to Microsoft Phone Link — built with T
 
 <p>
   <a href="#screenshots">Screenshots</a> ·
-  <a href="#why-birdgerdroid">Why BirdgerDroid?</a> ·
+  <a href="#why-bridgerdroid">Why BridgerDroid?</a> ·
   <a href="#features">Features</a> ·
   <a href="#3-step-setup">Quick Setup</a> ·
   <a href="#faq--troubleshooting">FAQ</a> ·
@@ -33,20 +33,6 @@ A fast, open-source spiritual successor to Microsoft Phone Link — built with T
 
 ## Screenshots
 
-### Desktop (Windows 11 · Material You Accent Sync)
-
-| Custom PC Dock & Core Audio Mixer | All Notifications (incl. Android System) |
-| :---: | :---: |
-| ![PC Dock & Audio Mixer](docs/screenshots/desktop-dock.png) | ![All Notifications](docs/screenshots/desktop-notifications.png) |
-
-| Clipboard, History & OTP Auto-Type | Universal Web ShareDrop (Zero-Install LAN) |
-| :---: | :---: |
-| ![Clipboard & OTP](docs/screenshots/desktop-clipboard.png) | ![Web ShareDrop](docs/screenshots/desktop-sharedrop.png) |
-
-| Material You Settings & Startup | Notification Rules, Quiet Hours & Privacy |
-| :---: | :---: |
-| ![Desktop Settings](docs/screenshots/desktop-settings.png) | ![Notification Rules](docs/screenshots/desktop-notifications-rules.png) |
-
 ### Android (Material 3 · Edge-to-Edge · Low-End Optimized)
 
 <p align="center">
@@ -57,13 +43,27 @@ A fast, open-source spiritual successor to Microsoft Phone Link — built with T
   <img src="docs/screenshots/android-health.png" width="19%" alt="Permission Health" />
 </p>
 
+### Desktop (Windows 11 · Integrated Titlebar · Material 3)
+
+| Custom PC Dock, RNNoise Mic & AudioRelay | All Notifications (incl. Android System & Termux) |
+| :---: | :---: |
+| ![PC Dock & Audio Mixer](docs/screenshots/desktop-dock.png) | ![All Notifications](docs/screenshots/desktop-notifications.png) |
+
+| Clipboard, History & Retention | Universal Web ShareDrop (Zero-Install LAN) |
+| :---: | :---: |
+| ![Clipboard & OTP](docs/screenshots/desktop-clipboard.png) | ![Web ShareDrop](docs/screenshots/desktop-sharedrop.png) |
+
+| Settings, Auto-Lock, Updates & Credits | Popup Privacy Styles, IME Filter & App Matrix |
+| :---: | :---: |
+| ![Desktop Settings](docs/screenshots/desktop-settings.png) | ![Notification Rules](docs/screenshots/desktop-notifications-rules.png) |
+
 > *All screenshots captured live on Windows 11 + Samsung Galaxy F42 5G (`SM-E426B`, Android 13 / One UI 5.1) with personal content omitted.*
 
 ---
 
-## Why BirdgerDroid?
+## Why BridgerDroid?
 
-| Capability | BirdgerDroid | Microsoft Phone Link |
+| Capability | BridgerDroid | Microsoft Phone Link |
 | :--- | :---: | :---: |
 | **Desktop RAM Usage** | **~34–40 MB** (WebView2 tray hibernation drops even lower) | 180–350+ MB |
 | **Account / Cloud Required** | **None** — 100% local TLS 1.3 + pinned ECDSA P-256 | Microsoft Account required |
@@ -72,7 +72,11 @@ A fast, open-source spiritual successor to Microsoft Phone Link — built with T
 | **Native Phone Gallery (`MediaStore`)** | **Yes** — direct albums, crisp WebP thumbs & `CF_HDROP` drag (rare in open-source linkers!) | Yes (heavy) |
 | **Seamless Dual-Way Auto Clipboard** | **Yes** — automatic PC ↔ Phone text & image sync (no manual push button needed!) | Limited / buggy |
 | **ALL Android System & Termux Notifications** | **Yes** — mirrors *every* app, `android`, SystemUI, One UI & **Termux** (unlike other open-source linkers) | Filtered / incomplete |
-| **Dedicated Phone Mic-Only & Live Keyboard** | **Yes** — pure PCM16 mic stream (zero camera) + live real-time PC keyboard | No |
+| **PC Keyboard & Mouse → Phone (Multi Control)** | **Yes** — works on any Windows 11 PC (`Ctrl+Alt+P` + ADB) | No (Galaxy Book only) |
+| **Virtual Mic (RNNoise) & Virtual Camera** | **Yes** — pure-Rust RNNoise checkbox + `bridgerdroid_vcam.dll` | No |
+| **PC Audio → Phone Headphone Bridge** | **Yes** — WASAPI Loopback AudioRelay-style | No |
+| **Wake-on-LAN & Walk-Away Auto-Lock** | **Yes** — auto-learned PC MAC + Quick Settings tile | No |
+| **Two-Way Termux Hooks & `.bdeck` Decks** | **Yes** — shareable community deck bundles | No |
 | **Custom PC Dock & Horizontal Desk Stand** | **Yes** — AMOLED landscape display + Core Audio + `IPolicyConfig` mixer | No |
 | **OTP Auto-Detect & `Ctrl+Shift+V` Auto-Type** | **Yes** — custom retention or Never Delete | No |
 | **Universal Web ShareDrop (iOS / Mac / Linux)** | **Yes** — zero-install LAN web portal + QR | No |
@@ -86,16 +90,16 @@ A fast, open-source spiritual successor to Microsoft Phone Link — built with T
 ### Tier 1 — Native Windows 11 & Android (Live Hardware Verified)
 
 - **Self-Healing USB + LAN Connectivity & Hardened PIN Security**
-  - Auto-discovery via mDNS (`_birdgerdroid._tcp.`) + UDP broadcast fallback — works great on **Ethernet-only PCs**.
+  - Auto-discovery via mDNS (`_bridgerdroid._tcp.`) + UDP broadcast fallback — works great on **Ethernet-only PCs**.
   - Automatic USB ADB reverse tunneling (`127.0.0.1:53317`) verified at **4–5 ms round-trip latency**.
   - Mutual **TLS 1.3** with strict pinned **ECDSA P-256** SPKI fingerprints, **single-use 6-digit pairing PINs**, and **5-attempt brute-force lockout** so no random PC on the LAN can connect.
   - Always-on background across updates & restarts (`HKCU\...\Run --minimized` tray auto-start written by the installer on Windows; `BootReceiver` on `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` on Android), plus an Android toggle to **minimize/hide the persistent connected notification**.
 - **ALL Notifications (incl. Android System & Termux), Images, Icons, Calls & SMS**
   - **Standout feature vs other open-source linkers:** mirrors *every* notification — apps, `android`, `com.android.systemui`, Samsung One UI, and **Termux** — with **real Android app icons, tinted status-bar small icon badges, `largeIcon` circular avatars, inline `BigPicture` WebP previews (toggleable ON/OFF in hub + Lightbox + Copy/Open Image), `MessagingStyle` threads, progress bars, exact channel names, accent-color stripes, badge counts, and timestamps**.
   - **Smart Keyboard / IME Noise Filter:** hide Samsung Keyboard / *"Select keyboard"* / *"Change input method"* system chatter (plus custom noise keywords) without turning off real Android System or Termux alerts.
-  - Rich **Windows 11 WinRT Toasts** branded with the **BirdgerDroid logo**, circular avatars/app logos, hero images, progress bars, silent/Quiet Hours audio suppression, **deduplicated in-place updates & synced dismissal** (clearing on Android removes the Windows toast), and live **inline Quick Reply**.
+  - Rich **Windows 11 WinRT Toasts** branded with the **BridgerDroid logo**, circular avatars/app logos, hero images, progress bars, silent/Quiet Hours audio suppression, **deduplicated in-place updates & synced dismissal** (clearing on Android removes the Windows toast), and live **inline Quick Reply**.
   - 4-subtab Notification Center (**Active** · **History** with JSON export · **Calls, SMS & Find Phone** · **Rules & Privacy**) featuring a **1-tap Per-App Toggle Matrix** (`Allow` / `Toast` / `★ Priority`), app-icon quick-filter strip, Group by App, Search, **Open on Phone**, Privacy Mode, Quiet Hours, and DND sync.
-  - Incoming Call banner with Accept / Decline / Quick-SMS reply + **Auto-Pause PC Media** via Windows SMTC (only resumes if BirdgerDroid paused it for that call — never unpauses already-paused videos when declining).
+  - Incoming Call banner with Accept / Decline / Quick-SMS reply + **Auto-Pause PC Media** via Windows SMTC (only resumes if BridgerDroid paused it for that call — never unpauses already-paused videos when declining).
   - SMS sync & send hub, real reverse PC→Phone alerts, Battery Full/Low alerts, Wi-Fi/storage telemetry, **Find / Ring My Phone** (overrides Silent/Vibrate via alarm stream), and remote Ringer Mode switcher.
 - **Seamless Dual-Way Auto Clipboard, History & OTP Auto-Type Bridge**
   - **Standout feature vs other open-source linkers:** automatic **two-way text & image clipboard sync** in both directions (PC → Phone and Phone → PC seamlessly without needing a manual push button), SHA-256 loop suppression, searchable/pinnable history, **Undo snackbar** on delete, and **custom auto-delete retention or Never Delete** (separate settings for normal history and sensitive/OTP items).
@@ -130,18 +134,19 @@ A fast, open-source spiritual successor to Microsoft Phone Link — built with T
 | **iOS Companion (`/ios` SwiftUI)** | Community Preview | SwiftUI protocol scaffold (requires Xcode build); iPhone/iPad works day-1 via **Web ShareDrop** |
 | **Chrome Extension (`browser-ext/`)** | Packaged (`v1.0.0`) | Manifest V3 extension `.zip` for instant tab handoff & ShareDrop shortcut |
 | **Screen Mirroring (`MediaProjection` H.264)** | Roadmap (v1.1) | Control signaling & quality presets live; hardware capture + WebCodecs decode next |
-| **Virtual Camera (`windows-vcam/`) & Mic** | Roadmap (v1.1) | Control signaling live; `MFCreateVirtualCamera` COM DLL placeholder; Android 14+ USB Webcam works alongside |
+| **Virtual Camera (`windows-vcam/`) & RNNoise Mic** | Built (`v2.0.0`) | `bridgerdroid_vcam.dll` COM DLL + pure-Rust `nnnoiseless` denoising checkbox + VB-Cable setup link |
 
 ---
 
 ## 3-Step Setup
 
-1. **Download from [Releases](https://github.com/SenseGamein1/BirdgerDroid/releases/latest):**
-   - Windows: `BirdgerDroid_1.2.0_x64-setup.exe` (automatically registers Private-LAN Windows Firewall rules for ports `53317` & `53318` and tray auto-start).
+1. **Download from [Releases](https://github.com/SenseGamein1/BridgerDroid/releases/latest):**
+   - Windows: `BridgerDroid_2.0.0_x64-setup.exe` (automatically registers Private-LAN Windows Firewall rules for ports `53317` & `53318`, zero-taskbar tray auto-start, and `bridgerdroid_vcam.dll`).
+   - `winget` manifest included in `winget/manifests/s/SenseGamein1/BridgerDroid/2.0.0/`.
    - Android: `app-release.apk` (R8-minified, signed release build, Android 8.0+ / API 26–35).
-   - Optional: `BirdgerDroid-ChromeExt.zip` (load unpacked in `chrome://extensions` with Developer Mode).
+   - Optional: `BridgerDroid-ChromeExt.zip` (load unpacked in `chrome://extensions` with Developer Mode).
 2. **Install & Launch Both Apps:**
-   - Run the Windows installer — BirdgerDroid launches ready and registers silent startup-to-tray.
+   - Run the Windows installer — BridgerDroid launches ready and registers silent startup-to-tray.
    - Install the APK on your Android phone and open **More → Health** to enable notification & media permissions (or connect USB with USB Debugging and click **Boost via USB** on Desktop).
 3. **Pair in 5 Seconds:**
    - Scan the **Desktop QR Code** *or* type the **6-digit PIN** (valid for 5 minutes) over LAN or USB (`127.0.0.1:53317`).
@@ -151,7 +156,7 @@ A fast, open-source spiritual successor to Microsoft Phone Link — built with T
 
 ## FAQ & Troubleshooting
 
-- **Samsung One UI stops background sync:** Open **Settings → Apps → BirdgerDroid → Battery → Unrestricted**, and exclude BirdgerDroid from *Sleeping apps*. The app's **More → Health** screen deep-links right there.
+- **Samsung One UI stops background sync:** Open **Settings → Apps → BridgerDroid → Battery → Unrestricted**, and exclude BridgerDroid from *Sleeping apps*. The app's **More → Health** screen deep-links right there.
 - **Windows SmartScreen warning on unsigned indie installer:** Click **More info → Run anyway** (or build from source below). Release hashes are published in `SHA256SUMS.txt`.
 - **LAN pairing blocked:** Ensure your Windows network profile is set to **Private**, then open **Health & Logs → Windows Firewall → Configure** (or re-run the installer).
 - **USB tunnel not connecting:** Enable *Developer options → USB debugging*, accept the RSA prompt on your phone, then click **Probe USB** on Desktop.
@@ -186,7 +191,7 @@ cd android
 - `desktop/src-tauri/src/core/` — Identity (ECDSA P-256), mDNS/UDP discovery, ADB auto-tunneling, TLS session manager, diagnostics.
 - `desktop/src-tauri/src/platform/` — Strict OS isolation traits (`windows.rs` for Win32/WinRT/Core Audio/`IPolicyConfig`/SMTC; `macos.rs` for macOS).
 - `desktop/src-tauri/src/modules/` — Clipboard/OTP, Gallery, Transfer, ShareDrop (`axum`), Notifications/Calls/SMS/Telemetry, Dock & Peripherals.
-- `android/app/src/main/java/io/birdgerdroid/app/` — Kotlin + Jetpack Compose M3 UI, `BridgeForegroundService`, lazy `ModuleManager`, `BootReceiver`, Quick Settings tile, Share Sheet target.
+- `android/app/src/main/java/io/bridgerdroid/app/` — Kotlin + Jetpack Compose M3 UI, `BridgeForegroundService`, lazy `ModuleManager`, `BootReceiver`, Quick Settings tile, Share Sheet target.
 - `installer/firewall-hooks.nsh` — NSIS post-install/pre-uninstall Private-LAN firewall & Run-key cleanup.
 - `ios/` & `browser-ext/` & `windows-vcam/` — Tier 2 SwiftUI scaffold, Manifest V3 Chrome extension, and Virtual Camera placeholder.
 
@@ -197,6 +202,12 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) and [PROTOCOL.md](PROTOCOL.md) for deep t
 ## Contributing
 
 Contributions are warmly welcome — especially for **macOS (`platform/macos.rs`)**, **iOS (`/ios` SwiftUI)**, **Screen Mirroring (`MediaProjection` + WebCodecs)**, and **Windows Virtual Camera (`windows-vcam/`)**. Please keep PRs zero-bloat, clippy-clean, and free of secrets or personal artifacts.
+
+## Credits & Contact
+
+- **Creator:** **Shreyansh Mishra**
+- **Help & Feedback:** [sensegamein@gmail.com](mailto:sensegamein@gmail.com)
+- **Issues & Feature Requests:** [GitHub Issues](https://github.com/SenseGamein1/BridgerDroid/issues)
 
 ## License
 

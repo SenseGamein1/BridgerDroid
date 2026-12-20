@@ -1,4 +1,4 @@
-# BirdgerDroid — Wire Protocol Specification (`PROTOCOL.md`)
+# BridgerDroid — Wire Protocol Specification (`PROTOCOL.md`)
 
 > **Protocol Version:** `1` (`PROTOCOL_VERSION = 1`)  
 > **Wire Encoding:** Length-prefixed **Protobuf v3** (`shared-proto/schema/bridge.proto`)  
@@ -47,7 +47,7 @@ Every frame on every TLS 1.3 channel begins with an 8-byte big-endian header fol
 ## 3. Pairing & Mutual Authentication Flow
 
 ### 3.1 QR Code / 1-Click USB Pairing Payload
-Encoded as a compact URI (`BirdgerDroid://pair?v=1&...`):
+Encoded as a compact URI (`BridgerDroid://pair?v=1&...`):
 ```json
 {
   "v": 1,
@@ -104,7 +104,7 @@ Encoded as a compact URI (`BirdgerDroid://pair?v=1&...`):
 
 ```protobuf
 syntax = "proto3";
-package BirdgerDroid.proto.v1;
+package BridgerDroid.proto.v1;
 
 enum Platform {
   PLATFORM_UNKNOWN = 0;

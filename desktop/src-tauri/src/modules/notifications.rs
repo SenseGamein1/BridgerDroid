@@ -89,6 +89,17 @@ pub struct PhoneTelemetryDto {
     pub updated_unix: i64,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct WhisperPillDto {
+    pub id: u64,
+    pub app_name: String,
+    pub title: String,
+    pub body: String,
+    pub icon_data_url: Option<String>,
+    pub width_px: u32,
+    pub expires_unix_ms: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationPrefs {
@@ -101,6 +112,13 @@ pub struct NotificationPrefs {
     pub show_big_picture_in_hub: bool,
     pub inline_reply_in_toasts: bool,
     pub privacy_hide_body_in_toasts: bool,
+    pub toast_privacy_style: String, // "full" | "compact" | "discreet" | "whisper"
+    pub toast_show_source_icon: bool,
+    pub toast_show_attribution: bool,
+    pub toast_show_actions: bool,
+    pub toast_silent: bool,
+    pub toast_pill_width_px: u32,
+    pub toast_pill_timeout_sec: u32,
     pub quiet_hours_enabled: bool,
     pub quiet_hours_start_hour: u32,
     pub quiet_hours_end_hour: u32,
@@ -122,10 +140,17 @@ impl Default for NotificationPrefs {
             mirror_ongoing_notifications: true,
             mirror_silent_notifications: true,
             filter_input_method_notifications: true,
-            show_images_in_toasts: true,
+            show_images_in_toasts: false,
             show_big_picture_in_hub: true,
             inline_reply_in_toasts: true,
             privacy_hide_body_in_toasts: false,
+            toast_privacy_style: "compact".to_string(),
+            toast_show_source_icon: true,
+            toast_show_attribution: false,
+            toast_show_actions: true,
+            toast_silent: false,
+            toast_pill_width_px: 280,
+            toast_pill_timeout_sec: 4,
             quiet_hours_enabled: false,
             quiet_hours_start_hour: 23,
             quiet_hours_end_hour: 7,
@@ -168,6 +193,7 @@ pub struct CommsSnapshotDto {
     pub sms_messages: Vec<SmsMessageDto>,
     pub telemetry: Option<PhoneTelemetryDto>,
     pub pc_media: crate::platform::MediaSnapshot,
+    pub whisper_pill: Option<WhisperPillDto>,
 }
 
 struct NotifInner {
@@ -187,6 +213,8 @@ struct NotifInner {
     blocked_set: HashSet<String>,
     muted_toast_set: HashSet<String>,
     priority_set: HashSet<String>,
+    whisper_seq: u64,
+    whisper_pill: Option<WhisperPillDto>,
 }
 
 pub struct NotificationsModule {
@@ -203,7 +231,7 @@ impl NotificationsModule {
         platform: Arc<dyn PlatformBackend>,
         diag: Arc<DiagnosticsStore>,
     ) -> Arc<Self> {
-        let media_dir = std::env::temp_dir().join("BirdgerDroid").join("notif_media");
+        let media_dir = std::env::temp_dir().join("BridgerDroid").join("notif_media");
         let _ = fs::create_dir_all(&media_dir);
         let prefs: NotificationPrefs = fs::read_to_string(prefs_path())
             .ok()
@@ -235,12 +263,20 @@ impl NotificationsModule {
                 blocked_set,
                 muted_toast_set,
                 priority_set,
+                whisper_seq: 1,
+                whisper_pill: None,
             })),
         })
     }
 
     pub fn snapshot(&self) -> CommsSnapshotDto {
-        let g = self.inner.lock().expect("notif lock");
+        let mut g = self.inner.lock().expect("notif lock");
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        if let Some(pill) = &g.whisper_pill {
+            if pill.expires_unix_ms <= now_ms {
+                g.whisper_pill = None;
+            }
+        }
         CommsSnapshotDto {
             notifications: g.items.iter().cloned().collect(),
             history: g.history.iter().cloned().collect(),
@@ -249,6 +285,7 @@ impl NotificationsModule {
             sms_messages: g.sms_messages.clone(),
             telemetry: g.telemetry.clone(),
             pc_media: self.platform.get_media_state(),
+            whisper_pill: g.whisper_pill.clone(),
         }
     }
 
@@ -391,8 +428,8 @@ impl NotificationsModule {
                 v1::NotificationEvent {
                     key: format!("pc-{}", chrono::Utc::now().timestamp_millis()),
                     op: v1::NotificationOp::NotifPosted as i32,
-                    package_name: "io.birdgerdroid.desktop".to_string(),
-                    app_name: "BirdgerDroid PC".to_string(),
+                    package_name: "io.bridgerdroid.desktop".to_string(),
+                    app_name: "BridgerDroid PC".to_string(),
                     title,
                     text,
                     group_key: "pc_alerts".to_string(),
@@ -755,49 +792,115 @@ impl NotificationsModule {
                         .retain(|_, v| now.duration_since(*v) < Duration::from_secs(30));
                 }
 
+                let style = g.prefs.toast_privacy_style.as_str();
                 let app_label = if ev.app_name.is_empty() {
                     &ev.package_name
                 } else {
                     &ev.app_name
                 };
-                let attribution = if is_system {
-                    if ev.channel_name.is_empty() {
-                        format!("Android System · {app_label}")
+                // Keep attribution OFF by default so Windows replicates the short Android alert cleanly
+                let attribution = if g.prefs.toast_show_attribution && style == "full" {
+                    if is_system {
+                        if ev.channel_name.is_empty() {
+                            app_label.to_string()
+                        } else {
+                            ev.channel_name.clone()
+                        }
+                    } else if ev.channel_name.is_empty() {
+                        app_label.to_string()
                     } else {
-                        format!("Android System · {}", ev.channel_name)
+                        format!("{app_label} · {}", ev.channel_name)
                     }
-                } else if ev.channel_name.is_empty() {
-                    app_label.to_string()
                 } else {
-                    format!("{app_label} · {}", ev.channel_name)
+                    String::new()
                 };
 
-                let title = if ev.title.is_empty() {
+                let raw_title = if ev.title.is_empty() {
                     app_label.to_string()
                 } else {
                     ev.title.clone()
                 };
                 let raw_body = if !ev.message_lines.is_empty() {
-                    ev.message_lines.iter().rev().take(3).rev().cloned().collect::<Vec<_>>().join("\n")
+                    if style == "full" {
+                        ev.message_lines.iter().rev().take(2).rev().cloned().collect::<Vec<_>>().join("\n")
+                    } else {
+                        ev.message_lines.last().cloned().unwrap_or_default()
+                    }
                 } else if ev.text.is_empty() {
                     ev.sub_text.clone()
                 } else {
                     ev.text.clone()
                 };
-                let body = if g.prefs.privacy_hide_body_in_toasts && !is_priority {
-                    "New notification (content hidden by Privacy Mode)".to_string()
-                } else {
-                    raw_body
+
+                let hide_content = g.prefs.privacy_hide_body_in_toasts && !is_priority;
+                let (title, body) = match style {
+                    "discreet" => (app_label.to_string(), "New alert".to_string()),
+                    "whisper" => {
+                        let w_title = if hide_content {
+                            app_label.to_string()
+                        } else {
+                            truncate_chars(&raw_title, 28)
+                        };
+                        let w_body = if hide_content {
+                            "New alert".to_string()
+                        } else {
+                            truncate_chars(&raw_body, 42)
+                        };
+                        let seq = g.whisper_seq;
+                        g.whisper_seq += 1;
+                        let timeout_ms = (g.prefs.toast_pill_timeout_sec.clamp(2, 12) as i64) * 1000;
+                        g.whisper_pill = Some(WhisperPillDto {
+                            id: seq,
+                            app_name: app_label.to_string(),
+                            title: w_title,
+                            body: w_body,
+                            icon_data_url: if g.prefs.toast_show_source_icon {
+                                dto.app_icon_data_url.clone().or_else(|| dto.small_icon_data_url.clone())
+                            } else {
+                                None
+                            },
+                            width_px: g.prefs.toast_pill_width_px.clamp(200, 420),
+                            expires_unix_ms: chrono::Utc::now().timestamp_millis() + timeout_ms,
+                        });
+                        // Whisper uses the compact in-app/corner pill instead of a wide WinRT banner
+                        return;
+                    }
+                    "compact" => {
+                        let t = if raw_title == *app_label {
+                            truncate_chars(&raw_title, 44)
+                        } else {
+                            truncate_chars(&format!("{app_label}: {raw_title}"), 54)
+                        };
+                        let b = if hide_content {
+                            "Hidden".to_string()
+                        } else {
+                            truncate_chars(&raw_body, 78)
+                        };
+                        (t, b)
+                    }
+                    _ => (
+                        truncate_chars(&raw_title, 70),
+                        if hide_content {
+                            "Content hidden".to_string()
+                        } else {
+                            truncate_chars(&raw_body, 140)
+                        },
+                    ),
                 };
 
-                let progress_value = if ev.progress_max > 0 {
+                let progress_value = if style == "discreet" {
+                    None
+                } else if ev.progress_max > 0 {
                     Some(ev.progress_current as f32 / ev.progress_max as f32)
                 } else {
                     None
                 };
-                let toast_actions = if g.prefs.inline_reply_in_toasts {
+                let toast_actions = if !g.prefs.toast_show_actions || style == "discreet" {
+                    Vec::new()
+                } else if g.prefs.inline_reply_in_toasts {
                     ev.actions
                         .into_iter()
+                        .take(2)
                         .map(|a| RichToastAction {
                             action_key: a.action_key,
                             title: a.title,
@@ -808,6 +911,7 @@ impl NotificationsModule {
                     ev.actions
                         .into_iter()
                         .filter(|a| !a.supports_inline_reply)
+                        .take(2)
                         .map(|a| RichToastAction {
                             action_key: a.action_key,
                             title: a.title,
@@ -823,13 +927,21 @@ impl NotificationsModule {
                     attribution,
                     title,
                     body,
-                    app_logo_path: large_icon_path.or(app_icon_path),
-                    hero_image_path: if g.prefs.show_images_in_toasts && !g.prefs.privacy_hide_body_in_toasts {
+                    // Source app icon only — never show big BridgerDroid logo on phone notifications
+                    app_logo_path: if g.prefs.toast_show_source_icon && style != "discreet" {
+                        large_icon_path.or(app_icon_path)
+                    } else {
+                        None
+                    },
+                    hero_image_path: if g.prefs.show_images_in_toasts
+                        && style == "full"
+                        && !hide_content
+                    {
                         big_pic_path
                     } else {
                         None
                     },
-                    silent: ev.is_silent || ev.is_ongoing || (in_quiet && !is_priority),
+                    silent: g.prefs.toast_silent || ev.is_silent || ev.is_ongoing || (in_quiet && !is_priority),
                     progress_title: if progress_value.is_some() || ev.progress_indeterminate {
                         Some(if ev.sub_text.is_empty() {
                             app_label.to_string()
@@ -842,6 +954,8 @@ impl NotificationsModule {
                     progress_value,
                     progress_indeterminate: ev.progress_indeterminate,
                     actions: toast_actions,
+                    is_phone_notification: true,
+                    show_open_action: false,
                 })
             } else {
                 None
@@ -905,7 +1019,7 @@ impl NotificationsModule {
         if should_resume {
             let _ = self.platform.control_media("play");
             self.diag
-                .info("Calls", "Resumed PC media that BirdgerDroid paused during the call");
+                .info("Calls", "Resumed PC media that BridgerDroid paused during the call");
         }
         if show_toast {
             let caller = if ev.display_name.is_empty() {
@@ -993,6 +1107,17 @@ fn short_hash(s: &str) -> String {
     let mut h = Sha256::new();
     h.update(s.as_bytes());
     hex::encode(h.finalize())[..12].to_string()
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let clean = s.replace('\r', "");
+    let mut chars = clean.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
 }
 
 fn toast_tag(key: &str) -> String {

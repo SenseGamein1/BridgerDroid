@@ -1,7 +1,7 @@
 syntax = "proto3";
-package birdgerdroid.proto.v1;
+package bridgerdroid.proto.v1;
 
-option java_package = "io.birdgerdroid.app.proto";
+option java_package = "io.bridgerdroid.app.proto";
 option java_multiple_files = true;
 
 enum Platform {
@@ -88,10 +88,12 @@ message Envelope {
     AudioStreamPacket audio_packet = 85;
     AudioStreamControl audio_control = 86;
 
-    // Quick Storage Drawer & Browser Extension
+    // Quick Storage Drawer, Browser Extension & Power-User Hooks
     FileBrowseRequest file_browse_req = 90;
     FileBrowseResponse file_browse_res = 91;
     TabHandoff tab_handoff = 92;
+    TermuxCommand termux_cmd = 93;
+    LinkNotice link_notice = 94;
   }
 }
 
@@ -119,6 +121,7 @@ message HelloAck {
   uint64 capabilities = 7;
   string session_id = 8;
   uint64 last_rx_seq = 9;
+  string host_mac_address = 10;
 }
 
 message Ping {
@@ -605,4 +608,17 @@ message TabHandoff {
   string url = 1;
   string title = 2;
   bool open_immediately = 3;
+}
+
+message TermuxCommand {
+  string script_path = 1;
+  string arguments = 2;
+  string label = 3;
+  bool background = 4;
+}
+
+message LinkNotice {
+  string kind = 1;   // "connected" | "disconnected" | "failure"
+  string title = 2;
+  string body = 3;
 }

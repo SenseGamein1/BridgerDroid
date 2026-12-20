@@ -1,4 +1,4 @@
-name: BirdgerDroid CI
+name: BridgerDroid CI
 
 on:
   push:

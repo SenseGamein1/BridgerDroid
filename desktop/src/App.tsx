@@ -11,7 +11,9 @@ import {
   Keyboard,
   Laptop,
   Link2,
+  Mail,
   Mic,
+  Minus,
   MonitorSmartphone,
   Palette,
   PhoneCall,
@@ -23,11 +25,13 @@ import {
   Share2,
   Sliders,
   Smartphone,
+  Square,
   Trash2,
   Undo2,
   Usb,
   Volume2,
   Wifi,
+  X,
   Zap,
 } from "lucide-react";
 import { applyMaterialYouTheme, ACCENT_PRESETS } from "./theme";
@@ -45,6 +49,7 @@ import type {
   DashboardSnapshot,
   LogEntry,
   PairingPayloadInfo,
+  UpdateCheckResult,
 } from "./types";
 
 type NavTab =
@@ -58,26 +63,26 @@ type NavTab =
   | "health"
   | "settings";
 
-function BirdgerDroidLogo({ size = 32 }: { size?: number }) {
+function BridgerDroidLogo({ size = 32 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 100 100" fill="none">
-      <rect x="2" y="2" width="96" height="96" rx="24" fill="#121420" />
+      <rect x="0" y="0" width="100" height="100" rx="24" fill="#121420" />
       <path
-        d="M 27 72 A 23 26 0 0 1 73 72"
+        d="M 21 76 A 29 32 0 0 1 79 76"
         stroke="#727CF5"
-        strokeWidth="11.5"
+        strokeWidth="13"
         strokeLinecap="round"
       />
       <path
-        d="M 26 49 A 18.5 18.5 0 1 1 38 63.5"
+        d="M 21 48 A 21 21 0 1 1 36 67"
         stroke="#121420"
-        strokeWidth="18"
+        strokeWidth="20"
         strokeLinecap="round"
       />
       <path
-        d="M 26 49 A 18.5 18.5 0 1 1 38 63.5"
+        d="M 21 48 A 21 21 0 1 1 36 67"
         stroke="#FFFFFF"
-        strokeWidth="11.5"
+        strokeWidth="13"
         strokeLinecap="round"
       />
     </svg>
@@ -86,40 +91,40 @@ function BirdgerDroidLogo({ size = 32 }: { size?: number }) {
 
 const TAB_META: Record<NavTab, { title: string; subtitle: string }> = {
   connect: {
-    title: "Home & Pairing",
-    subtitle: "Encrypted USB + LAN link, single-use PIN pairing & quick controls",
+    title: "Home",
+    subtitle: "USB + LAN pairing, Wake-on-LAN MAC & quick shortcuts",
   },
   notifications: {
-    title: "Notifications, Calls & SMS",
-    subtitle: "Every Android & System alert (incl. Termux), IME noise filter & 1-tap toggles",
+    title: "Notifications",
+    subtitle: "Android & System alerts, discreet popup styles & per-app toggles",
   },
   clipboard: {
-    title: "Clipboard, History & OTP",
-    subtitle: "Seamless two-way text & image sync, custom retention & Ctrl+Shift+V auto-type",
+    title: "Clipboard & OTP",
+    subtitle: "Two-way auto sync, custom retention & Ctrl+Shift+V auto-type",
   },
   gallery: {
-    title: "Native Phone Gallery",
-    subtitle: "Direct MediaStore albums, crisp WebP thumbnails & instant screenshot pop",
+    title: "Gallery",
+    subtitle: "MediaStore photos & videos — 100% uncompressed originals",
   },
   files: {
-    title: "ShareDrop & File Transfers",
-    subtitle: "Zero-install LAN portal for iPhone/Mac/Linux & native folder picker",
+    title: "ShareDrop & Files",
+    subtitle: "Zero-install LAN portal & download folder picker",
   },
   dock: {
-    title: "PC Dock, Audio Mixer & Mic",
-    subtitle: "Custom decks, Core Audio mixer, dedicated Mic-Only stream & remote power",
+    title: "PC Dock & Audio",
+    subtitle: "Decks (.bdeck), Core Audio mixer, RNNoise Mic, AudioRelay & Termux",
   },
   mirror: {
-    title: "Screen Mirroring & Cam",
-    subtitle: "Instant link handoff and signaling controls for mirroring & webcam",
+    title: "Multi Control & Cam",
+    subtitle: "PC keyboard/mouse to phone, virtual camera & tab handoff",
   },
   health: {
-    title: "Health, Firewall & Logs",
-    subtitle: "Windows Firewall check, 1-click USB ADB Booster & live Rust diagnostics",
+    title: "Health & Logs",
+    subtitle: "Firewall check, USB ADB booster & live logs",
   },
   settings: {
-    title: "Settings & Appearance",
-    subtitle: "Material You dynamic accent, always-on tray startup & clipboard retention",
+    title: "Settings",
+    subtitle: "Appearance, background, auto-lock, updates & credits",
   },
 };
 
@@ -153,10 +158,36 @@ export function App() {
   const [customRetentionMin, setCustomRetentionMin] = useState("60");
   const [customSensSec, setCustomSensSec] = useState("60");
   const [boostReport, setBoostReport] = useState<string[] | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   const notify = useCallback((kind: "info" | "warn" | "err", text: string) => {
     setBanner({ kind, text });
   }, []);
+
+  const runUpdateCheck = useCallback(async (silent = false) => {
+    setCheckingUpdate(true);
+    try {
+      const res = await invoke<UpdateCheckResult>("check_for_updates");
+      setUpdateInfo(res);
+      if (!silent) {
+        if (res.error) notify("warn", `Update check failed: ${res.error}`);
+        else if (res.update_available) notify("info", `BridgerDroid v${res.latest_version} is available!`);
+        else notify("info", `You are up to date (v${res.current_version}).`);
+      }
+    } catch (err) {
+      if (!silent) notify("warn", String(err));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    if (snap?.settings.auto_update_check) {
+      runUpdateCheck(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snap?.settings.auto_update_check]);
 
   const notifyUndo = useCallback((text: string, undo: () => void) => {
     if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
@@ -273,15 +304,48 @@ export function App() {
 
   return (
     <div className="m3-scaffold">
+      <div className="m3-window-titlebar" data-tauri-drag-region>
+        <div className="m3-titlebar-left" data-tauri-drag-region>
+          <BridgerDroidLogo size={20} />
+          <span>BridgerDroid</span>
+          <span className="m3-muted" style={{ fontSize: 11, fontWeight: 500 }}>
+            v{snap?.app_version ?? "2.0.0"}
+          </span>
+        </div>
+        <div className="m3-titlebar-controls">
+          <button
+            className="m3-win-btn"
+            title="Minimize"
+            onClick={() => invoke("window_minimize").catch(() => {})}
+          >
+            <Minus size={14} />
+          </button>
+          <button
+            className="m3-win-btn"
+            title="Maximize / Restore"
+            onClick={() => invoke("window_toggle_maximize").catch(() => {})}
+          >
+            <Square size={11} />
+          </button>
+          <button
+            className="m3-win-btn close"
+            title="Hide to tray (keeps running in background)"
+            onClick={() => invoke("window_close_to_tray").catch(() => {})}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      </div>
+
       <aside className="m3-rail">
         <div className="m3-brand" style={{ padding: "4px 6px 10px" }}>
-          <BirdgerDroidLogo size={36} />
+          <BridgerDroidLogo size={38} />
           <div>
-            <div className="m3-brand-title" style={{ fontSize: 16.5 }}>
-              BirdgerDroid
+            <div className="m3-brand-title" style={{ fontSize: 16 }}>
+              BridgerDroid
             </div>
             <div className="m3-muted" style={{ fontSize: 11 }}>
-              v1.2.0 · Always-On
+              v{snap?.app_version ?? "2.0.0"} · Connected Core
             </div>
           </div>
         </div>
@@ -356,6 +420,30 @@ export function App() {
 
         <main className="m3-scroll">
           <div className="m3-container" key={tab}>
+            {snap?.auto_lock_countdown_sec !== null && snap?.auto_lock_countdown_sec !== undefined && (
+              <div className="m3-banner warn">
+                <span>
+                  Phone disconnected — Walk-Away Auto-Lock in <strong>{snap.auto_lock_countdown_sec}s</strong>
+                </span>
+                <button className="m3-btn tonal" onClick={() => invoke("cancel_auto_lock").then(refresh)}>
+                  Cancel Lock
+                </button>
+              </div>
+            )}
+            {updateInfo?.update_available && (
+              <div className="m3-banner">
+                <span>
+                  Update available: <strong>v{updateInfo.latest_version}</strong> (installed v{updateInfo.current_version})
+                </span>
+                <button
+                  className="m3-btn"
+                  style={{ padding: "6px 14px" }}
+                  onClick={() => invoke("open_external_url", { url: updateInfo.release_url })}
+                >
+                  Download
+                </button>
+              </div>
+            )}
             {otp && (
               <div className="m3-otp-banner">
                 <div>
@@ -469,7 +557,7 @@ export function App() {
                   ) : (
                     <>
                       <div className="m3-muted">
-                        Scan this QR code in BirdgerDroid Android, or plug in USB with Debugging
+                        Scan this QR code in BridgerDroid Android, or plug in USB with Debugging
                         enabled. Auto-starts silently in tray after PC restarts.
                       </div>
                       {pairing && (
@@ -1038,7 +1126,7 @@ export function App() {
                   <div className="m3-row">
                     <div>
                       <strong>Auto-Copy Incoming Phone OTPs</strong>
-                      <div className="m3-muted">Copies OTPs with 60s expiry &amp; enables Ctrl+Shift+V auto-type</div>
+                      <div className="m3-muted">Copies OTPs &amp; enables Ctrl+Shift+V auto-type</div>
                     </div>
                     <button
                       className={`m3-switch ${snap.settings.otp_auto_copy ? "on" : ""}`}
@@ -1047,6 +1135,65 @@ export function App() {
                       }
                     />
                   </div>
+                  <div className="m3-row">
+                    <div>
+                      <strong>Connected / Disconnected Alerts</strong>
+                      <div className="m3-muted">Notify on both PC &amp; phone when link connects or drops</div>
+                    </div>
+                    <button
+                      className={`m3-switch ${snap.settings.connection_alerts_enabled ? "on" : ""}`}
+                      onClick={() =>
+                        saveSettings({
+                          ...snap.settings,
+                          connection_alerts_enabled: !snap.settings.connection_alerts_enabled,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="m3-row">
+                    <div>
+                      <strong>Walk-Away Auto-Lock ({snap.settings.auto_lock_delay_sec}s)</strong>
+                      <div className="m3-muted">Lock Windows automatically if phone disconnects unexpectedly</div>
+                    </div>
+                    <button
+                      className={`m3-switch ${snap.settings.auto_lock_enabled ? "on" : ""}`}
+                      onClick={() =>
+                        saveSettings({ ...snap.settings, auto_lock_enabled: !snap.settings.auto_lock_enabled })
+                      }
+                    />
+                  </div>
+                  <div className="m3-row">
+                    <div>
+                      <strong>Multi Control Hotkey (Ctrl+Alt+P)</strong>
+                      <div className="m3-muted">Toggle routing PC keyboard &amp; mouse to phone</div>
+                    </div>
+                    <button
+                      className={`m3-switch ${snap.settings.multi_control_enabled ? "on" : ""}`}
+                      onClick={() =>
+                        saveSettings({
+                          ...snap.settings,
+                          multi_control_enabled: !snap.settings.multi_control_enabled,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="m3-row">
+                    <div>
+                      <strong>Auto-Check GitHub Updates</strong>
+                      <div className="m3-muted">Checks SenseGamein1/BridgerDroid releases quietly on launch</div>
+                    </div>
+                    <button
+                      className={`m3-switch ${snap.settings.auto_update_check ? "on" : ""}`}
+                      onClick={() =>
+                        saveSettings({ ...snap.settings, auto_update_check: !snap.settings.auto_update_check })
+                      }
+                    />
+                  </div>
+                  {snap.host_mac_address && (
+                    <div className="m3-muted m3-mono" style={{ fontSize: 11.5 }}>
+                      Wake-on-LAN MAC (auto-shared with phone): {snap.host_mac_address}
+                    </div>
+                  )}
                 </div>
                 </div>
 
@@ -1142,11 +1289,75 @@ export function App() {
                     placeholder="Exported or pasted settings JSON..."
                   />
                 </div>
+                <div className="m3-card tonal">
+                  <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+                    <div>
+                      <strong style={{ fontSize: 15 }}>
+                        BridgerDroid v{snap.app_version} · Help, Feedback &amp; Credits
+                      </strong>
+                      <div className="m3-muted">
+                        Created by <strong>Shreyansh Mishra</strong> · MIT Open Source
+                      </div>
+                      <div className="m3-muted">
+                        Contact &amp; Feedback: <span className="m3-mono">sensegamein@gmail.com</span>
+                      </div>
+                    </div>
+                    <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                      <button
+                        className="m3-btn"
+                        onClick={() =>
+                          invoke("open_external_url", {
+                            url: `mailto:sensegamein@gmail.com?subject=BridgerDroid%20v${snap.app_version}%20Feedback`,
+                          })
+                        }
+                      >
+                        <Mail size={14} /> Email Creator
+                      </button>
+                      <button
+                        className="m3-btn outlined"
+                        onClick={() => {
+                          navigator.clipboard?.writeText("sensegamein@gmail.com").catch(() => {});
+                          notify("info", "Copied sensegamein@gmail.com");
+                        }}
+                      >
+                        Copy Email
+                      </button>
+                      <button
+                        className="m3-btn tonal"
+                        disabled={checkingUpdate}
+                        onClick={() => runUpdateCheck(false)}
+                      >
+                        <RefreshCw size={14} /> {checkingUpdate ? "Checking..." : "Check Updates"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </>
             )}
           </div>
         </main>
       </div>
+
+      {commsMini?.whisper_pill && (
+        <div
+          className="m3-whisper-pill"
+          style={{ width: commsMini.whisper_pill.width_px || 280 }}
+        >
+          {commsMini.whisper_pill.icon_data_url && (
+            <img src={commsMini.whisper_pill.icon_data_url} alt="" />
+          )}
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {commsMini.whisper_pill.title}
+            </div>
+            {commsMini.whisper_pill.body && (
+              <div className="m3-muted" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {commsMini.whisper_pill.body}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {undoToast && (
         <div className="m3-snackbar" role="status">

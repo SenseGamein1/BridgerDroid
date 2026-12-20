@@ -1,6 +1,6 @@
-# BirdgerDroid — Agent & Engineering Guide (`AGENTS.md`)
+# BridgerDroid — Agent & Engineering Guide (`AGENTS.md`)
 
-This document governs all development, verification, and release engineering across the BirdgerDroid monorepo.
+This document governs all development, verification, and release engineering across the BridgerDroid monorepo.
 
 ---
 
@@ -54,7 +54,7 @@ This document governs all development, verification, and release engineering acr
 - **Live Device Verification:**
   - `adb devices -l`
   - `adb install -r android/app/build/outputs/apk/release/app-release.apk`
-  - `adb logcat -s BirdgerDroid:* AndroidRuntime:E`
+  - `adb logcat -s BridgerDroid:* AndroidRuntime:E`
 
 ---
 

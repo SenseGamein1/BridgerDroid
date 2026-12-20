@@ -8,7 +8,7 @@ plugins {
 }
 
 android {
-    namespace = "io.birdgerdroid.app"
+    namespace = "io.bridgerdroid.app"
     compileSdk = 35
 
     val signingPropsFile = rootProject.file("signing.properties")
@@ -19,11 +19,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.birdgerdroid.app"
+        applicationId = "io.bridgerdroid.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

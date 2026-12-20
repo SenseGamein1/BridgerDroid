@@ -76,7 +76,25 @@ export interface AppSettings {
   clipboard_sensitive_expiry_sec: number;
   otp_auto_copy: boolean;
   otp_show_pill: boolean;
+  connection_alerts_enabled: boolean;
+  auto_lock_enabled: boolean;
+  auto_lock_delay_sec: number;
+  multi_control_enabled: boolean;
+  multi_control_edge_handoff: boolean;
+  mic_noise_suppress: boolean;
+  pc_audio_relay_enabled: boolean;
+  auto_update_check: boolean;
+  termux_hooks_enabled: boolean;
   modules: Record<string, boolean>;
+}
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_url: string;
+  notes: string;
+  error: string | null;
 }
 
 export interface DashboardSnapshot {
@@ -95,6 +113,10 @@ export interface DashboardSnapshot {
   firewall: FirewallStatus;
   latest_otp: OtpAlertState | null;
   download_dir: string;
+  host_mac_address: string;
+  app_version: string;
+  multi_control_active: boolean;
+  auto_lock_countdown_sec: number | null;
   settings: AppSettings;
 }
 
@@ -256,6 +278,13 @@ export interface NotificationPrefs {
   show_big_picture_in_hub: boolean;
   inline_reply_in_toasts: boolean;
   privacy_hide_body_in_toasts: boolean;
+  toast_privacy_style: string;
+  toast_show_source_icon: boolean;
+  toast_show_attribution: boolean;
+  toast_show_actions: boolean;
+  toast_silent: boolean;
+  toast_pill_width_px: number;
+  toast_pill_timeout_sec: number;
   quiet_hours_enabled: boolean;
   quiet_hours_start_hour: number;
   quiet_hours_end_hour: number;
@@ -306,6 +335,16 @@ export interface MediaSnapshot {
   source_app: string;
 }
 
+export interface WhisperPillDto {
+  id: number;
+  app_name: string;
+  title: string;
+  body: string;
+  icon_data_url: string | null;
+  width_px: number;
+  expires_unix_ms: number;
+}
+
 export interface CommsSnapshotDto {
   notifications: NotificationRecordDto[];
   history: NotificationRecordDto[];
@@ -314,6 +353,7 @@ export interface CommsSnapshotDto {
   sms_messages: SmsMessageDto[];
   telemetry: PhoneTelemetryDto | null;
   pc_media: MediaSnapshot;
+  whisper_pill: WhisperPillDto | null;
 }
 
 // Phase 5: Dock, Audio Mixer, Mirror, Cam
@@ -387,7 +427,25 @@ export interface MicStatusDto {
   packets_received: number;
   last_packet_unix: number;
   monitor_enabled: boolean;
+  noise_suppress: boolean;
   virtual_cable_name: string | null;
+}
+
+export interface AudioRelayStatusDto {
+  active: boolean;
+  sample_rate_hz: number;
+  packets_sent: number;
+}
+
+export interface VcamStatusDto {
+  dll_built: boolean;
+  dll_registered: boolean;
+  active: boolean;
+  frames_written: number;
+  width: number;
+  height: number;
+  dll_path: string;
+  status_msg: string;
 }
 
 export interface PeripheralsSnapshotDto {
@@ -397,6 +455,8 @@ export interface PeripheralsSnapshotDto {
   mirroring_active: boolean;
   webcam_active: boolean;
   mic: MicStatusDto;
+  audio_relay: AudioRelayStatusDto;
+  vcam: VcamStatusDto;
   latest_mirror_frame: StreamFrameDto | null;
   latest_camera_frame: StreamFrameDto | null;
   pc_cpu_pct: number;

@@ -797,6 +797,82 @@ export function NotificationsTab({ notify }: { notify: NotifyFn }) {
             <h2 className="m3-title">
               <Shield size={17} /> Mirroring, Images, Quiet Hours &amp; Privacy
             </h2>
+            <div className="m3-muted" style={{ fontSize: 12 }}>
+              <strong>Popup Style (Short, Clean &amp; Anti-Distraction):</strong> Windows toasts replicate the short Android notification without big BridgerDroid logos.
+            </div>
+            <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+              {(
+                [
+                  ["compact", "Compact (Recommended)"],
+                  ["full", "Full Details"],
+                  ["discreet", "Discreet (App Only)"],
+                  ["whisper", "Whisper (Minimal Corner Pill)"],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  className={`m3-swatch ${(comms.prefs.toast_privacy_style || "compact") === val ? "active" : ""}`}
+                  onClick={() => updatePrefs({ toast_privacy_style: val })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+              <button
+                className={`m3-swatch ${comms.prefs.toast_show_source_icon ? "active" : ""}`}
+                onClick={() => updatePrefs({ toast_show_source_icon: !comms.prefs.toast_show_source_icon })}
+              >
+                Source App Icon: {comms.prefs.toast_show_source_icon ? "ON" : "OFF"}
+              </button>
+              <button
+                className={`m3-swatch ${comms.prefs.toast_show_attribution ? "active" : ""}`}
+                onClick={() => updatePrefs({ toast_show_attribution: !comms.prefs.toast_show_attribution })}
+              >
+                Extra Channel Line: {comms.prefs.toast_show_attribution ? "ON" : "OFF"}
+              </button>
+              <button
+                className={`m3-swatch ${comms.prefs.toast_show_actions ? "active" : ""}`}
+                onClick={() => updatePrefs({ toast_show_actions: !comms.prefs.toast_show_actions })}
+              >
+                Toast Buttons: {comms.prefs.toast_show_actions ? "ON" : "OFF"}
+              </button>
+              <button
+                className={`m3-swatch ${comms.prefs.toast_silent ? "active" : ""}`}
+                onClick={() => updatePrefs({ toast_silent: !comms.prefs.toast_silent })}
+              >
+                Silent Popups: {comms.prefs.toast_silent ? "ON" : "OFF"}
+              </button>
+            </div>
+            {comms.prefs.toast_privacy_style === "whisper" && (
+              <div className="m3-fields-row">
+                <div className="m3-field">
+                  <label>Whisper Pill Width ({comms.prefs.toast_pill_width_px}px)</label>
+                  <input
+                    type="range"
+                    min={200}
+                    max={420}
+                    step={20}
+                    className="m3-range"
+                    value={comms.prefs.toast_pill_width_px || 280}
+                    onChange={(e) => updatePrefs({ toast_pill_width_px: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="m3-field">
+                  <label>Auto-Dismiss ({comms.prefs.toast_pill_timeout_sec}s)</label>
+                  <input
+                    type="range"
+                    min={2}
+                    max={12}
+                    step={1}
+                    className="m3-range"
+                    value={comms.prefs.toast_pill_timeout_sec || 4}
+                    onChange={(e) => updatePrefs({ toast_pill_timeout_sec: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="m3-chips" style={{ flexWrap: "wrap" }}>
               <button
                 className={`m3-swatch ${comms.prefs.mirror_system_notifications ? "active" : ""}`}
@@ -899,7 +975,7 @@ export function NotificationsTab({ notify }: { notify: NotifyFn }) {
             <div className="m3-muted" style={{ fontSize: 12 }}>
               <strong>Keyboard / IME Noise Filter</strong> hides Samsung Keyboard / &ldquo;Select keyboard&rdquo; /
               &ldquo;Change input method&rdquo; alerts while keeping Termux and real Android System notifications enabled.
-              <strong> Auto-Resume Media</strong> only resumes playback if BirdgerDroid paused it for that call.
+              <strong> Auto-Resume Media</strong> only resumes playback if BridgerDroid paused it for that call.
             </div>
 
             <div className="m3-fields-row">

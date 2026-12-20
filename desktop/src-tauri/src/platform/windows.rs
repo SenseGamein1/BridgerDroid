@@ -1,14 +1,19 @@
 use std::mem::size_of;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use super::{
     AudioEndpointDto, AudioMixerSnapshot, AudioSessionDto, FirewallStatus, MediaSnapshot,
-    PlatformBackend, RichToastPayload, ToastActionCallback,
+    PlatformBackend, RichToastPayload, ToastActionCallback, VcamStatusDto,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const VCAM_SHM_WIDTH: u32 = 1280;
+const VCAM_SHM_HEIGHT: u32 = 720;
+const VCAM_SHM_HEADER: usize = 32; // magic(4), width(4), height(4), seq(8), flags(4), reserved(8)
+const VCAM_SHM_BYTES: usize = VCAM_SHM_HEADER + (VCAM_SHM_WIDTH as usize * VCAM_SHM_HEIGHT as usize * 4);
 
 #[derive(Default)]
 struct CpuTimesState {
@@ -21,6 +26,10 @@ struct CpuTimesState {
 pub struct WindowsBackend {
     cpu_state: Mutex<CpuTimesState>,
     mic_tx: Mutex<Option<std::sync::mpsc::Sender<MicAudioMsg>>>,
+    loopback_stop: Mutex<Option<Arc<AtomicBool>>>,
+    vcam_frames: AtomicU64,
+    vcam_dims: Mutex<(u32, u32)>,
+    vcam_shm: Mutex<Option<usize>>,
 }
 
 enum MicAudioMsg {
@@ -33,6 +42,10 @@ impl WindowsBackend {
         Self {
             cpu_state: Mutex::new(CpuTimesState::default()),
             mic_tx: Mutex::new(None),
+            loopback_stop: Mutex::new(None),
+            vcam_frames: AtomicU64::new(0),
+            vcam_dims: Mutex::new((VCAM_SHM_WIDTH, VCAM_SHM_HEIGHT)),
+            vcam_shm: Mutex::new(None),
         }
     }
 }
@@ -53,14 +66,14 @@ impl PlatformBackend for WindowsBackend {
             "firewall",
             "show",
             "rule",
-            "name=BirdgerDroid Private LAN",
+            "name=BridgerDroid Private LAN",
         ])
         .creation_flags(CREATE_NO_WINDOW);
 
         match cmd.output() {
             Ok(res) => {
                 let stdout = String::from_utf8_lossy(&res.stdout);
-                let present = res.status.success() && stdout.contains("BirdgerDroid Private LAN");
+                let present = res.status.success() && stdout.contains("BridgerDroid Private LAN");
                 FirewallStatus {
                     supported: true,
                     private_rule_present: present,
@@ -92,7 +105,7 @@ impl PlatformBackend for WindowsBackend {
                 "firewall",
                 "delete",
                 "rule",
-                "name=BirdgerDroid Private LAN",
+                "name=BridgerDroid Private LAN",
             ])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
@@ -103,7 +116,7 @@ impl PlatformBackend for WindowsBackend {
                 "firewall",
                 "add",
                 "rule",
-                "name=BirdgerDroid Private LAN",
+                "name=BridgerDroid Private LAN",
                 "dir=in",
                 "action=allow",
                 "profile=private",
@@ -130,7 +143,7 @@ impl PlatformBackend for WindowsBackend {
                 "firewall",
                 "add",
                 "rule",
-                "name=BirdgerDroid Private LAN",
+                "name=BridgerDroid Private LAN",
                 "dir=in",
                 "action=allow",
                 "profile=private",
@@ -149,7 +162,7 @@ impl PlatformBackend for WindowsBackend {
                 "firewall",
                 "add",
                 "rule",
-                "name=BirdgerDroid Private LAN",
+                "name=BridgerDroid Private LAN",
                 "dir=in",
                 "action=allow",
                 "profile=private",
@@ -222,7 +235,7 @@ impl PlatformBackend for WindowsBackend {
             RegGetValueW(
                 HKEY_CURRENT_USER,
                 w!(r"Software\Microsoft\Windows\CurrentVersion\Run"),
-                w!("BirdgerDroid"),
+                w!("BridgerDroid"),
                 RRF_RT_REG_SZ,
                 None,
                 None,
@@ -265,14 +278,14 @@ impl PlatformBackend for WindowsBackend {
                 std::slice::from_raw_parts(wide.as_ptr() as *const u8, (wide.len() + 1) * 2)
             };
             let set_res =
-                unsafe { RegSetValueExW(hkey, w!("BirdgerDroid"), 0, REG_SZ, Some(bytes)) };
+                unsafe { RegSetValueExW(hkey, w!("BridgerDroid"), 0, REG_SZ, Some(bytes)) };
             if set_res.is_err() {
                 Err(format!("Failed to write startup value: {set_res:?}"))
             } else {
                 Ok(())
             }
         } else {
-            let _ = unsafe { RegDeleteValueW(hkey, w!("BirdgerDroid")) };
+            let _ = unsafe { RegDeleteValueW(hkey, w!("BridgerDroid")) };
             Ok(())
         };
 
@@ -333,11 +346,11 @@ impl PlatformBackend for WindowsBackend {
             CreateEventW, CreateMutexW, SetEvent, WaitForSingleObject, INFINITE,
         };
 
-        let mutex = unsafe { CreateMutexW(None, true, w!("Local\\BirdgerDroid_SingleInstance")) };
+        let mutex = unsafe { CreateMutexW(None, true, w!("Local\\BridgerDroid_SingleInstance")) };
         let already = unsafe { GetLastError() == ERROR_ALREADY_EXISTS };
         if already || mutex.is_err() {
             if let Ok(ev) =
-                unsafe { CreateEventW(None, false, false, w!("Local\\BirdgerDroid_WakeUi")) }
+                unsafe { CreateEventW(None, false, false, w!("Local\\BridgerDroid_WakeUi")) }
             {
                 unsafe {
                     let _ = SetEvent(ev);
@@ -350,7 +363,7 @@ impl PlatformBackend for WindowsBackend {
         }
 
         if let Ok(ev) =
-            unsafe { CreateEventW(None, false, false, w!("Local\\BirdgerDroid_WakeUi")) }
+            unsafe { CreateEventW(None, false, false, w!("Local\\BridgerDroid_WakeUi")) }
         {
             let raw_ev = ev.0 as usize;
             std::thread::spawn(move || {
@@ -416,10 +429,12 @@ impl PlatformBackend for WindowsBackend {
         ensure_toast_aumid();
 
         let mut visual_parts = String::new();
-        let logo_owned = payload
-            .app_logo_path
-            .clone()
-            .or_else(birdgerdroid_logo_path);
+        // Phone notifications use ONLY the source app icon (never a big BridgerDroid logo)
+        let logo_owned = if payload.is_phone_notification {
+            payload.app_logo_path.clone()
+        } else {
+            payload.app_logo_path.clone().or_else(bridgerdroid_logo_path)
+        };
         if let Some(logo) = &logo_owned {
             let uri = path_to_file_uri(logo);
             visual_parts.push_str(&format!(
@@ -484,7 +499,7 @@ impl PlatformBackend for WindowsBackend {
                 "<action activationType=\"background\" arguments=\"{args}\" content=\"{label}\"/>"
             ));
         }
-        if !payload.notif_key.is_empty() && actions_xml.is_empty() {
+        if payload.show_open_action && !payload.notif_key.is_empty() && actions_xml.is_empty() {
             let open_args = xml_escape(&format!("btn\t{}\t__open__", payload.notif_key));
             actions_xml.push_str(&format!(
                 "<action activationType=\"background\" arguments=\"{open_args}\" content=\"Open on Phone\"/>"
@@ -555,7 +570,7 @@ impl PlatformBackend for WindowsBackend {
             let _ = toast.Activated(&handler);
         }
         if let Ok(notifier) = ToastNotificationManager::CreateToastNotifierWithId(
-            &HSTRING::from("io.birdgerdroid.desktop"),
+            &HSTRING::from("io.bridgerdroid.desktop"),
         ) {
             let _ = notifier.Show(&toast);
         }
@@ -571,7 +586,7 @@ impl PlatformBackend for WindowsBackend {
             let _ = hist.RemoveGroupedTagWithId(
                 &HSTRING::from(tag),
                 &HSTRING::from(group),
-                &HSTRING::from("io.birdgerdroid.desktop"),
+                &HSTRING::from("io.bridgerdroid.desktop"),
             );
         }
     }
@@ -580,7 +595,7 @@ impl PlatformBackend for WindowsBackend {
         use windows::core::HSTRING;
         use windows::UI::Notifications::ToastNotificationManager;
         if let Ok(hist) = ToastNotificationManager::History() {
-            let _ = hist.ClearWithId(&HSTRING::from("io.birdgerdroid.desktop"));
+            let _ = hist.ClearWithId(&HSTRING::from("io.bridgerdroid.desktop"));
         }
     }
 
@@ -618,6 +633,272 @@ impl PlatformBackend for WindowsBackend {
                 CoUninitialize();
             }
             result
+        }
+    }
+
+    fn save_file_dialog(&self, default_name: &str, filter_label: &str, filter_ext: &str) -> Option<String> {
+        use windows::core::HSTRING;
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+            COINIT_APARTMENTTHREADED,
+        };
+        use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+        use windows::Win32::UI::Shell::{FileSaveDialog, IFileSaveDialog, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, SIGDN_FILESYSPATH};
+
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let mut result = None;
+            if let Ok(dialog) = CoCreateInstance::<_, IFileSaveDialog>(&FileSaveDialog, None, CLSCTX_ALL) {
+                let label_w = HSTRING::from(filter_label);
+                let pat_w = HSTRING::from(format!("*.{filter_ext}"));
+                let spec = [COMDLG_FILTERSPEC {
+                    pszName: windows::core::PCWSTR(label_w.as_ptr()),
+                    pszSpec: windows::core::PCWSTR(pat_w.as_ptr()),
+                }];
+                let _ = dialog.SetFileTypes(&spec);
+                let _ = dialog.SetDefaultExtension(&HSTRING::from(filter_ext));
+                let _ = dialog.SetFileName(&HSTRING::from(default_name));
+                if let Ok(opts) = dialog.GetOptions() {
+                    let _ = dialog.SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
+                }
+                if dialog.Show(None).is_ok() {
+                    if let Ok(item) = dialog.GetResult() {
+                        if let Ok(pwstr) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+                            result = pwstr.to_string().ok();
+                            CoTaskMemFree(Some(pwstr.0 as *const _));
+                        }
+                    }
+                }
+            }
+            if hr.is_ok() {
+                CoUninitialize();
+            }
+            result
+        }
+    }
+
+    fn open_file_dialog(&self, filter_label: &str, filter_ext: &str) -> Option<String> {
+        use windows::core::HSTRING;
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+            COINIT_APARTMENTTHREADED,
+        };
+        use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+        use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
+
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let mut result = None;
+            if let Ok(dialog) = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_ALL) {
+                let label_w = HSTRING::from(filter_label);
+                let pat_w = HSTRING::from(format!("*.{filter_ext};*.json"));
+                let spec = [COMDLG_FILTERSPEC {
+                    pszName: windows::core::PCWSTR(label_w.as_ptr()),
+                    pszSpec: windows::core::PCWSTR(pat_w.as_ptr()),
+                }];
+                let _ = dialog.SetFileTypes(&spec);
+                if let Ok(opts) = dialog.GetOptions() {
+                    let _ = dialog.SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+                }
+                if dialog.Show(None).is_ok() {
+                    if let Ok(item) = dialog.GetResult() {
+                        if let Ok(pwstr) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+                            result = pwstr.to_string().ok();
+                            CoTaskMemFree(Some(pwstr.0 as *const _));
+                        }
+                    }
+                }
+            }
+            if hr.is_ok() {
+                CoUninitialize();
+            }
+            result
+        }
+    }
+
+    fn primary_mac_address(&self) -> Option<String> {
+        use windows::Win32::NetworkManagement::IpHelper::{GetAdaptersInfo, IP_ADAPTER_INFO};
+        unsafe {
+            let mut buf_len: u32 = 0;
+            let _ = GetAdaptersInfo(None, &mut buf_len);
+            if buf_len == 0 {
+                return None;
+            }
+            let mut buf = vec![0u8; buf_len as usize];
+            let ptr = buf.as_mut_ptr() as *mut IP_ADAPTER_INFO;
+            if GetAdaptersInfo(Some(ptr), &mut buf_len) != 0 {
+                return None;
+            }
+            let mut cur = ptr;
+            let mut fallback: Option<String> = None;
+            while !cur.is_null() {
+                let info = &*cur;
+                if info.AddressLength == 6 {
+                    let mac = format!(
+                        "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
+                        info.Address[0], info.Address[1], info.Address[2],
+                        info.Address[3], info.Address[4], info.Address[5]
+                    );
+                    let ip_bytes = &info.IpAddressList.IpAddress.String;
+                    let ip_str = std::ffi::CStr::from_ptr(ip_bytes.as_ptr())
+                        .to_string_lossy();
+                    if ip_str != "0.0.0.0" && !ip_str.starts_with("127.") {
+                        return Some(mac);
+                    }
+                    if fallback.is_none() && mac != "00:00:00:00:00:00" {
+                        fallback = Some(mac);
+                    }
+                }
+                cur = info.Next;
+            }
+            fallback
+        }
+    }
+
+    fn start_multi_control_hotkey(&self, on_toggle: Box<dyn Fn() + Send + Sync>) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
+
+        std::thread::spawn(move || unsafe {
+            if RegisterHotKey(None, 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x50).is_err() {
+                return;
+            }
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if msg.message == WM_HOTKEY && msg.wParam.0 == 2 {
+                    on_toggle();
+                }
+            }
+        });
+    }
+
+    fn cursor_pos(&self) -> (i32, i32) {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+        let mut pt = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+        }
+        (pt.x, pt.y)
+    }
+
+    fn virtual_screen_width(&self) -> i32 {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN};
+        unsafe { GetSystemMetrics(SM_CXSCREEN).max(640) }
+    }
+
+    fn start_pc_audio_loopback(
+        &self,
+        sample_rate: u32,
+        on_pcm: Arc<dyn Fn(Vec<u8>) + Send + Sync>,
+    ) -> Result<(), String> {
+        self.stop_pc_audio_loopback();
+        let stop = Arc::new(AtomicBool::new(false));
+        *self.loopback_stop.lock().expect("loopback lock") = Some(Arc::clone(&stop));
+        std::thread::spawn(move || {
+            run_wasapi_loopback(sample_rate, stop, on_pcm);
+        });
+        Ok(())
+    }
+
+    fn stop_pc_audio_loopback(&self) {
+        if let Some(flag) = self.loopback_stop.lock().expect("loopback lock").take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn vcam_status(&self) -> VcamStatusDto {
+        let dll = find_vcam_dll_path();
+        let dll_built = dll.is_some();
+        let dll_registered = is_vcam_com_registered();
+        let frames = self.vcam_frames.load(Ordering::Relaxed);
+        let (w, h) = *self.vcam_dims.lock().expect("vcam dims");
+        let status_msg = if dll_registered {
+            "Ready — select 'BridgerDroid Camera' in Zoom / Discord / OBS / Windows Camera".to_string()
+        } else if dll_built {
+            "DLL built — click 'Register Virtual Camera' (one-time) to expose in apps".to_string()
+        } else {
+            "Virtual camera DLL not found beside app — rebuild windows-vcam/".to_string()
+        };
+        VcamStatusDto {
+            dll_built,
+            dll_registered,
+            active: frames > 0,
+            frames_written: frames,
+            width: w,
+            height: h,
+            dll_path: dll.map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+            status_msg,
+        }
+    }
+
+    fn register_vcam_dll(&self) -> Result<String, String> {
+        let Some(dll) = find_vcam_dll_path() else {
+            return Err("bridgerdroid_vcam.dll not found — compile windows-vcam/ first".to_string());
+        };
+        let status = Command::new("regsvr32.exe")
+            .args(["/s", &dll.to_string_lossy()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| format!("regsvr32 failed: {e}"))?;
+        if status.success() {
+            Ok("Registered BridgerDroid Virtual Camera COM server".to_string())
+        } else {
+            Err("regsvr32 requires Administrator rights once — run BridgerDroid or installer as Admin".to_string())
+        }
+    }
+
+    fn push_vcam_frame_jpeg(&self, jpeg_bytes: &[u8], flip_h: bool) {
+        let Ok(mut img) = image::load_from_memory(jpeg_bytes) else {
+            return;
+        };
+        if flip_h {
+            img = img.fliph();
+        }
+        let resized = img
+            .resize_exact(
+                VCAM_SHM_WIDTH,
+                VCAM_SHM_HEIGHT,
+                image::imageops::FilterType::Triangle,
+            )
+            .to_rgba8();
+
+        let ptr = {
+            let mut guard = self.vcam_shm.lock().expect("vcam shm");
+            if let Some(p) = *guard {
+                p
+            } else {
+                match open_or_create_vcam_shm() {
+                    Some(p) => {
+                        *guard = Some(p);
+                        p
+                    }
+                    None => return,
+                }
+            }
+        };
+        let seq = self.vcam_frames.fetch_add(1, Ordering::Relaxed) + 1;
+        *self.vcam_dims.lock().expect("vcam dims") = (VCAM_SHM_WIDTH, VCAM_SHM_HEIGHT);
+        unsafe {
+            let base = ptr as *mut u8;
+            let magic = b"BDCV";
+            std::ptr::copy_nonoverlapping(magic.as_ptr(), base, 4);
+            std::ptr::copy_nonoverlapping(&VCAM_SHM_WIDTH.to_le_bytes()[0], base.add(4), 4);
+            std::ptr::copy_nonoverlapping(&VCAM_SHM_HEIGHT.to_le_bytes()[0], base.add(8), 4);
+            let dst = base.add(VCAM_SHM_HEADER);
+            let src = resized.as_raw();
+            // Convert RGBA -> BGRA for Windows Media Foundation RGB32/ARGB32
+            let px_count = (VCAM_SHM_WIDTH * VCAM_SHM_HEIGHT) as usize;
+            for i in 0..px_count {
+                let s = i * 4;
+                *dst.add(s) = src[s + 2];
+                *dst.add(s + 1) = src[s + 1];
+                *dst.add(s + 2) = src[s];
+                *dst.add(s + 3) = 255;
+            }
+            std::ptr::copy_nonoverlapping(&seq.to_le_bytes()[0], base.add(12), 8);
         }
     }
 
@@ -1125,8 +1406,8 @@ fn map_key_name(name: &str) -> Option<u16> {
     })
 }
 
-fn birdgerdroid_logo_path() -> Option<String> {
-    let path = crate::core::config::app_data_dir().join("birdgerdroid-logo.png");
+fn bridgerdroid_logo_path() -> Option<String> {
+    let path = crate::core::config::app_data_dir().join("bridgerdroid-logo.png");
     if !path.exists() {
         let bytes = include_bytes!("../../icons/128x128.png");
         let _ = std::fs::write(&path, bytes);
@@ -1144,12 +1425,12 @@ fn ensure_toast_aumid() {
         RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
         REG_OPTION_NON_VOLATILE, REG_SZ,
     };
-    let logo_path = birdgerdroid_logo_path();
+    let logo_path = bridgerdroid_logo_path();
     unsafe {
         let mut hkey = HKEY::default();
         if RegCreateKeyExW(
             HKEY_CURRENT_USER,
-            w!(r"Software\Classes\AppUserModelId\io.birdgerdroid.desktop"),
+            w!(r"Software\Classes\AppUserModelId\io.bridgerdroid.desktop"),
             0,
             None,
             REG_OPTION_NON_VOLATILE,
@@ -1160,7 +1441,7 @@ fn ensure_toast_aumid() {
         )
         .is_ok()
         {
-            let name = HSTRING::from("BirdgerDroid");
+            let name = HSTRING::from("BridgerDroid");
             let bytes = std::slice::from_raw_parts(name.as_ptr() as *const u8, (name.len() + 1) * 2);
             let _ = RegSetValueExW(hkey, w!("DisplayName"), 0, REG_SZ, Some(bytes));
             if let Some(lp) = logo_path {
@@ -1470,6 +1751,218 @@ fn process_name_for_pid(pid: u32) -> Option<String> {
         };
         let _ = CloseHandle(h);
         out
+    }
+}
+
+fn run_wasapi_loopback(
+    target_sr: u32,
+    stop: Arc<AtomicBool>,
+    on_pcm: Arc<dyn Fn(Vec<u8>) + Send + Sync>,
+) {
+    use windows::Win32::Media::Audio::{
+        eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
+        MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+        WAVEFORMATEX,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+        COINIT_MULTITHREADED,
+    };
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(enumerator) =
+            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        else {
+            if hr.is_ok() {
+                CoUninitialize();
+            }
+            return;
+        };
+        let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eConsole) else {
+            if hr.is_ok() {
+                CoUninitialize();
+            }
+            return;
+        };
+        let Ok(client) = device.Activate::<IAudioClient>(CLSCTX_ALL, None) else {
+            if hr.is_ok() {
+                CoUninitialize();
+            }
+            return;
+        };
+        let Ok(mix_ptr) = client.GetMixFormat() else {
+            if hr.is_ok() {
+                CoUninitialize();
+            }
+            return;
+        };
+        let mix: WAVEFORMATEX = *mix_ptr;
+        let src_sr = mix.nSamplesPerSec.max(8000);
+        let channels = mix.nChannels.max(1) as usize;
+        let bits = mix.wBitsPerSample;
+        let is_float = bits == 32;
+
+        let init_ok = client
+            .Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_LOOPBACK,
+                400_000, // 40ms buffer
+                0,
+                mix_ptr,
+                None,
+            )
+            .is_ok();
+        CoTaskMemFree(Some(mix_ptr as *const _));
+        if !init_ok {
+            if hr.is_ok() {
+                CoUninitialize();
+            }
+            return;
+        }
+        let Ok(cap) = client.GetService::<IAudioCaptureClient>() else {
+            if hr.is_ok() {
+                CoUninitialize();
+            }
+            return;
+        };
+        if client.Start().is_err() {
+            if hr.is_ok() {
+                CoUninitialize();
+            }
+            return;
+        }
+
+        let mut accum_pcm = Vec::<u8>::with_capacity(4096);
+        let ratio = src_sr as f64 / target_sr.max(8000) as f64;
+        let mut phase = 0.0f64;
+
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(12));
+            loop {
+                let Ok(pkt_frames) = cap.GetNextPacketSize() else {
+                    break;
+                };
+                if pkt_frames == 0 {
+                    break;
+                }
+                let mut data_ptr = std::ptr::null_mut();
+                let mut num_frames = 0u32;
+                let mut flags = 0u32;
+                if cap
+                    .GetBuffer(&mut data_ptr, &mut num_frames, &mut flags, None, None)
+                    .is_err()
+                {
+                    break;
+                }
+                if num_frames > 0 && !data_ptr.is_null() && (flags & 2) == 0 {
+                    let bytes_per_sample = (bits / 8) as usize;
+                    let frame_stride = bytes_per_sample * channels;
+                    let raw = std::slice::from_raw_parts(
+                        data_ptr,
+                        num_frames as usize * frame_stride,
+                    );
+                    let mut mono = Vec::with_capacity(num_frames as usize);
+                    for f in 0..num_frames as usize {
+                        let base = f * frame_stride;
+                        let mut sum = 0.0f32;
+                        for ch in 0..channels {
+                            let off = base + ch * bytes_per_sample;
+                            let val = if is_float && off + 4 <= raw.len() {
+                                f32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]])
+                            } else if off + 2 <= raw.len() {
+                                i16::from_le_bytes([raw[off], raw[off + 1]]) as f32 / 32768.0
+                            } else {
+                                0.0
+                            };
+                            sum += val;
+                        }
+                        mono.push(sum / channels as f32);
+                    }
+                    while (phase as usize) < mono.len() {
+                        let s = (mono[phase as usize].clamp(-1.0, 1.0) * 32767.0) as i16;
+                        accum_pcm.extend_from_slice(&s.to_le_bytes());
+                        phase += ratio;
+                    }
+                    phase -= mono.len() as f64;
+                    if accum_pcm.len() >= 1920 {
+                        let chunk = std::mem::replace(&mut accum_pcm, Vec::with_capacity(4096));
+                        on_pcm(chunk);
+                    }
+                }
+                let _ = cap.ReleaseBuffer(num_frames);
+            }
+        }
+        let _ = client.Stop();
+        if hr.is_ok() {
+            CoUninitialize();
+        }
+    }
+}
+
+fn find_vcam_dll_path() -> Option<std::path::PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let beside = dir.join("bridgerdroid_vcam.dll");
+            if beside.exists() {
+                return Some(beside);
+            }
+            let dev = dir.join("../../../windows-vcam/bridgerdroid_vcam.dll");
+            if dev.exists() {
+                return Some(dev);
+            }
+        }
+    }
+    let repo = std::path::PathBuf::from("windows-vcam/bridgerdroid_vcam.dll");
+    if repo.exists() {
+        Some(repo)
+    } else {
+        None
+    }
+}
+
+fn is_vcam_com_registered() -> bool {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CLASSES_ROOT, KEY_READ};
+    unsafe {
+        let mut hkey = HKEY::default();
+        let ok = RegOpenKeyExW(
+            HKEY_CLASSES_ROOT,
+            w!(r"CLSID\{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D55}"),
+            0,
+            KEY_READ,
+            &mut hkey,
+        )
+        .is_ok();
+        if ok {
+            let _ = RegCloseKey(hkey);
+        }
+        ok
+    }
+}
+
+fn open_or_create_vcam_shm() -> Option<usize> {
+    use windows::core::w;
+    use windows::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows::Win32::System::Memory::{
+        CreateFileMappingW, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE,
+    };
+    unsafe {
+        let hmap = CreateFileMappingW(
+            INVALID_HANDLE_VALUE,
+            None,
+            PAGE_READWRITE,
+            0,
+            VCAM_SHM_BYTES as u32,
+            w!("Local\\BridgerDroid_VCam"),
+        )
+        .ok()?;
+        let view = MapViewOfFile(hmap, FILE_MAP_ALL_ACCESS, 0, 0, VCAM_SHM_BYTES);
+        if view.Value.is_null() {
+            None
+        } else {
+            Some(view.Value as usize)
+        }
     }
 }
 

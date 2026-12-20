@@ -74,7 +74,7 @@ impl TransferModule {
     ) -> Arc<Self> {
         let dl = dirs::download_dir()
             .unwrap_or_else(std::env::temp_dir)
-            .join("BirdgerDroid");
+            .join("BridgerDroid");
         let _ = fs::create_dir_all(&dl);
         Arc::new(Self {
             session,

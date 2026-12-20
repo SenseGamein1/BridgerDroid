@@ -47,6 +47,68 @@ impl AdbManager {
         self.devices.lock().expect("adb devices lock").clone()
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn inject_input(
+        &self,
+        serial: Option<&str>,
+        kind: &str,
+        x: i32,
+        y: i32,
+        x2: i32,
+        y2: i32,
+        text: &str,
+        keycode: u32,
+    ) -> Result<(), String> {
+        let adb = self
+            .adb_path
+            .as_ref()
+            .ok_or_else(|| "adb binary not found on PC".to_string())?;
+        let target_serial = match serial {
+            Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+            _ => self
+                .devices
+                .lock()
+                .expect("adb devices lock")
+                .iter()
+                .find(|d| d.state == "device")
+                .map(|d| d.serial.clone())
+                .ok_or_else(|| "No authorized ADB device connected for Multi Control".to_string())?,
+        };
+        let mut cmd = Command::new(adb);
+        cmd.args(["-s", &target_serial, "shell", "input"]);
+        match kind {
+            "tap" => {
+                cmd.args(["tap", &x.to_string(), &y.to_string()]);
+            }
+            "swipe" => {
+                cmd.args([
+                    "swipe",
+                    &x.to_string(),
+                    &y.to_string(),
+                    &x2.to_string(),
+                    &y2.to_string(),
+                    "140",
+                ]);
+            }
+            "key" => {
+                cmd.args(["keyevent", &keycode.to_string()]);
+            }
+            "text" => {
+                let escaped = text.replace(' ', "%s").replace('\'', "");
+                cmd.args(["text", &escaped]);
+            }
+            _ => return Err(format!("Unsupported Multi Control action: {kind}")),
+        }
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let status = cmd.status().map_err(|e| format!("adb input failed: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("adb input command returned non-zero status".to_string())
+        }
+    }
+
     pub fn probe_and_setup_tunnels(&self, port: u16) -> Vec<AdbDevice> {
         let Some(adb) = &self.adb_path else {
             return Vec::new();
@@ -87,12 +149,12 @@ impl AdbManager {
         };
 
         let cmds: &[(&str, &[&str])] = &[
-            ("READ_CLIPBOARD appop", &["shell", "appops", "set", "io.birdgerdroid.app", "READ_CLIPBOARD", "allow"]),
-            ("SYSTEM_ALERT_WINDOW appop", &["shell", "appops", "set", "io.birdgerdroid.app", "SYSTEM_ALERT_WINDOW", "allow"]),
-            ("READ_LOGS permission", &["shell", "pm", "grant", "io.birdgerdroid.app", "android.permission.READ_LOGS"]),
-            ("POST_NOTIFICATIONS permission", &["shell", "pm", "grant", "io.birdgerdroid.app", "android.permission.POST_NOTIFICATIONS"]),
-            ("NotificationListener", &["shell", "cmd", "notification", "allow_listener", "io.birdgerdroid.app/io.birdgerdroid.app.modules.BridgeNotificationListener"]),
-            ("Battery Unrestricted (Doze whitelist)", &["shell", "dumpsys", "deviceidle", "whitelist", "+io.birdgerdroid.app"]),
+            ("READ_CLIPBOARD appop", &["shell", "appops", "set", "io.bridgerdroid.app", "READ_CLIPBOARD", "allow"]),
+            ("SYSTEM_ALERT_WINDOW appop", &["shell", "appops", "set", "io.bridgerdroid.app", "SYSTEM_ALERT_WINDOW", "allow"]),
+            ("READ_LOGS permission", &["shell", "pm", "grant", "io.bridgerdroid.app", "android.permission.READ_LOGS"]),
+            ("POST_NOTIFICATIONS permission", &["shell", "pm", "grant", "io.bridgerdroid.app", "android.permission.POST_NOTIFICATIONS"]),
+            ("NotificationListener", &["shell", "cmd", "notification", "allow_listener", "io.bridgerdroid.app/io.bridgerdroid.app.modules.BridgeNotificationListener"]),
+            ("Battery Unrestricted (Doze whitelist)", &["shell", "dumpsys", "deviceidle", "whitelist", "+io.bridgerdroid.app"]),
         ];
 
         let mut report = Vec::with_capacity(cmds.len());

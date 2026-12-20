@@ -1,4 +1,4 @@
-# BirdgerDroid — System Architecture (`ARCHITECTURE.md`)
+# BridgerDroid — System Architecture (`ARCHITECTURE.md`)
 
 > **Status:** Phase 0 Architecture Specification (Pre-Implementation Review)  
 > **Primary Tier (Tier 1):** Windows 11 (`x64` / `arm64`) + Android (`minSdk 26`, `targetSdk 35`, optimized for Samsung One UI)  
@@ -8,8 +8,8 @@
 
 ## 1. Project Identity, Naming & Visual Direction
 
-### Recommended Name: **BirdgerDroid**
-- **Slug / CLI / Package:** `BirdgerDroid` / `io.BirdgerDroid.app`
+### Recommended Name: **BridgerDroid**
+- **Slug / CLI / Package:** `BridgerDroid` / `io.BridgerDroid.app`
 - **Rationale:** Short, trademark-clean, descriptive of a high-speed wired & wireless arc connecting PC and mobile devices without cloud lock-in.
 - **Alternatives (if preferred before Phase 1):** `DeskBridge`, `TetherDeck`.
 
@@ -39,7 +39,7 @@
 ## 3. Monorepo Layout
 
 ```text
-BirdgerDroid/
+BridgerDroid/
 ├── ARCHITECTURE.md               # System design, OS APIs, performance budget
 ├── PROTOCOL.md                   # Versioned wire protocol & framing specification
 ├── AGENTS.md                     # Build commands, invariants, verification gates
@@ -75,7 +75,7 @@ BirdgerDroid/
 ├── android/                      # Native Kotlin + Jetpack Compose (Material 3), minSdk 26, targetSdk 35
 │   ├── build.gradle.kts
 │   ├── settings.gradle.kts
-│   └── app/src/main/java/io/BirdgerDroid/app/
+│   └── app/src/main/java/io/BridgerDroid/app/
 │       ├── core/                 # TLS 1.3 transport, session resume, mDNS/NSD, ADB/LAN failover, proto codec
 │       ├── service/              # BridgeForegroundService + lazy module lifecycle manager
 │       ├── modules/              # Clipboard+OTP, MediaStore Gallery, NotificationListener, Dock UI, Trackpad/HID, VirtualCam/Mic, Mirroring, Calls/SMS, Telemetry
@@ -105,10 +105,10 @@ BirdgerDroid/
      - **Channel 2 — Real-Time Media (`TCP_NODELAY`, bounded drop-oldest ring buffer):** Screen mirroring H.264/HEVC NAL units, Virtual Camera frames, Virtual Mic Opus packets, PC→Phone Audio Opus packets. Under congestion, old non-IDR video frames or stale audio frames are dropped in userspace before socket write so latency never spirals.
 
 ### 4.2 Discovery & USB Auto-Tunneling
-- **LAN Discovery:** `mdns-sd` (`_BirdgerDroid._tcp.local.`) paired with a lightweight UDP broadcast beacon (`port 53317`) as fallback for routers that filter multicast mDNS.
+- **LAN Discovery:** `mdns-sd` (`_BridgerDroid._tcp.local.`) paired with a lightweight UDP broadcast beacon (`port 53317`) as fallback for routers that filter multicast mDNS.
 - **USB Plug-and-Play (No Polling Spawn Loops):**
   - Desktop maintains a single persistent connection to the local ADB daemon (`127.0.0.1:5037`) using `host:track-devices` (if bundled `adb.exe` is needed, starts `adb start-server` once on demand).
-  - On `device` attach: runs `host:forward:tcp:<local>;localabstract:BirdgerDroid_usb` or `reverse:tcp:<pc_port>;tcp:<pc_port>` (preferring `adb reverse` so Phone initiates directly to PC's listening TLS port, or `adb forward` if reverse is blocked by OEM USB policy).
+  - On `device` attach: runs `host:forward:tcp:<local>;localabstract:BridgerDroid_usb` or `reverse:tcp:<pc_port>;tcp:<pc_port>` (preferring `adb reverse` so Phone initiates directly to PC's listening TLS port, or `adb forward` if reverse is blocked by OEM USB policy).
 
 ### 4.3 Resilient USB ↔ LAN Auto-Handoff
 - Every authenticated link binds to a logical `session_id`.
@@ -121,28 +121,28 @@ BirdgerDroid/
 ## 5. Exact OS API Strategy for Tricky Features
 
 ### 5.1 Android 10+ Background Clipboard & OTP Auto-Fill Bridge
-Android 10+ blocks background `ClipboardManager` reads unless the app has window focus or privileged capabilities. BirdgerDroid implements a clean, honest 3-tier strategy:
+Android 10+ blocks background `ClipboardManager` reads unless the app has window focus or privileged capabilities. BridgerDroid implements a clean, honest 3-tier strategy:
 1. **Tier 1 — 1-Click USB ADB Booster + Optional Shizuku (Seamless Background Sync):**
    - Over USB, Desktop's **Permission & Health Center** executes:
-     - `adb shell appops set io.BirdgerDroid.app READ_CLIPBOARD allow`
-     - `adb shell pm grant io.BirdgerDroid.app android.permission.READ_LOGS`
-     - `adb shell appops set io.BirdgerDroid.app SYSTEM_ALERT_WINDOW allow`
-   - If **Shizuku** is running, BirdgerDroid binds `IClipboard` directly for instant zero-focus clipboard reads/writes.
-   - Without Shizuku (on boosted devices where OEM permits `READ_LOGS` + `SYSTEM_ALERT_WINDOW`), BirdgerDroid watches clipboard denial/copy events and briefly acquires a 1×1 transparent focusable `SYSTEM_ALERT_WINDOW` (<20 ms) to read `ClipboardManager` reliably on Android 10–14+.
+     - `adb shell appops set io.BridgerDroid.app READ_CLIPBOARD allow`
+     - `adb shell pm grant io.BridgerDroid.app android.permission.READ_LOGS`
+     - `adb shell appops set io.BridgerDroid.app SYSTEM_ALERT_WINDOW allow`
+   - If **Shizuku** is running, BridgerDroid binds `IClipboard` directly for instant zero-focus clipboard reads/writes.
+   - Without Shizuku (on boosted devices where OEM permits `READ_LOGS` + `SYSTEM_ALERT_WINDOW`), BridgerDroid watches clipboard denial/copy events and briefly acquires a 1×1 transparent focusable `SYSTEM_ALERT_WINDOW` (<20 ms) to read `ClipboardManager` reliably on Android 10–14+.
 2. **Tier 2 — Zero-Permission Native Triggers (Always Available):**
    - Android **Quick Settings Tile** (*"Send Clipboard to PC"*), persistent notification quick action (*"Push Clipboard"*), and Android **Share Sheet** (`ACTION_SEND`).
 3. **Tier 3 — Optional Opt-In Accessibility / Mini-IME Fallback:**
    - Explicit user-enabled toggle for OEMs (e.g., aggressive MIUI/ColorOS/One UI builds) that restrict `READ_LOGS`.
 - **Loop Prevention:** SHA-256 hash of normalized payload + `origin_device_id` + 1.5 s echo suppression window.
-- **Sensitive Expiry:** Regex/entropy detector flags OTPs/passwords/tokens; Desktop auto-clears both BirdgerDroid history and Windows Clipboard (only if current clipboard hash still matches!) after configurable TTL (default `60s`).
+- **Sensitive Expiry:** Regex/entropy detector flags OTPs/passwords/tokens; Desktop auto-clears both BridgerDroid history and Windows Clipboard (only if current clipboard hash still matches!) after configurable TTL (default `60s`).
 - **OTP Auto-Fill:** `NotificationListenerService` (+ optional `RECEIVE_SMS`) parses 4–8 digit / alphanumeric OTPs with service/bank extraction across international & Indian UPI/banking formats (ignoring amounts/times). Desktop copies to clipboard and displays a non-focus-stealing Win32 pill (`WS_EX_NOACTIVATE | WS_EX_TOPMOST`) offering 1-click **Auto-Type** (`SendInput` with `KEYEVENTF_UNICODE`) or global hotkey (`Ctrl+Shift+V`).
 
 ### 5.2 Native Phone Gallery Viewer & True Windows Drag-and-Drop
 - **Android Side:** Queries `MediaStore.Images.Media.EXTERNAL_CONTENT_URI` and `MediaStore.Video.Media.EXTERNAL_CONTENT_URI` via `ContentResolver` with `QUERY_ARG_SQL_SORT_ORDER` (`DATE_MODIFIED DESC`), `LIMIT`/`OFFSET` pagination, and album grouping (`BUCKET_ID` / `BUCKET_DISPLAY_NAME`). Thumbnails generated on-demand via `ContentResolver.loadThumbnail(uri, Size(320, 320), null)` → WebP (quality 75). `ContentObserver` watches `MediaStore` for new screenshots (`RELATIVE_PATH LIKE '%Screenshots%'` or `BUCKET_DISPLAY_NAME = 'Screenshots'`) and pushes an `InstantScreenshot` notification within <1 s.
-- **Desktop Side:** Virtualized grid renders only visible tiles (`@tanstack/react-virtual` or custom fixed-row virtualizer — 20,000+ photos stay under ~35 DOM nodes). LRU disk cache in `%LOCALAPPDATA%\BirdgerDroid\thumb_cache` (default 250 MB cap).
+- **Desktop Side:** Virtualized grid renders only visible tiles (`@tanstack/react-virtual` or custom fixed-row virtualizer — 20,000+ photos stay under ~35 DOM nodes). LRU disk cache in `%LOCALAPPDATA%\BridgerDroid\thumb_cache` (default 250 MB cap).
 - **Native Windows Drag-and-Drop (`DoDragDrop`):**
   - HTML5 drag inside WebView2 cannot drop virtual files into Discord, Chrome, WhatsApp Web, or File Explorer.
-  - On drag-start (`onPointerDown` + drag threshold), Rust fetches/uses the cached full-res file into `%TEMP%\BirdgerDroid\drag_stage\<filename>` and invokes Win32 `DoDragDrop` with an `IDataObject` exposing `CF_HDROP` (`HDROP` file list) via `windows-rs`. External Windows apps treat it identically to dragging a file from File Explorer.
+  - On drag-start (`onPointerDown` + drag threshold), Rust fetches/uses the cached full-res file into `%TEMP%\BridgerDroid\drag_stage\<filename>` and invokes Win32 `DoDragDrop` with an `IDataObject` exposing `CF_HDROP` (`HDROP` file list) via `windows-rs`. External Windows apps treat it identically to dragging a file from File Explorer.
 
 ### 5.3 Two-Way Notifications, Calls/SMS, Media & Remote Power
 - **Android:** `NotificationListenerService` captures `StatusBarNotification` (title, text, bigText, app icon PNG cached by package+version, `RemoteInput` reply actions, action buttons, group key, ongoing flag). Replies invoke `PendingIntent.send()` with `RemoteInput.addResultsToIntent()`.
@@ -165,9 +165,9 @@ Android 10+ blocks background `ClipboardManager` reads unless the app has window
   - Inside Screen Mirroring: Touch/Key coordinates mapped to Android resolution and injected via ADB `input` / lightweight ADB-boosted `InputManager` instrumentation helper, OR native `BluetoothHidDevice` API (zero ADB required when Bluetooth paired!).
 - **Virtual PC Camera (`MFCreateVirtualCamera`):**
   - Android `Camera2` / `CameraX` (`YCbCr_420_888` or Surface input) → `MediaCodec` hardware H.264 stream (Front/Rear/Ultrawide lens switch, torch, AF lock, exposure, rotation, mirror, 480p/720p/1080p @ 30/60fps).
-  - Desktop decodes H.264 to NV12 frames into a named shared-memory ring buffer (`Local\BirdgerDroidVCamFrame`).
-  - `windows-vcam` (`BirdgerDroid_vcam.dll`, pure Rust COM `IMFMediaSource` + `IMFMediaStream`) is registered per-user (`HKCU\Software\Classes\CLSID\{...}`) and activated via Windows 11 `MFCreateVirtualCamera(MFVirtualCameraType_SoftwareCameraSource, MFVirtualCameraLifetime_Session, MFVirtualCameraAccess_CurrentUser, ...)` — zero unsigned kernel drivers, instantly visible in Zoom, Meet, Discord, Chrome, OBS!
-  - On USB plug with Android 14+, BirdgerDroid also detects if the device exposes native USB UVC Webcam mode and surfaces a quick hint.
+  - Desktop decodes H.264 to NV12 frames into a named shared-memory ring buffer (`Local\BridgerDroidVCamFrame`).
+  - `windows-vcam` (`BridgerDroid_vcam.dll`, pure Rust COM `IMFMediaSource` + `IMFMediaStream`) is registered per-user (`HKCU\Software\Classes\CLSID\{...}`) and activated via Windows 11 `MFCreateVirtualCamera(MFVirtualCameraType_SoftwareCameraSource, MFVirtualCameraLifetime_Session, MFVirtualCameraAccess_CurrentUser, ...)` — zero unsigned kernel drivers, instantly visible in Zoom, Meet, Discord, Chrome, OBS!
+  - On USB plug with Android 14+, BridgerDroid also detects if the device exposes native USB UVC Webcam mode and surfaces a quick hint.
 - **Virtual PC Microphone:**
   - Android `AudioRecord` (48 kHz mono PCM) → Opus frames (20 ms) → Desktop decodes + runs `nnnoiseless` (pure-Rust RNNoise noise suppression) + gain/mute → renders via WASAPI (`cpal`) into a Windows Virtual Audio Input Endpoint (auto-detects installed virtual audio cable/driver; Permission & Health Center provides a 1-click guided installer/check for the lightweight virtual audio driver).
 - **PC Audio → Phone Headphones:**
@@ -195,11 +195,11 @@ Android 10+ blocks background `ClipboardManager` reads unless the app has window
 ## 6. Cross-Platform Tier 2 Design (macOS & iOS)
 
 - **macOS (`desktop/src-tauri/src/platform/macos.rs`):** Implements the exact same `PlatformBackend` Rust traits (`ClipboardBackend`, `InputBackend`, `NotificationBackend`, `MediaBackend`, `AudioMixerBackend`, `PowerBackend`, `DragDropBackend`) using `NSPasteboard`, `CGEventPost`, `UNUserNotificationCenter`, `MPNowPlayingInfoCenter` / AppleScript fallback, and `CoreAudio`. Compiled and verified via GitHub Actions `macos-latest` runner.
-- **iOS (`/ios` SwiftUI Companion Scaffold):** Implements the exact same `PROTOCOL.md` v1 schema over `Network.framework` (`NWConnection` TLS 1.3 + `NWBrowser` Bonjour `_BirdgerDroid._tcp`), providing a SwiftUI PC Dock, Trackpad, Share Extension (`NSExtensionContext`), and Clipboard push via iOS Shortcuts. Clearly labeled *Community Preview (Hardware-Untested, requires Xcode)*.
+- **iOS (`/ios` SwiftUI Companion Scaffold):** Implements the exact same `PROTOCOL.md` v1 schema over `Network.framework` (`NWConnection` TLS 1.3 + `NWBrowser` Bonjour `_BridgerDroid._tcp`), providing a SwiftUI PC Dock, Trackpad, Share Extension (`NSExtensionContext`), and Clipboard push via iOS Shortcuts. Clearly labeled *Community Preview (Hardware-Untested, requires Xcode)*.
 
 ---
 
 ## 7. Diagnostics, Settings & Total User Control
 - Every module registers in a central `ModuleRegistry` with an independent `enabled: bool` toggle. Disabling a module unloads its Android foreground sub-workers and desktop hooks completely.
-- **Settings Portability:** Full `BirdgerDroid-settings.json` export, import, and factory reset.
+- **Settings Portability:** Full `BridgerDroid-settings.json` export, import, and factory reset.
 - **In-App Diagnostics & Live Log Viewer:** Real-time ring-buffered logs (Rust + Android log stream), live RTT latency ping (`ms`), throughput gauge, Windows Firewall rule validator, ADB status probe, and 1-click *"Test Connection / Fix Permissions / Check Firewall"* actions.

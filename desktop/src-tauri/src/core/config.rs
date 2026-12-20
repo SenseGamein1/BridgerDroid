@@ -18,6 +18,16 @@ pub struct AppSettings {
     pub clipboard_sensitive_expiry_sec: u32,  // 0 = never auto-delete
     pub otp_auto_copy: bool,
     pub otp_show_pill: bool,
+    // v2.0.0 user-toggleable capabilities
+    pub connection_alerts_enabled: bool,
+    pub auto_lock_enabled: bool,
+    pub auto_lock_delay_sec: u32,
+    pub multi_control_enabled: bool,
+    pub multi_control_edge_handoff: bool,
+    pub mic_noise_suppress: bool,
+    pub pc_audio_relay_enabled: bool,
+    pub auto_update_check: bool,
+    pub termux_hooks_enabled: bool,
     pub modules: BTreeMap<String, bool>,
 }
 
@@ -35,8 +45,26 @@ impl Default for AppSettings {
             "sharedrop",
             "calls_sms",
             "media_sync",
+            "audio_relay",
+            "multi_control",
+            "termux_hooks",
+            "wol_autolock",
         ] {
-            modules.insert(key.to_string(), matches!(key, "clipboard" | "otp_bridge"));
+            modules.insert(
+                key.to_string(),
+                matches!(
+                    key,
+                    "clipboard"
+                        | "otp_bridge"
+                        | "gallery"
+                        | "notifications"
+                        | "pc_dock"
+                        | "peripherals"
+                        | "sharedrop"
+                        | "calls_sms"
+                        | "media_sync"
+                ),
+            );
         }
         Self {
             listen_port: 53317,
@@ -51,6 +79,15 @@ impl Default for AppSettings {
             clipboard_sensitive_expiry_sec: 60,
             otp_auto_copy: true,
             otp_show_pill: true,
+            connection_alerts_enabled: true,
+            auto_lock_enabled: false,
+            auto_lock_delay_sec: 30,
+            multi_control_enabled: true,
+            multi_control_edge_handoff: false,
+            mic_noise_suppress: true,
+            pc_audio_relay_enabled: false,
+            auto_update_check: true,
+            termux_hooks_enabled: true,
             modules,
         }
     }
@@ -58,7 +95,24 @@ impl Default for AppSettings {
 
 pub fn app_data_dir() -> PathBuf {
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    let dir = base.join("BirdgerDroid");
+    let dir = base.join("BridgerDroid");
+    // One-time seamless migration from legacy BirdgerDroid folder so pairing & settings persist
+    if !dir.exists() {
+        let legacy = base.join("BirdgerDroid");
+        if legacy.exists() {
+            let _ = fs::create_dir_all(&dir);
+            if let Ok(entries) = fs::read_dir(&legacy) {
+                for entry in entries.flatten() {
+                    let src = entry.path();
+                    if src.is_file() {
+                        if let Some(name) = src.file_name() {
+                            let _ = fs::copy(&src, dir.join(name));
+                        }
+                    }
+                }
+            }
+        }
+    }
     let _ = fs::create_dir_all(&dir);
     dir
 }

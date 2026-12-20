@@ -5,7 +5,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 #[allow(clippy::large_enum_variant)]
 pub mod v1 {
-    include!(concat!(env!("OUT_DIR"), "/birdgerdroid.proto.v1.rs"));
+    include!(concat!(env!("OUT_DIR"), "/bridgerdroid.proto.v1.rs"));
 }
 
 pub const PROTOCOL_VERSION: u32 = 1;

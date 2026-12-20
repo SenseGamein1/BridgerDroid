@@ -435,7 +435,7 @@ const SHAREDROP_HTML: &str = r##"<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>BirdgerDroid ShareDrop</title>
+<title>BridgerDroid ShareDrop</title>
 <style>
   :root { color-scheme: light dark; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
   body { margin: 0; padding: 18px; background: #0e111a; color: #edf1fc; }
@@ -474,7 +474,7 @@ const SHAREDROP_HTML: &str = r##"<!doctype html>
         <path d="M 26 49 A 18.5 18.5 0 1 1 38 63.5" stroke="#FFFFFF" stroke-width="11.5" stroke-linecap="round"/>
       </svg>
       <div>
-        <h1>BirdgerDroid ShareDrop</h1>
+        <h1>BridgerDroid ShareDrop</h1>
         <p>Zero-install private LAN bridge for iPhone, iPad, Mac, Windows &amp; Linux.</p>
       </div>
     </div>
@@ -538,7 +538,7 @@ const SHAREDROP_HTML: &str = r##"<!doctype html>
     };
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
-        st.textContent = 'Saved to PC Downloads/BirdgerDroid/ShareDrop!';
+        st.textContent = 'Saved to PC Downloads/BridgerDroid/ShareDrop!';
         fill.style.width = '100%';
         queued = [];
         inp.value = '';

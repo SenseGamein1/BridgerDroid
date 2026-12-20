@@ -2,8 +2,8 @@
 import PackageDescription
 
 let package = Package(
-    name: "BirdgerDroidiOS",
+    name: "BridgerDroidiOS",
     platforms: [.iOS(.v16)],
-    products: [.library(name: "BirdgerDroidiOS", targets: ["BirdgerDroidiOS"])],
-    targets: [.target(name: "BirdgerDroidiOS", path: "Sources")]
+    products: [.library(name: "BridgerDroidiOS", targets: ["BridgerDroidiOS"])],
+    targets: [.target(name: "BridgerDroidiOS", path: "Sources")]
 )

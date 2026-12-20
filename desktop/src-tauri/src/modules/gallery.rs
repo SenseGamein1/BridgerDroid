@@ -79,7 +79,7 @@ pub struct GalleryModule {
 impl GalleryModule {
     pub fn new(session: Arc<SessionManager>, diag: Arc<DiagnosticsStore>) -> Arc<Self> {
         let cache_dir = app_data_dir().join("thumb_cache");
-        let stage_dir = std::env::temp_dir().join("BirdgerDroid").join("drag_stage");
+        let stage_dir = std::env::temp_dir().join("BridgerDroid").join("drag_stage");
         let _ = fs::create_dir_all(&cache_dir);
         let _ = fs::create_dir_all(&stage_dir);
 

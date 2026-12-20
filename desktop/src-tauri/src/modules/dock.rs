@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::config::app_data_dir;
 use crate::core::diagnostics::DiagnosticsStore;
 use crate::core::session::SessionManager;
-use crate::platform::{AudioMixerSnapshot, PlatformBackend};
+use crate::platform::{AudioMixerSnapshot, PlatformBackend, VcamStatusDto};
 use crate::proto::v1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -23,7 +23,7 @@ pub struct DockTile {
     pub label: String,
     pub icon: String,
     pub color: String,
-    pub action_kind: String, // "hotkey" | "media" | "power" | "command" | "url" | "snippet" | "audio_output" | "telemetry"
+    pub action_kind: String, // "hotkey" | "media" | "power" | "command" | "url" | "snippet" | "audio_output" | "telemetry" | "termux"
     pub payload: String,
     pub confirm: bool,
 }
@@ -72,7 +72,24 @@ pub struct MicStatusDto {
     pub packets_received: u64,
     pub last_packet_unix: i64,
     pub monitor_enabled: bool,
+    pub noise_suppress: bool,
     pub virtual_cable_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AudioRelayStatusDto {
+    pub active: bool,
+    pub sample_rate_hz: u32,
+    pub packets_sent: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeckBundle {
+    pub format: String,
+    pub version: u32,
+    pub pages: Vec<DockPage>,
+    #[serde(default)]
+    pub whitelisted_commands: Vec<WhitelistedCommand>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -83,10 +100,17 @@ pub struct PeripheralsSnapshotDto {
     pub mirroring_active: bool,
     pub webcam_active: bool,
     pub mic: MicStatusDto,
+    pub audio_relay: AudioRelayStatusDto,
+    pub vcam: VcamStatusDto,
     pub latest_mirror_frame: Option<StreamFrameDto>,
     pub latest_camera_frame: Option<StreamFrameDto>,
     pub pc_cpu_pct: f32,
     pub pc_ram_pct: f32,
+}
+
+struct MicRnnoiseState {
+    denoiser: Box<nnnoiseless::DenoiseState<'static>>,
+    in_buf_48k: Vec<f32>,
 }
 
 struct DockInner {
@@ -96,6 +120,7 @@ struct DockInner {
     cam_seq: u64,
     mirroring_active: bool,
     webcam_active: bool,
+    cam_mirror_h: bool,
     latest_mirror_frame: Option<StreamFrameDto>,
     latest_camera_frame: Option<StreamFrameDto>,
     last_fg_proc: String,
@@ -105,6 +130,10 @@ struct DockInner {
     mic_sample_rate: u32,
     mic_last_unix: i64,
     mic_monitor_enabled: bool,
+    mic_noise_suppress: bool,
+    relay_active: bool,
+    relay_sample_rate: u32,
+    relay_packets_sent: Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub struct DockAndPeripheralsModule {
@@ -112,6 +141,7 @@ pub struct DockAndPeripheralsModule {
     platform: Arc<dyn PlatformBackend>,
     diag: Arc<DiagnosticsStore>,
     inner: Arc<Mutex<DockInner>>,
+    rnnoise: Arc<Mutex<MicRnnoiseState>>,
 }
 
 impl DockAndPeripheralsModule {
@@ -137,15 +167,24 @@ impl DockAndPeripheralsModule {
                 cam_seq: 0,
                 mirroring_active: false,
                 webcam_active: false,
+                cam_mirror_h: false,
                 latest_mirror_frame: None,
                 latest_camera_frame: None,
                 last_fg_proc: String::new(),
                 audio_cache: HashMap::new(),
                 mic_packets: 0,
                 mic_vu_pct: 0.0,
-                mic_sample_rate: 16000,
+                mic_sample_rate: 48000,
                 mic_last_unix: 0,
                 mic_monitor_enabled: false,
+                mic_noise_suppress: true,
+                relay_active: false,
+                relay_sample_rate: 48000,
+                relay_packets_sent: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            })),
+            rnnoise: Arc::new(Mutex::new(MicRnnoiseState {
+                denoiser: nnnoiseless::DenoiseState::new(),
+                in_buf_48k: Vec::with_capacity(2048),
             })),
         })
     }
@@ -161,6 +200,7 @@ impl DockAndPeripheralsModule {
                 None
             }
         });
+        let vcam = self.platform.vcam_status();
         let now = chrono::Utc::now().timestamp();
         let g = self.inner.lock().expect("dock lock");
         let mic_active = g.mic_last_unix > 0 && now - g.mic_last_unix <= 3;
@@ -177,8 +217,17 @@ impl DockAndPeripheralsModule {
                 packets_received: g.mic_packets,
                 last_packet_unix: g.mic_last_unix,
                 monitor_enabled: g.mic_monitor_enabled,
+                noise_suppress: g.mic_noise_suppress,
                 virtual_cable_name,
             },
+            audio_relay: AudioRelayStatusDto {
+                active: g.relay_active,
+                sample_rate_hz: g.relay_sample_rate,
+                packets_sent: g
+                    .relay_packets_sent
+                    .load(std::sync::atomic::Ordering::Relaxed),
+            },
+            vcam,
             latest_mirror_frame: g.latest_mirror_frame.clone(),
             latest_camera_frame: g.latest_camera_frame.clone(),
             pc_cpu_pct: cpu,
@@ -316,7 +365,11 @@ impl DockAndPeripheralsModule {
         rotation_deg: u32,
         mirror_horizontal: bool,
     ) -> Result<(), String> {
-        self.inner.lock().expect("dock lock").webcam_active = start;
+        {
+            let mut g = self.inner.lock().expect("dock lock");
+            g.webcam_active = start;
+            g.cam_mirror_h = mirror_horizontal;
+        }
         self.session
             .send_payload_blocking(v1::envelope::Payload::CameraControl(v1::CameraControl {
                 start,
@@ -329,6 +382,152 @@ impl DockAndPeripheralsModule {
                 exposure_comp: 0,
                 rotation_deg,
                 mirror_horizontal,
+            }))
+    }
+
+    pub fn set_mic_noise_suppress(&self, enabled: bool) {
+        self.inner.lock().expect("dock lock").mic_noise_suppress = enabled;
+        self.diag.info(
+            "Mic",
+            format!("RNNoise cancellation {}", if enabled { "enabled" } else { "disabled" }),
+        );
+    }
+
+    pub fn set_audio_relay(&self, start: bool, sample_rate: u32) -> Result<(), String> {
+        let sr = sample_rate.max(16000);
+        if !start {
+            self.platform.stop_pc_audio_loopback();
+            self.inner.lock().expect("dock lock").relay_active = false;
+            let _ = self
+                .session
+                .send_payload_blocking(v1::envelope::Payload::AudioControl(
+                    v1::AudioStreamControl {
+                        direction: v1::AudioStreamDirection::AudioPcSysToPhone as i32,
+                        start: false,
+                        sample_rate: sr,
+                        channels: 1,
+                        gain: 1.0,
+                        mute: false,
+                        noise_suppress: false,
+                    },
+                ));
+            self.diag.info("AudioRelay", "Stopped PC Audio -> Phone stream");
+            return Ok(());
+        }
+        let sent_counter = {
+            let mut g = self.inner.lock().expect("dock lock");
+            g.relay_sample_rate = sr;
+            g.relay_packets_sent
+                .store(0, std::sync::atomic::Ordering::Relaxed);
+            Arc::clone(&g.relay_packets_sent)
+        };
+        let session = Arc::clone(&self.session);
+        let seq = Arc::new(std::sync::atomic::AtomicU64::new(1));
+        self.platform.start_pc_audio_loopback(
+            sr,
+            Arc::new(move |pcm_bytes: Vec<u8>| {
+                if !session.snapshot().connected {
+                    return;
+                }
+                let s = seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if session
+                    .send_payload_blocking(v1::envelope::Payload::AudioPacket(
+                        v1::AudioStreamPacket {
+                            direction: v1::AudioStreamDirection::AudioPcSysToPhone as i32,
+                            seq: s,
+                            opus_frame: pcm_bytes,
+                        },
+                    ))
+                    .is_ok()
+                {
+                    sent_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }),
+        )?;
+        self.inner.lock().expect("dock lock").relay_active = true;
+        let _ = self
+            .session
+            .send_payload_blocking(v1::envelope::Payload::AudioControl(
+                v1::AudioStreamControl {
+                    direction: v1::AudioStreamDirection::AudioPcSysToPhone as i32,
+                    start: true,
+                    sample_rate: sr,
+                    channels: 1,
+                    gain: 1.0,
+                    mute: false,
+                    noise_suppress: false,
+                },
+            ));
+        self.diag.info("AudioRelay", format!("Started PC Audio -> Phone loopback ({sr} Hz mono PCM16)"));
+        Ok(())
+    }
+
+    pub fn export_deck_json(&self, page_id: Option<&str>) -> Result<String, String> {
+        let g = self.inner.lock().expect("dock lock");
+        let pages: Vec<DockPage> = match page_id {
+            Some(pid) => g.config.pages.iter().filter(|p| p.id == pid).cloned().collect(),
+            None => g.config.pages.clone(),
+        };
+        if pages.is_empty() {
+            return Err("Deck page not found".to_string());
+        }
+        let bundle = DeckBundle {
+            format: "bridgerdroid.deck".to_string(),
+            version: 1,
+            pages,
+            whitelisted_commands: if page_id.is_none() {
+                g.config.whitelisted_commands.clone()
+            } else {
+                Vec::new()
+            },
+        };
+        serde_json::to_string_pretty(&bundle).map_err(|e| format!("export .bdeck: {e}"))
+    }
+
+    pub fn import_deck_json(&self, raw_json: &str) -> Result<DockConfig, String> {
+        let (pages, cmds) = if let Ok(bundle) = serde_json::from_str::<DeckBundle>(raw_json) {
+            (bundle.pages, bundle.whitelisted_commands)
+        } else if let Ok(full) = serde_json::from_str::<DockConfig>(raw_json) {
+            (full.pages, full.whitelisted_commands)
+        } else if let Ok(single) = serde_json::from_str::<DockPage>(raw_json) {
+            (vec![single], Vec::new())
+        } else {
+            return Err("Invalid .bdeck file format".to_string());
+        };
+        if pages.is_empty() {
+            return Err("Deck file contains no pages".to_string());
+        }
+        let next = {
+            let mut next_cfg = self.inner.lock().expect("dock lock").config.clone();
+            let stamp = chrono::Utc::now().timestamp_millis();
+            for (idx, mut p) in pages.into_iter().enumerate() {
+                p.id = format!("{}_{}_{}", p.id, stamp, idx);
+                next_cfg.pages.push(p);
+            }
+            for c in cmds {
+                if !next_cfg.whitelisted_commands.iter().any(|x| x.id == c.id) {
+                    next_cfg.whitelisted_commands.push(c);
+                }
+            }
+            next_cfg
+        };
+        self.save_dock_config(next.clone())?;
+        Ok(next)
+    }
+
+    pub fn send_termux_command(
+        &self,
+        script_path: String,
+        arguments: String,
+        label: String,
+        background: bool,
+    ) -> Result<(), String> {
+        self.session
+            .send_payload_blocking(v1::envelope::Payload::TermuxCmd(v1::TermuxCommand {
+                script_path,
+                arguments,
+                label,
+                background,
             }))
     }
 
@@ -436,18 +635,24 @@ impl DockAndPeripheralsModule {
                             });
                         }
                         Some(v1::envelope::Payload::CameraVideo(frame)) => {
-                            let mut g = me.inner.lock().expect("dock lock");
-                            g.cam_seq += 1;
-                            let seq = g.cam_seq;
-                            g.latest_camera_frame = Some(StreamFrameDto {
-                                seq,
-                                pts_us: frame.pts_us,
-                                is_keyframe: frame.is_keyframe,
-                                is_config: frame.is_config,
-                                width: frame.width,
-                                height: frame.height,
-                                nal_b64: base64::engine::general_purpose::STANDARD.encode(frame.nal_data),
-                            });
+                            let mirror_h = {
+                                let mut g = me.inner.lock().expect("dock lock");
+                                g.cam_seq += 1;
+                                let seq = g.cam_seq;
+                                g.latest_camera_frame = Some(StreamFrameDto {
+                                    seq,
+                                    pts_us: frame.pts_us,
+                                    is_keyframe: frame.is_keyframe,
+                                    is_config: frame.is_config,
+                                    width: frame.width,
+                                    height: frame.height,
+                                    nal_b64: base64::engine::general_purpose::STANDARD.encode(&frame.nal_data),
+                                });
+                                g.cam_mirror_h
+                            };
+                            if !frame.nal_data.is_empty() {
+                                me.platform.push_vcam_frame_jpeg(&frame.nal_data, mirror_h);
+                            }
                         }
                         Some(v1::envelope::Payload::TabHandoff(tab)) => {
                             if tab.url.starts_with("http://") || tab.url.starts_with("https://") {
@@ -457,20 +662,29 @@ impl DockAndPeripheralsModule {
                         }
                         Some(v1::envelope::Payload::AudioPacket(pkt)) => {
                             let is_mic = pkt.direction == v1::AudioStreamDirection::AudioPhoneMicToPc as i32;
-                            let vu = if is_mic { compute_pcm16_vu_pct(&pkt.opus_frame) } else { 0.0 };
-                            let now = chrono::Utc::now().timestamp();
-                            let (monitor, sr) = {
-                                let mut g = me.inner.lock().expect("dock lock");
-                                *g.audio_cache.entry(format!("{:?}", pkt.direction)).or_insert(0) += 1;
-                                if is_mic {
+                            if is_mic && !pkt.opus_frame.is_empty() {
+                                let (monitor, sr, denoise) = {
+                                    let g = me.inner.lock().expect("dock lock");
+                                    (g.mic_monitor_enabled, g.mic_sample_rate.max(16000), g.mic_noise_suppress)
+                                };
+                                let processed = if denoise {
+                                    let mut rn = me.rnnoise.lock().expect("rnnoise lock");
+                                    denoise_pcm16_mono(&mut rn, sr, &pkt.opus_frame)
+                                } else {
+                                    pkt.opus_frame.clone()
+                                };
+                                let vu = compute_pcm16_vu_pct(&processed);
+                                let now = chrono::Utc::now().timestamp();
+                                {
+                                    let mut g = me.inner.lock().expect("dock lock");
+                                    *g.audio_cache.entry(format!("{:?}", pkt.direction)).or_insert(0) += 1;
                                     g.mic_packets += 1;
                                     g.mic_vu_pct = vu;
                                     g.mic_last_unix = now;
                                 }
-                                (g.mic_monitor_enabled, g.mic_sample_rate)
-                            };
-                            if is_mic && monitor && !pkt.opus_frame.is_empty() {
-                                me.platform.play_mic_pcm(sr.max(16000), &pkt.opus_frame);
+                                if monitor && !processed.is_empty() {
+                                    me.platform.play_mic_pcm(sr, &processed);
+                                }
                             }
                         }
                         _ => {}
@@ -581,6 +795,58 @@ impl DockAndPeripheralsModule {
             }
             _ => {}
         }
+    }
+}
+
+fn denoise_pcm16_mono(state: &mut MicRnnoiseState, sample_rate: u32, pcm_le16: &[u8]) -> Vec<u8> {
+    // Convert PCM16 LE -> f32 scaled to RNNoise's expected [-32768.0, 32768.0] range
+    let mut i = 0usize;
+    let mut samples_in = Vec::with_capacity(pcm_le16.len() / 2);
+    while i + 1 < pcm_le16.len() {
+        samples_in.push(i16::from_le_bytes([pcm_le16[i], pcm_le16[i + 1]]) as f32);
+        i += 2;
+    }
+    if samples_in.is_empty() {
+        return Vec::new();
+    }
+    let ratio = if sample_rate == 16000 { 3 } else { 1 };
+    if ratio == 3 {
+        for w in 0..samples_in.len() {
+            let a = samples_in[w];
+            let b = samples_in.get(w + 1).copied().unwrap_or(a);
+            state.in_buf_48k.push(a);
+            state.in_buf_48k.push(a + (b - a) / 3.0);
+            state.in_buf_48k.push(a + 2.0 * (b - a) / 3.0);
+        }
+    } else {
+        state.in_buf_48k.extend_from_slice(&samples_in);
+    }
+
+    const FRAME_SZ: usize = 480;
+    let mut out_48k = Vec::with_capacity(state.in_buf_48k.len());
+    let mut out_frame = [0.0f32; FRAME_SZ];
+    let mut consumed = 0usize;
+    while consumed + FRAME_SZ <= state.in_buf_48k.len() {
+        state
+            .denoiser
+            .process_frame(&mut out_frame, &state.in_buf_48k[consumed..consumed + FRAME_SZ]);
+        out_48k.extend_from_slice(&out_frame);
+        consumed += FRAME_SZ;
+    }
+    if consumed > 0 {
+        state.in_buf_48k.drain(0..consumed);
+    }
+    let mut out_bytes = Vec::with_capacity((out_48k.len() / ratio) * 2);
+    let mut k = 0usize;
+    while k < out_48k.len() {
+        let clamped = out_48k[k].clamp(-32768.0, 32767.0) as i16;
+        out_bytes.extend_from_slice(&clamped.to_le_bytes());
+        k += ratio;
+    }
+    if out_bytes.is_empty() {
+        pcm_le16.to_vec()
+    } else {
+        out_bytes
     }
 }
 

@@ -52,6 +52,18 @@ pub struct RichToastAction {
     pub supports_inline_reply: bool,
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct VcamStatusDto {
+    pub dll_built: bool,
+    pub dll_registered: bool,
+    pub active: bool,
+    pub frames_written: u64,
+    pub width: u32,
+    pub height: u32,
+    pub dll_path: String,
+    pub status_msg: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RichToastPayload {
     pub notif_key: String,
@@ -67,6 +79,8 @@ pub struct RichToastPayload {
     pub progress_value: Option<f32>,
     pub progress_indeterminate: bool,
     pub actions: Vec<RichToastAction>,
+    pub is_phone_notification: bool,
+    pub show_open_action: bool,
 }
 
 pub type ToastActionCallback = std::sync::Arc<dyn Fn(String, String, String) + Send + Sync>;
@@ -98,6 +112,40 @@ pub trait PlatformBackend: Send + Sync {
     fn pick_folder_dialog(&self) -> Option<String> {
         None
     }
+    fn save_file_dialog(&self, _default_name: &str, _filter_label: &str, _filter_ext: &str) -> Option<String> {
+        None
+    }
+    fn open_file_dialog(&self, _filter_label: &str, _filter_ext: &str) -> Option<String> {
+        None
+    }
+    fn primary_mac_address(&self) -> Option<String> {
+        None
+    }
+    fn start_multi_control_hotkey(&self, _on_toggle: Box<dyn Fn() + Send + Sync>) {}
+    fn cursor_pos(&self) -> (i32, i32) {
+        (0, 0)
+    }
+    fn virtual_screen_width(&self) -> i32 {
+        1920
+    }
+    fn start_pc_audio_loopback(
+        &self,
+        _sample_rate: u32,
+        _on_pcm: std::sync::Arc<dyn Fn(Vec<u8>) + Send + Sync>,
+    ) -> Result<(), String> {
+        Err("WASAPI loopback not supported on this platform".to_string())
+    }
+    fn stop_pc_audio_loopback(&self) {}
+    fn vcam_status(&self) -> VcamStatusDto {
+        VcamStatusDto {
+            status_msg: "Virtual Camera is Windows-only".to_string(),
+            ..Default::default()
+        }
+    }
+    fn register_vcam_dll(&self) -> Result<String, String> {
+        Err("Virtual Camera is Windows-only".to_string())
+    }
+    fn push_vcam_frame_jpeg(&self, _jpeg_bytes: &[u8], _flip_h: bool) {}
     fn get_media_state(&self) -> MediaSnapshot;
     fn control_media(&self, action: &str) -> Result<(), String>;
     fn system_cpu_ram_pct(&self) -> (f32, f32);
@@ -146,7 +194,7 @@ impl PlatformBackend for FallbackBackend {
         "linux"
     }
     fn hostname(&self) -> String {
-        std::env::var("HOSTNAME").unwrap_or_else(|_| "BirdgerDroid-PC".to_string())
+        std::env::var("HOSTNAME").unwrap_or_else(|_| "BridgerDroid-PC".to_string())
     }
     fn check_firewall(&self, _port: u16) -> FirewallStatus {
         FirewallStatus {

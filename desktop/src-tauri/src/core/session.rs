@@ -56,13 +56,24 @@ struct ActiveLink {
     rtt_ms: Option<u32>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct LinkLifecycleEvent {
+    pub connected: bool,
+    pub peer_name: String,
+    pub transport: String,
+    pub reason: String,
+    pub is_transport_switch: bool,
+}
+
 pub struct SessionManager {
     identity: Arc<IdentityManager>,
     diag: Arc<DiagnosticsStore>,
     platform_name: &'static str,
     port: u16,
+    host_mac: Mutex<String>,
     state: Arc<Mutex<SessionInner>>,
     inbound_tx: broadcast::Sender<v1::Envelope>,
+    link_event_tx: broadcast::Sender<LinkLifecycleEvent>,
 }
 
 struct SessionInner {
@@ -83,11 +94,13 @@ impl SessionManager {
         port: u16,
     ) -> Self {
         let (inbound_tx, _) = broadcast::channel(128);
+        let (link_event_tx, _) = broadcast::channel(32);
         Self {
             identity,
             diag,
             platform_name,
             port,
+            host_mac: Mutex::new(String::new()),
             state: Arc::new(Mutex::new(SessionInner {
                 next_link_id: 1,
                 tx_seq: 1,
@@ -98,7 +111,20 @@ impl SessionManager {
                 last_session_id: None,
             })),
             inbound_tx,
+            link_event_tx,
         }
+    }
+
+    pub fn set_host_mac(&self, mac: String) {
+        *self.host_mac.lock().expect("mac lock") = mac;
+    }
+
+    pub fn host_mac(&self) -> String {
+        self.host_mac.lock().expect("mac lock").clone()
+    }
+
+    pub fn subscribe_link_events(&self) -> broadcast::Receiver<LinkLifecycleEvent> {
+        self.link_event_tx.subscribe()
     }
 
     pub fn subscribe_inbound(&self) -> broadcast::Receiver<v1::Envelope> {
@@ -152,7 +178,7 @@ impl SessionManager {
             "exp": exp,
         });
         let encoded = url_encode_component(&json_obj.to_string());
-        let uri = format!("birdgerdroid://pair?data={encoded}");
+        let uri = format!("bridgerdroid://pair?data={encoded}");
         let code = QrCode::new(uri.as_bytes()).map_err(|e| format!("qr encode: {e}"))?;
         let qr_svg = code
             .render::<svg::Color>()
@@ -223,8 +249,19 @@ impl SessionManager {
     }
 
     pub fn disconnect(&self) {
-        let mut guard = self.state.lock().expect("session lock");
-        guard.active = None;
+        let prev = {
+            let mut guard = self.state.lock().expect("session lock");
+            guard.active.take()
+        };
+        if let Some(link) = prev {
+            let _ = self.link_event_tx.send(LinkLifecycleEvent {
+                connected: false,
+                peer_name: link.peer_name,
+                transport: transport_label(link.transport).to_string(),
+                reason: "Disconnected by user".to_string(),
+                is_transport_switch: false,
+            });
+        }
         self.diag.info("Session", "Disconnected active session by user request");
     }
 
@@ -244,7 +281,7 @@ impl SessionManager {
 
         let tls_cfg = self.identity.client_tls_config(expected_fp)?;
         let connector = TlsConnector::from(tls_cfg);
-        let server_name = rustls::pki_types::ServerName::try_from("birdgerdroid.local")
+        let server_name = rustls::pki_types::ServerName::try_from("bridgerdroid.local")
             .map_err(|e| format!("server name: {e}"))?;
         let mut tls = connector
             .connect(server_name, tcp)
@@ -410,6 +447,7 @@ impl SessionManager {
                 capabilities: 0,
                 session_id: String::new(),
                 last_rx_seq: 0,
+                host_mac_address: String::new(),
             }));
             let _ = write_frame(&mut tls, CHANNEL_CONTROL, 0, &rej).await;
             return Err("Protocol version mismatch".to_string());
@@ -431,6 +469,7 @@ impl SessionManager {
                     capabilities: 0,
                     session_id: String::new(),
                     last_rx_seq: 0,
+                    host_mac_address: String::new(),
                 }));
                 let _ = write_frame(&mut tls, CHANNEL_CONTROL, 0, &rej).await;
                 return Err("Untrusted peer without valid pairing secret/PIN".to_string());
@@ -472,6 +511,7 @@ impl SessionManager {
             capabilities: proto::caps::desktop_phase1(),
             session_id: session_id.clone(),
             last_rx_seq: last_rx,
+            host_mac_address: self.host_mac(),
         }));
         write_frame(&mut tls, CHANNEL_CONTROL, 0, &ack)
             .await
@@ -527,7 +567,7 @@ impl SessionManager {
         let (mut reader, mut writer) = tokio::io::split(tls);
         let (tx, mut rx) = mpsc::channel::<v1::Envelope>(128);
 
-        let (link_id, replay_items) = {
+        let (link_id, replay_items, was_same_peer_connected) = {
             let mut g = self.state.lock().expect("session lock");
             // Respect transport priority: keep USB active if a lower-priority LAN socket arrives
             if let Some(existing) = &g.active {
@@ -539,6 +579,7 @@ impl SessionManager {
                     return;
                 }
             }
+            let same_peer = g.active.as_ref().map(|e| e.peer_id == peer_id).unwrap_or(false);
             let lid = g.next_link_id;
             g.next_link_id += 1;
             let replay: Vec<v1::Envelope> = g
@@ -560,8 +601,20 @@ impl SessionManager {
                 tx: tx.clone(),
                 rtt_ms: None,
             });
-            (lid, replay)
+            (lid, replay, same_peer)
         };
+
+        let _ = self.link_event_tx.send(LinkLifecycleEvent {
+            connected: true,
+            peer_name: peer_name.clone(),
+            transport: transport_label(transport).to_string(),
+            reason: if was_same_peer_connected {
+                "Transport upgraded".to_string()
+            } else {
+                "Connected".to_string()
+            },
+            is_transport_switch: was_same_peer_connected,
+        });
 
         for env in replay_items {
             if let Err(e) = write_frame(&mut writer, CHANNEL_CONTROL, 0, &env).await {
@@ -649,11 +702,26 @@ impl SessionManager {
         }
 
         writer_handle.abort();
-        let mut g = self.state.lock().expect("session lock");
-        if let Some(active) = &g.active {
-            if active.link_id == link_id {
-                g.active = None;
+        let dropped = {
+            let mut g = self.state.lock().expect("session lock");
+            if let Some(active) = &g.active {
+                if active.link_id == link_id {
+                    g.active.take()
+                } else {
+                    None
+                }
+            } else {
+                None
             }
+        };
+        if let Some(link) = dropped {
+            let _ = self.link_event_tx.send(LinkLifecycleEvent {
+                connected: false,
+                peer_name: link.peer_name,
+                transport: transport_label(link.transport).to_string(),
+                reason: "Connection lost or peer closed".to_string(),
+                is_transport_switch: false,
+            });
         }
     }
 

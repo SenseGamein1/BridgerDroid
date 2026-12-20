@@ -9,7 +9,7 @@ use tokio::time::{sleep, Duration};
 use super::diagnostics::DiagnosticsStore;
 use super::identity::IdentityManager;
 
-pub const MDNS_SERVICE_TYPE: &str = "_birdgerdroid._tcp.local.";
+pub const MDNS_SERVICE_TYPE: &str = "_bridgerdroid._tcp.local.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveredPeer {

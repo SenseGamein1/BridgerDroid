@@ -1,12 +1,12 @@
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({
-    id: "birdgerdroid-send-link",
-    title: "Send link to phone (BirdgerDroid)",
+    id: "bridgerdroid-send-link",
+    title: "Send link to phone (BridgerDroid)",
     contexts: ["link", "page"]
   });
   chrome.contextMenus.create({
-    id: "birdgerdroid-send-text",
-    title: "Send selection to phone (BirdgerDroid)",
+    id: "bridgerdroid-send-text",
+    title: "Send selection to phone (BridgerDroid)",
     contexts: ["selection"]
   });
 });

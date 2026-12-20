@@ -1,0 +1,450 @@
+package io.bridgerdroid.app.core
+
+import io.bridgerdroid.app.proto.Envelope
+import io.bridgerdroid.app.proto.Hello
+import io.bridgerdroid.app.proto.Ping
+import io.bridgerdroid.app.proto.Platform
+import io.bridgerdroid.app.proto.Pong
+import io.bridgerdroid.app.proto.TransportKind
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.net.InetSocketAddress
+import java.net.URLDecoder
+import java.security.cert.X509Certificate
+import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SSLSocket
+
+data class PairingQrData(
+    val deviceId: String,
+    val name: String,
+    val platform: String,
+    val ips: List<String>,
+    val port: Int,
+    val fp: String,
+    val secret: String
+)
+
+data class SessionState(
+    val connected: Boolean = false,
+    val peerName: String? = null,
+    val peerDeviceId: String? = null,
+    val peerMacAddress: String = "",
+    val transport: String = "Disconnected",
+    val sessionId: String? = null,
+    val rttMs: Int? = null,
+    val negotiatedCaps: Long = 0L,
+    val lastError: String? = null
+)
+
+class SessionClient(private val identity: IdentityManager) {
+    private val _state = MutableStateFlow(SessionState())
+    val state: StateFlow<SessionState> = _state.asStateFlow()
+
+    private val _inbound = MutableSharedFlow<Envelope>(extraBufferCapacity = 64)
+    val inbound: SharedFlow<Envelope> = _inbound.asSharedFlow()
+
+    private val txSeq = AtomicLong(1L)
+    @Volatile private var lastRxSeq = 0L
+    @Volatile private var activeSessionId: String? = null
+    @Volatile private var activeSocket: SSLSocket? = null
+    @Volatile private var activeTransport: TransportKind = TransportKind.TRANSPORT_UNKNOWN
+    @Volatile private var userDisconnected = false
+
+    private var autoLoopJob: Job? = null
+    private var usbProbeJob: Job? = null
+
+    fun startAutoReconnect(scope: CoroutineScope, discovery: DiscoveryManager) {
+        autoLoopJob?.cancel()
+        usbProbeJob?.cancel()
+
+        // Monitor USB ADB reverse tunnel (127.0.0.1:53317) even while connected via LAN
+        usbProbeJob = scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(2500L)
+                if (userDisconnected) continue
+                val peers = identity.listTrustedPeers()
+                if (peers.isEmpty()) continue
+
+                if (_state.value.connected && activeTransport == TransportKind.TRANSPORT_LAN) {
+                    if (isTcpReachable("127.0.0.1", peers.first().port, 350)) {
+                        DiagnosticsLog.info("Failover", "USB ADB tunnel detected; promoting from LAN to USB")
+                        val target = peers.first()
+                        runCatching {
+                            connectSync(
+                                host = "127.0.0.1",
+                                port = target.port,
+                                expectedFp = target.spkiSha256,
+                                pairSecret = "",
+                                transport = TransportKind.TRANSPORT_USB_ADB,
+                                scope = scope
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        autoLoopJob = scope.launch(Dispatchers.IO) {
+            var backoffMs = 400L
+            while (isActive) {
+                if (userDisconnected || _state.value.connected) {
+                    delay(1000L)
+                    backoffMs = 400L
+                    continue
+                }
+
+                val trusted = identity.listTrustedPeers()
+                if (trusted.isNotEmpty()) {
+                    val peer = trusted.first()
+                    // Priority 1: USB ADB reverse tunnel
+                    val usbOk = isTcpReachable("127.0.0.1", peer.port, 350)
+                    val targetHost = if (usbOk) {
+                        "127.0.0.1"
+                    } else {
+                        discovery.hosts.value.firstOrNull { it.deviceId == peer.deviceId }?.ip
+                            ?: peer.lastIp
+                    }
+                    val transport = if (usbOk) {
+                        TransportKind.TRANSPORT_USB_ADB
+                    } else {
+                        TransportKind.TRANSPORT_LAN
+                    }
+
+                    if (targetHost.isNotBlank()) {
+                        val res = runCatching {
+                            connectSync(
+                                host = targetHost,
+                                port = peer.port,
+                                expectedFp = peer.spkiSha256,
+                                pairSecret = "",
+                                transport = transport,
+                                scope = scope
+                            )
+                        }
+                        if (res.isSuccess) {
+                            backoffMs = 400L
+                            continue
+                        }
+                    }
+                }
+
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(5000L)
+            }
+        }
+    }
+
+    fun pairWithQr(scope: CoroutineScope, uri: String, onResult: (Result<String>) -> Unit) {
+        scope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                val data = parsePairingUri(uri)
+                    ?: throw IllegalArgumentException("Invalid BridgerDroid QR code")
+                userDisconnected = false
+                // Try USB loopback first if plugged in, then each advertised LAN IP
+                val candidates = buildList {
+                    if (isTcpReachable("127.0.0.1", data.port, 350)) {
+                        add("127.0.0.1" to TransportKind.TRANSPORT_USB_ADB)
+                    }
+                    data.ips.forEach { add(it to TransportKind.TRANSPORT_LAN) }
+                }
+                var lastErr: Throwable? = null
+                for ((ip, transport) in candidates) {
+                    val attempt = runCatching {
+                        connectSync(
+                            host = ip,
+                            port = data.port,
+                            expectedFp = data.fp,
+                            pairSecret = data.secret,
+                            transport = transport,
+                            scope = scope
+                        )
+                    }
+                    if (attempt.isSuccess) {
+                        return@runCatching "Paired with ${data.name} via ${if (transport == TransportKind.TRANSPORT_USB_ADB) "USB ADB" else "LAN ($ip)"}"
+                    }
+                    lastErr = attempt.exceptionOrNull()
+                }
+                throw lastErr ?: IllegalStateException("Could not reach ${data.name} on USB or LAN")
+            }
+            onResult(res)
+        }
+    }
+
+    fun pairWithPin(
+        scope: CoroutineScope,
+        ip: String,
+        port: Int,
+        pin: String,
+        expectedFp: String?,
+        onResult: (Result<String>) -> Unit
+    ) {
+        scope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                userDisconnected = false
+                val transport = if (ip == "127.0.0.1") {
+                    TransportKind.TRANSPORT_USB_ADB
+                } else {
+                    TransportKind.TRANSPORT_LAN
+                }
+                connectSync(ip, port, expectedFp, pin, transport, scope)
+                "Connected to $ip:$port"
+            }
+            onResult(res)
+        }
+    }
+
+    fun disconnect() {
+        userDisconnected = true
+        runCatching { activeSocket?.close() }
+        activeSocket = null
+        _state.value = _state.value.copy(
+            connected = false,
+            transport = "Disconnected",
+            rttMs = null
+        )
+        DiagnosticsLog.info("Session", "Disconnected by user")
+    }
+
+    fun sendPingNow(scope: CoroutineScope) {
+        val sock = activeSocket ?: return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val nowNs = System.nanoTime()
+                val env = nextEnvelopeBuilder()
+                    .setPing(Ping.newBuilder().setNonce(nowNs).setClientTsNs(nowNs))
+                    .build()
+                synchronized(sock) {
+                    WireFrame.writeFrame(sock.outputStream, WireFrame.CHANNEL_CONTROL, 0, env)
+                }
+            }
+        }
+    }
+
+    fun sendEnvelopeBlocking(flags: Int = 0, block: Envelope.Builder.() -> Unit): Boolean {
+        val sock = activeSocket ?: return false
+        val env = nextEnvelopeBuilder().apply(block).build()
+        return runCatching {
+            synchronized(sock) {
+                WireFrame.writeFrame(sock.outputStream, WireFrame.CHANNEL_CONTROL, flags, env)
+            }
+            true
+        }.getOrElse { err ->
+            DiagnosticsLog.warn("Session", "Blocking send failed: ${err.message}")
+            false
+        }
+    }
+
+    fun sendEnvelope(scope: CoroutineScope, flags: Int = 0, block: Envelope.Builder.() -> Unit): Boolean {
+        val sock = activeSocket ?: return false
+        val env = nextEnvelopeBuilder().apply(block).build()
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                synchronized(sock) {
+                    WireFrame.writeFrame(sock.outputStream, WireFrame.CHANNEL_CONTROL, flags, env)
+                }
+            }.onFailure { err ->
+                DiagnosticsLog.warn("Session", "Send failed: ${err.message}")
+            }
+        }
+        return true
+    }
+
+    private fun connectSync(
+        host: String,
+        port: Int,
+        expectedFp: String?,
+        pairSecret: String,
+        transport: TransportKind,
+        scope: CoroutineScope
+    ) {
+        val sslCtx = identity.buildSslContext(expectedFp)
+        val socket = sslCtx.socketFactory.createSocket() as SSLSocket
+        socket.connect(InetSocketAddress(host, port), 3500)
+        socket.soTimeout = 10_000
+        socket.tcpNoDelay = true
+        if ("TLSv1.3" in socket.supportedProtocols) {
+            socket.enabledProtocols = arrayOf("TLSv1.3")
+        }
+        socket.startHandshake()
+
+        val peerCert = socket.session.peerCertificates.firstOrNull() as? X509Certificate
+            ?: throw IllegalStateException("Server did not present X.509 certificate")
+        val peerFp = IdentityManager.spkiFingerprint(peerCert)
+
+        val hello = nextEnvelopeBuilder()
+            .setHello(
+                Hello.newBuilder()
+                    .setProtocolVersion(WireFrame.PROTOCOL_VERSION)
+                    .setMinSupportedVersion(WireFrame.MIN_SUPPORTED_VERSION)
+                    .setDeviceId(identity.deviceId)
+                    .setDeviceName(identity.deviceName)
+                    .setPlatform(Platform.PLATFORM_ANDROID)
+                    .setCapabilities(WireFrame.Caps.androidPhase1())
+                    .setPairSecret(pairSecret)
+                    .setResumeSessionId(activeSessionId.orEmpty())
+                    .setLastRxSeq(lastRxSeq)
+                    .setTransport(transport)
+                    .setAppVersion(io.bridgerdroid.app.BuildConfig.VERSION_NAME)
+            )
+            .build()
+
+        WireFrame.writeFrame(socket.outputStream, WireFrame.CHANNEL_CONTROL, 0, hello)
+        val ackFrame = WireFrame.readFrame(socket.inputStream)
+        val ack = ackFrame.envelope.helloAck
+        if (!ackFrame.envelope.hasHelloAck() || !ack.accepted) {
+            val reason = if (ackFrame.envelope.hasHelloAck()) ack.rejectReason else "Invalid handshake response"
+            socket.close()
+            throw IllegalStateException(reason)
+        }
+
+        val resolvedIp = if (host == "127.0.0.1") {
+            identity.listTrustedPeers().firstOrNull { it.deviceId == ack.deviceId }?.lastIp.orEmpty()
+        } else {
+            host
+        }
+
+        identity.saveTrustedPeer(
+            TrustedHost(
+                deviceId = ack.deviceId,
+                deviceName = ack.deviceName,
+                platform = ack.platform.name.lowercase(),
+                spkiSha256 = peerFp,
+                lastIp = resolvedIp,
+                port = port
+            )
+        )
+
+        // Replace any previous lower-priority socket cleanly
+        val prev = activeSocket
+        activeSocket = socket
+        activeTransport = transport
+        activeSessionId = ack.sessionId
+        runCatching { prev?.close() }
+
+        socket.soTimeout = 0
+        val transportLabel = if (transport == TransportKind.TRANSPORT_USB_ADB) "USB ADB" else "LAN"
+        _state.value = SessionState(
+            connected = true,
+            peerName = ack.deviceName,
+            peerDeviceId = ack.deviceId,
+            peerMacAddress = ack.hostMacAddress.orEmpty().ifBlank { _state.value.peerMacAddress },
+            transport = transportLabel,
+            sessionId = ack.sessionId,
+            rttMs = _state.value.rttMs,
+            negotiatedCaps = ack.capabilities,
+            lastError = null
+        )
+        DiagnosticsLog.info("Session", "Connected to ${ack.deviceName} via $transportLabel ($host:$port)")
+
+        scope.launch(Dispatchers.IO) {
+            readLoop(socket, ack.deviceName, transportLabel)
+        }
+    }
+
+    private fun readLoop(socket: SSLSocket, peerName: String, transportLabel: String) {
+        try {
+            val input = socket.inputStream
+            while (activeSocket === socket && !socket.isClosed) {
+                val frame = WireFrame.readFrame(input)
+                val env = frame.envelope
+                if (env.seq > lastRxSeq) {
+                    lastRxSeq = env.seq
+                }
+                when {
+                    env.hasPing() -> {
+                        val p = env.ping
+                        val pong = nextEnvelopeBuilder()
+                            .setPong(
+                                Pong.newBuilder()
+                                    .setNonce(p.nonce)
+                                    .setClientTsNs(p.clientTsNs)
+                                    .setServerTsNs(System.nanoTime())
+                            )
+                            .build()
+                        synchronized(socket) {
+                            WireFrame.writeFrame(socket.outputStream, WireFrame.CHANNEL_CONTROL, 0, pong)
+                        }
+                    }
+                    env.hasPong() -> {
+                        val p = env.pong
+                        val now = System.nanoTime()
+                        if (now >= p.clientTsNs) {
+                            val rtt = ((now - p.clientTsNs) / 1_000_000L).toInt()
+                            if (activeSocket === socket) {
+                                _state.value = _state.value.copy(rttMs = rtt)
+                            }
+                        }
+                    }
+                    else -> {
+                        _inbound.tryEmit(env)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            if (activeSocket === socket) {
+                DiagnosticsLog.warn("Session", "$peerName ($transportLabel) dropped: ${e.message}")
+                _state.value = _state.value.copy(
+                    connected = false,
+                    transport = "Reconnecting...",
+                    rttMs = null,
+                    lastError = e.message
+                )
+                activeSocket = null
+            }
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+
+    private fun nextEnvelopeBuilder(): Envelope.Builder =
+        Envelope.newBuilder()
+            .setSeq(txSeq.getAndIncrement())
+            .setAck(lastRxSeq)
+            .setTimestampMs(System.currentTimeMillis())
+
+    companion object {
+        fun isTcpReachable(host: String, port: Int, timeoutMs: Int): Boolean =
+            runCatching {
+                java.net.Socket().use { s ->
+                    s.connect(InetSocketAddress(host, port), timeoutMs)
+                    true
+                }
+            }.getOrDefault(false)
+
+        fun parsePairingUri(uri: String): PairingQrData? {
+            if (!uri.startsWith("bridgerdroid://pair") && !uri.startsWith("birdgerdroid://pair")) return null
+            val query = uri.substringAfter("data=", "")
+            if (query.isBlank()) return null
+            val decoded = URLDecoder.decode(query, "UTF-8")
+            val json = JSONObject(decoded)
+            val ipsArr = json.optJSONArray("ips")
+            val ips = buildList {
+                if (ipsArr != null) {
+                    for (i in 0 until ipsArr.length()) {
+                        add(ipsArr.getString(i))
+                    }
+                }
+            }
+            return PairingQrData(
+                deviceId = json.getString("device_id"),
+                name = json.optString("name", "Windows PC"),
+                platform = json.optString("platform", "windows"),
+                ips = ips,
+                port = json.optInt("port", 53317),
+                fp = json.getString("fp"),
+                secret = json.getString("secret")
+            )
+        }
+    }
+}

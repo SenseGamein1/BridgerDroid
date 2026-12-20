@@ -1,4 +1,4 @@
--keep class io.birdgerdroid.app.proto.** { *; }
+-keep class io.bridgerdroid.app.proto.** { *; }
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
     <fields>;
 }

@@ -3,14 +3,18 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   Camera,
   Copy,
+  Download,
   ExternalLink,
   FolderOpen,
+  Headphones,
   Heart,
   Image as ImageIcon,
+  Keyboard,
   Link2,
   Mic,
   MicOff,
   MonitorSmartphone,
+  MousePointerClick,
   Pause,
   Play,
   Plus,
@@ -20,6 +24,7 @@ import {
   Share2,
   SkipBack,
   SkipForward,
+  Terminal,
   Trash2,
   Upload,
   Volume2,
@@ -252,13 +257,23 @@ export function GalleryTab({ notify }: { notify: NotifyFn }) {
                 onClick={() =>
                   invoke("gallery_copy_or_drag", { mediaId: selected.media_id })
                     .then((p) => {
-                      notify("info", `Staged & copied CF_HDROP to clipboard: ${p}`);
+                      notify("info", `Uncompressed original copied (CF_HDROP): ${p}`);
                       loadSnap();
                     })
                     .catch((e) => notify("warn", String(e)))
                 }
               >
-                Fetch Full &amp; Copy File
+                Copy Original (Lossless)
+              </button>
+              <button
+                className="m3-btn tonal"
+                onClick={() =>
+                  invoke<string>("save_gallery_original", { mediaId: selected.media_id })
+                    .then((p) => notify("info", `Saved 100% uncompressed original -> ${p}`))
+                    .catch((e) => notify("warn", String(e)))
+                }
+              >
+                <Download size={14} /> Save Original
               </button>
               {stagedForSelected && (
                 <button
@@ -630,6 +645,9 @@ export function DockAudioTab({
   const [micSampleRate, setMicSampleRate] = useState<16000 | 48000>(48000);
   const [micGain, setMicGain] = useState(1.2);
   const [micMuted, setMicMuted] = useState(false);
+  const [relayRate, setRelayRate] = useState<16000 | 48000>(48000);
+  const [termuxScript, setTermuxScript] = useState("/data/data/com.termux/files/home/script.sh");
+  const [termuxArgs, setTermuxArgs] = useState("");
 
   const load = () => {
     invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot").then(setSnap).catch(() => {});
@@ -867,6 +885,33 @@ export function DockAudioTab({
             </button>
           ))}
         </div>
+        <div className="m3-row" style={{ padding: 0, flexWrap: "wrap" }}>
+          <label className="m3-checkbox-row">
+            <input
+              type="checkbox"
+              checked={snap?.mic.noise_suppress ?? true}
+              onChange={(e) =>
+                invoke("set_mic_noise_suppress", { enabled: e.target.checked }).then(() => {
+                  notify(
+                    "info",
+                    e.target.checked ? "RNNoise AI noise suppression ON." : "RNNoise noise suppression OFF."
+                  );
+                  load();
+                })
+              }
+            />
+            RNNoise AI Noise Suppression
+          </label>
+          <button
+            className="m3-btn outlined"
+            style={{ padding: "6px 12px" }}
+            onClick={() =>
+              invoke("open_external_url", { url: "https://vb-audio.com/Cable/" }).catch(() => {})
+            }
+          >
+            {snap?.mic.virtual_cable_name ? `Virtual Cable Ready` : "Setup Virtual Mic (VB-Cable)"}
+          </button>
+        </div>
         <div className="m3-row" style={{ padding: 0 }}>
           <span className="m3-muted" style={{ minWidth: 110 }}>
             Mic Gain: <strong>{micGain.toFixed(1)}×</strong>
@@ -895,9 +940,78 @@ export function DockAudioTab({
       </div>
 
       <div className="m3-card">
+        <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+          <h2 className="m3-title">
+            <Headphones size={17} /> PC Audio → Phone Headphone Bridge (AudioRelay)
+          </h2>
+          <span className={`m3-assist-chip ${snap?.audio_relay.active ? "connected" : ""}`}>
+            {snap?.audio_relay.active
+              ? `Streaming · ${(snap.audio_relay.sample_rate_hz / 1000).toFixed(0)} kHz · ${snap.audio_relay.packets_sent} pkts`
+              : "Idle"}
+          </span>
+        </div>
+        <div className="m3-muted">
+          Captures PC system audio via Windows WASAPI Loopback and streams it to your phone headphones over USB or LAN.
+        </div>
+        <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+          <button
+            className={`m3-btn ${snap?.audio_relay.active ? "danger" : ""}`}
+            onClick={() =>
+              invoke("set_audio_relay", { start: !snap?.audio_relay.active, sampleRate: relayRate })
+                .then(() => {
+                  notify("info", snap?.audio_relay.active ? "Stopped PC Audio relay." : "Streaming PC audio to phone headphones!");
+                  load();
+                })
+                .catch((e) => notify("warn", String(e)))
+            }
+          >
+            <Headphones size={14} /> {snap?.audio_relay.active ? "Stop Audio Relay" : "Stream PC Audio to Phone"}
+          </button>
+          {([16000, 48000] as const).map((sr) => (
+            <button
+              key={sr}
+              className={`m3-swatch ${relayRate === sr ? "active" : ""}`}
+              onClick={() => setRelayRate(sr)}
+            >
+              {sr / 1000} kHz
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="m3-card">
         <div className="m3-card-head">
           <h2 className="m3-title">Custom PC Dock Builder (Synced to Phone)</h2>
           <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+            <button
+              className="m3-btn outlined"
+              style={{ padding: "6px 12px" }}
+              onClick={() =>
+                invoke<string>("export_deck_file", { pageId: page?.id ?? null })
+                  .then((p) => notify("info", `Exported deck -> ${p}`))
+                  .catch((e) => {
+                    if (!String(e).includes("cancelled")) notify("warn", String(e));
+                  })
+              }
+            >
+              <Download size={13} /> Export .bdeck
+            </button>
+            <button
+              className="m3-btn outlined"
+              style={{ padding: "6px 12px" }}
+              onClick={() =>
+                invoke("import_deck_file")
+                  .then(() => {
+                    notify("info", "Imported community .bdeck deck & synced to phone!");
+                    load();
+                  })
+                  .catch((e) => {
+                    if (!String(e).includes("cancelled")) notify("warn", String(e));
+                  })
+              }
+            >
+              <Upload size={13} /> Import .bdeck
+            </button>
             {snap && (
               <button
                 className={`m3-swatch ${snap.dock.context_auto_switch ? "active" : ""}`}
@@ -1045,6 +1159,7 @@ export function DockAudioTab({
               <option value="power">Power (lock/monitor_off/sleep)</option>
               <option value="url">Open URL</option>
               <option value="snippet">Type Text Snippet</option>
+              <option value="termux">Termux Script Path</option>
               <option value="command">Whitelisted Command ID</option>
             </select>
           </div>
@@ -1135,6 +1250,38 @@ export function DockAudioTab({
             }}
           >
             Add Page
+          </button>
+        </div>
+      </div>
+
+      <div className="m3-card">
+        <h2 className="m3-title">
+          <Terminal size={17} /> Two-Way Termux Power-User Hook
+        </h2>
+        <div className="m3-fields-row">
+          <div className="m3-field" style={{ flex: 2 }}>
+            <label>Android Termux Script Path</label>
+            <input value={termuxScript} onChange={(e) => setTermuxScript(e.target.value)} />
+          </div>
+          <div className="m3-field">
+            <label>Arguments (optional)</label>
+            <input value={termuxArgs} onChange={(e) => setTermuxArgs(e.target.value)} placeholder="--verbose" />
+          </div>
+          <button
+            className="m3-btn tonal"
+            style={{ alignSelf: "flex-end" }}
+            onClick={() =>
+              invoke("trigger_termux_command", {
+                scriptPath: termuxScript.trim(),
+                arguments: termuxArgs.trim(),
+                label: "Termux Hook",
+                background: true,
+              })
+                .then(() => notify("info", "Sent Termux RUN_COMMAND trigger to phone!"))
+                .catch((e) => notify("warn", String(e)))
+            }
+          >
+            Run on Phone
           </button>
         </div>
       </div>
@@ -1261,6 +1408,19 @@ export function MirrorInputsTab({ notify }: { notify: NotifyFn }) {
   const [lens, setLens] = useState<"front" | "rear" | "ultrawide">("front");
   const [torch, setTorch] = useState(false);
   const [handoffUrl, setHandoffUrl] = useState("https://");
+  const [mcText, setMcText] = useState("");
+  const [mcActive, setMcActive] = useState(false);
+  const [vcamMsg, setVcamMsg] = useState("");
+  const [vcamReady, setVcamReady] = useState(false);
+
+  useEffect(() => {
+    invoke<{ status_msg: string; dll_registered: boolean }>("get_vcam_status")
+      .then((s) => {
+        setVcamMsg(s.status_msg);
+        setVcamReady(s.dll_registered);
+      })
+      .catch(() => {});
+  }, []);
 
   const dims =
     preset === "light"
@@ -1272,9 +1432,88 @@ export function MirrorInputsTab({ notify }: { notify: NotifyFn }) {
   return (
     <>
       <div className="m3-card">
-        <h2 className="m3-title">
-          <Link2 size={17} /> Instant Tab / Link Handoff (PC → Phone)
-        </h2>
+        <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+          <h2 className="m3-title">
+            <MousePointerClick size={17} /> PC Keyboard &amp; Mouse → Phone (Multi Control)
+          </h2>
+          <span className={`m3-assist-chip ${mcActive ? "connected" : ""}`}>
+            {mcActive ? "ACTIVE · Ctrl+Alt+P to exit" : "Hotkey: Ctrl+Alt+P"}
+          </span>
+        </div>
+        <div className="m3-muted">
+          Control your Android phone sitting on its Desk Stand directly from your PC (no Galaxy Book required).
+          Toggle with <strong>Ctrl+Alt+P</strong> or send live typing/navigation over ADB below.
+        </div>
+        <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+          <button
+            className="m3-btn"
+            onClick={() =>
+              invoke<boolean>("toggle_multi_control", { enabled: !mcActive })
+                .then((st) => {
+                  setMcActive(st);
+                  notify("info", st ? "Multi Control armed (Ctrl+Alt+P)." : "Multi Control off.");
+                })
+                .catch((e) => notify("warn", String(e)))
+            }
+          >
+            {mcActive ? "Turn Off Multi Control" : "Toggle Multi Control"}
+          </button>
+          <button className="m3-btn outlined" onClick={() => invoke("multi_control_adb_input", { kind: "key", keycode: 4 })}>
+            Back
+          </button>
+          <button className="m3-btn outlined" onClick={() => invoke("multi_control_adb_input", { kind: "key", keycode: 3 })}>
+            Home
+          </button>
+          <button className="m3-btn outlined" onClick={() => invoke("multi_control_adb_input", { kind: "key", keycode: 187 })}>
+            Recents
+          </button>
+          <button className="m3-btn outlined" onClick={() => invoke("multi_control_adb_input", { kind: "key", keycode: 26 })}>
+            Power
+          </button>
+        </div>
+        <div className="m3-fields-row">
+          <div className="m3-field" style={{ flex: 2 }}>
+            <label>Type straight into focused phone field (via ADB)</label>
+            <input
+              value={mcText}
+              onChange={(e) => setMcText(e.target.value)}
+              placeholder="Type text & press Enter..."
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && mcText.trim()) {
+                  invoke("multi_control_adb_input", { kind: "text", text: mcText })
+                    .then(() => {
+                      setMcText("");
+                      notify("info", "Typed text on phone.");
+                    })
+                    .catch((err) => notify("warn", String(err)));
+                }
+              }}
+            />
+          </div>
+          <button
+            className="m3-btn tonal"
+            style={{ alignSelf: "flex-end" }}
+            onClick={() => {
+              if (!mcText.trim()) return;
+              invoke("multi_control_adb_input", { kind: "text", text: mcText })
+                .then(() => {
+                  setMcText("");
+                  notify("info", "Typed text on phone.");
+                })
+                .catch((err) => notify("warn", String(err)));
+            }}
+          >
+            <Keyboard size={14} /> Type on Phone
+          </button>
+        </div>
+      </div>
+
+      <div className="m3-card">
+        <div className="m3-card-head">
+          <h2 className="m3-title">
+            <Link2 size={17} /> Instant Tab / Link Handoff (PC → Phone)
+          </h2>
+        </div>
         <div className="m3-fields-row">
           <div className="m3-field" style={{ flex: 2 }}>
             <label>URL to open immediately on your phone</label>
@@ -1377,19 +1616,30 @@ export function MirrorInputsTab({ notify }: { notify: NotifyFn }) {
       </div>
 
       <div className="m3-card">
-        <div className="m3-card-head">
+        <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
           <h2 className="m3-title">
-            <Camera size={17} /> Virtual Camera &amp; Mic Control (Protocol Ready)
+            <Camera size={17} /> Windows Virtual Camera (bridgerdroid_vcam.dll)
           </h2>
-          <span className="m3-assist-chip">Roadmap · windows-vcam Pending</span>
+          <span className={`m3-assist-chip ${vcamReady ? "connected" : ""}`}>
+            {vcamReady ? "COM Registered" : "Register Once"}
+          </span>
         </div>
-        <div className="m3-muted">
-          The Windows 11 <code>MFCreateVirtualCamera</code> COM DLL lives in{" "}
-          <code>windows-vcam/</code> (placeholder). For <strong>Mic-Only streaming</strong> (zero camera),
-          use the live <strong>Phone Mic-Only Stream</strong> card in <strong>PC Dock &amp; Audio</strong>.
-          On Android 14+ you can also use built-in USB Webcam mode over cable alongside BirdgerDroid.
-        </div>
+        <div className="m3-muted">{vcamMsg || "Streams live Camera2 frames to Windows Media Foundation Virtual Camera (Zoom, Discord, OBS)."}</div>
         <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+          <button
+            className="m3-btn tonal"
+            onClick={() =>
+              invoke<string>("register_vcam_dll")
+                .then((m) => {
+                  notify("info", m);
+                  setVcamReady(true);
+                  setVcamMsg("Ready — select 'BridgerDroid Camera' in Zoom / Discord / OBS.");
+                })
+                .catch((e) => notify("warn", String(e)))
+            }
+          >
+            Register Virtual Camera
+          </button>
           {(["front", "rear", "ultrawide"] as const).map((l) => (
             <button
               key={l}
@@ -1413,18 +1663,18 @@ export function MirrorInputsTab({ notify }: { notify: NotifyFn }) {
               invoke("control_virtual_camera", {
                 start: true,
                 lens,
-                width: 1280,
-                height: 720,
-                fps: 30,
+                width: 640,
+                height: 480,
+                fps: 24,
                 torch,
                 rotationDeg: 0,
                 mirrorHorizontal: lens === "front",
               })
-                .then(() => notify("info", "Camera control signal sent to phone."))
+                .then(() => notify("info", "Started phone Camera2 stream -> Windows Virtual Camera!"))
                 .catch((e) => notify("warn", String(e)))
             }
           >
-            Send Start Signal
+            Start Virtual Camera
           </button>
           <button
             className="m3-btn outlined"
@@ -1432,16 +1682,16 @@ export function MirrorInputsTab({ notify }: { notify: NotifyFn }) {
               invoke("control_virtual_camera", {
                 start: false,
                 lens,
-                width: 1280,
-                height: 720,
-                fps: 30,
+                width: 640,
+                height: 480,
+                fps: 24,
                 torch: false,
                 rotationDeg: 0,
                 mirrorHorizontal: false,
               })
             }
           >
-            Send Stop Signal
+            Stop Camera
           </button>
         </div>
       </div>

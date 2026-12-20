@@ -24,22 +24,7 @@ use modules::sharedrop::{ShareDropModule, ShareDropStatus};
 use modules::transfer::{StorageBrowseDto, TransferItemDto, TransferModule};
 use platform::{FirewallStatus, PlatformBackend};
 
-pub struct AppState {
-    pub platform: Arc<dyn PlatformBackend>,
-    pub settings: Mutex<AppSettings>,
-    pub identity: Arc<IdentityManager>,
-    pub diag: Arc<DiagnosticsStore>,
-    pub adb: Arc<AdbManager>,
-    pub discovery: Arc<DiscoveryManager>,
-    pub session: Arc<SessionManager>,
-    pub clipboard: Arc<ClipboardModule>,
-    pub gallery: Arc<GalleryModule>,
-    pub transfer: Arc<TransferModule>,
-    pub sharedrop: Arc<ShareDropModule>,
-    pub notifications: Arc<NotificationsModule>,
-    pub dock: Arc<DockAndPeripheralsModule>,
-    pub cached_firewall: Mutex<FirewallStatus>,
-}
+
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DashboardSnapshot {
@@ -58,12 +43,50 @@ pub struct DashboardSnapshot {
     pub firewall: FirewallStatus,
     pub latest_otp: Option<OtpAlertState>,
     pub download_dir: String,
+    pub host_mac_address: String,
+    pub app_version: String,
+    pub multi_control_active: bool,
+    pub auto_lock_countdown_sec: Option<u32>,
     pub settings: AppSettings,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub release_url: String,
+    pub notes: String,
+    pub error: Option<String>,
+}
+
+pub struct AppState {
+    pub platform: Arc<dyn PlatformBackend>,
+    pub settings: Mutex<AppSettings>,
+    pub identity: Arc<IdentityManager>,
+    pub diag: Arc<DiagnosticsStore>,
+    pub adb: Arc<AdbManager>,
+    pub discovery: Arc<DiscoveryManager>,
+    pub session: Arc<SessionManager>,
+    pub clipboard: Arc<ClipboardModule>,
+    pub gallery: Arc<GalleryModule>,
+    pub transfer: Arc<TransferModule>,
+    pub sharedrop: Arc<ShareDropModule>,
+    pub notifications: Arc<NotificationsModule>,
+    pub dock: Arc<DockAndPeripheralsModule>,
+    pub cached_firewall: Mutex<FirewallStatus>,
+    pub multi_control_active: Arc<std::sync::atomic::AtomicBool>,
+    pub auto_lock_deadline: Arc<Mutex<Option<std::time::Instant>>>,
 }
 
 #[tauri::command]
 fn get_dashboard_snapshot(state: State<'_, AppState>) -> DashboardSnapshot {
     let settings = state.settings.lock().expect("settings lock").clone();
+    let auto_lock_countdown_sec = state
+        .auto_lock_deadline
+        .lock()
+        .expect("autolock lock")
+        .map(|dl| dl.saturating_duration_since(std::time::Instant::now()).as_secs() as u32);
     DashboardSnapshot {
         device_name: state.identity.device_name.clone(),
         device_id: state.identity.device_id.clone(),
@@ -80,6 +103,12 @@ fn get_dashboard_snapshot(state: State<'_, AppState>) -> DashboardSnapshot {
         firewall: state.cached_firewall.lock().expect("firewall lock").clone(),
         latest_otp: state.clipboard.latest_otp(),
         download_dir: state.transfer.download_dir().to_string_lossy().to_string(),
+        host_mac_address: state.session.host_mac(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        multi_control_active: state
+            .multi_control_active
+            .load(std::sync::atomic::Ordering::Relaxed),
+        auto_lock_countdown_sec,
         settings,
     }
 }
@@ -227,6 +256,325 @@ fn control_phone_mic(
 #[tauri::command]
 fn set_mic_monitor(state: State<'_, AppState>, enabled: bool) {
     state.dock.set_mic_monitor(enabled);
+}
+
+#[tauri::command]
+fn set_mic_noise_suppress(state: State<'_, AppState>, enabled: bool) {
+    state.dock.set_mic_noise_suppress(enabled);
+    let mut s = state.settings.lock().expect("settings lock");
+    s.mic_noise_suppress = enabled;
+    let _ = save_settings_to(&settings_path(), &s);
+}
+
+#[tauri::command]
+fn set_audio_relay(state: State<'_, AppState>, start: bool, sample_rate: Option<u32>) -> Result<(), String> {
+    state.dock.set_audio_relay(start, sample_rate.unwrap_or(48000))
+}
+
+#[tauri::command]
+fn get_vcam_status(state: State<'_, AppState>) -> platform::VcamStatusDto {
+    state.platform.vcam_status()
+}
+
+#[tauri::command]
+fn register_vcam_dll(state: State<'_, AppState>) -> Result<String, String> {
+    state.platform.register_vcam_dll()
+}
+
+#[tauri::command]
+fn export_deck_file(state: State<'_, AppState>, page_id: Option<String>) -> Result<String, String> {
+    let json = state.dock.export_deck_json(page_id.as_deref())?;
+    let default_name = match page_id.as_deref() {
+        Some(id) => format!("{id}.bdeck"),
+        None => "bridgerdroid-decks.bdeck".to_string(),
+    };
+    let Some(path) = state
+        .platform
+        .save_file_dialog(&default_name, "BridgerDroid Deck (*.bdeck)", "bdeck")
+    else {
+        return Err("Export cancelled".to_string());
+    };
+    std::fs::write(&path, json).map_err(|e| format!("write .bdeck: {e}"))?;
+    state.diag.info("Dock", format!("Exported deck -> {path}"));
+    Ok(path)
+}
+
+#[tauri::command]
+fn import_deck_file(state: State<'_, AppState>) -> Result<DockConfig, String> {
+    let Some(path) = state
+        .platform
+        .open_file_dialog("BridgerDroid Deck (*.bdeck;*.json)", "bdeck")
+    else {
+        return Err("Import cancelled".to_string());
+    };
+    let raw = std::fs::read_to_string(&path).map_err(|e| format!("read .bdeck: {e}"))?;
+    let cfg = state.dock.import_deck_json(&raw)?;
+    state.diag.info("Dock", format!("Imported deck <- {path}"));
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn trigger_termux_command(
+    state: State<'_, AppState>,
+    script_path: String,
+    arguments: Option<String>,
+    label: Option<String>,
+    background: Option<bool>,
+) -> Result<(), String> {
+    state.dock.send_termux_command(
+        script_path,
+        arguments.unwrap_or_default(),
+        label.unwrap_or_else(|| "Termux Command".to_string()),
+        background.unwrap_or(true),
+    )
+}
+
+#[tauri::command]
+fn save_gallery_original(state: State<'_, AppState>, media_id: String) -> Result<String, String> {
+    let Some(src) = state.gallery.staged_path(&media_id) else {
+        state.gallery.request_action(media_id, "fetch_full")?;
+        return Err("Fetching 100% uncompressed original from phone — try saving again in a moment.".to_string());
+    };
+    let src_pb = std::path::PathBuf::from(&src);
+    let fname = src_pb
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| format!("{media_id}.bin"));
+    let dst = state.transfer.download_dir().join(&fname);
+    if let Some(parent) = dst.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::copy(&src_pb, &dst).map_err(|e| format!("copy original: {e}"))?;
+    state.diag.info("Gallery", format!("Saved uncompressed original -> {}", dst.display()));
+    Ok(dst.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn toggle_multi_control(state: State<'_, AppState>, enabled: Option<bool>) -> bool {
+    let next = match enabled {
+        Some(v) => {
+            state
+                .multi_control_active
+                .store(v, std::sync::atomic::Ordering::Relaxed);
+            v
+        }
+        None => !state
+            .multi_control_active
+            .fetch_xor(true, std::sync::atomic::Ordering::Relaxed),
+    };
+    state.diag.info(
+        "MultiControl",
+        if next {
+            "Multi Control ACTIVE (Ctrl+Alt+P to exit)"
+        } else {
+            "Multi Control OFF"
+        },
+    );
+    next
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn multi_control_adb_input(
+    state: State<'_, AppState>,
+    kind: String,
+    x: Option<i32>,
+    y: Option<i32>,
+    x2: Option<i32>,
+    y2: Option<i32>,
+    text: Option<String>,
+    keycode: Option<u32>,
+) -> Result<(), String> {
+    state.adb.inject_input(
+        None,
+        &kind,
+        x.unwrap_or(0),
+        y.unwrap_or(0),
+        x2.unwrap_or(0),
+        y2.unwrap_or(0),
+        text.as_deref().unwrap_or(""),
+        keycode.unwrap_or(0),
+    )
+}
+
+#[tauri::command]
+fn cancel_auto_lock(state: State<'_, AppState>) {
+    *state.auto_lock_deadline.lock().expect("autolock lock") = None;
+    state.diag.info("AutoLock", "Walk-away auto-lock cancelled by user");
+}
+
+#[tauri::command]
+fn check_for_updates() -> UpdateCheckResult {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let fallback_url = "https://github.com/SenseGamein1/BridgerDroid/releases/latest".to_string();
+    let mut cmd = std::process::Command::new("curl.exe");
+    cmd.args([
+        "-fsSL",
+        "--max-time",
+        "8",
+        "-H",
+        "User-Agent: BridgerDroid-Updater",
+        "https://api.github.com/repos/SenseGamein1/BridgerDroid/releases/latest",
+    ]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = match cmd.output() {
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
+        Ok(o) => {
+            return UpdateCheckResult {
+                current_version: current,
+                latest_version: String::new(),
+                update_available: false,
+                release_url: fallback_url,
+                notes: String::new(),
+                error: Some(format!("Update check returned exit code {}", o.status)),
+            };
+        }
+        Err(e) => {
+            return UpdateCheckResult {
+                current_version: current,
+                latest_version: String::new(),
+                update_available: false,
+                release_url: fallback_url,
+                notes: String::new(),
+                error: Some(format!("Could not contact GitHub Releases: {e}")),
+            };
+        }
+    };
+    let parsed: serde_json::Value = match serde_json::from_str(&out) {
+        Ok(v) => v,
+        Err(e) => {
+            return UpdateCheckResult {
+                current_version: current,
+                latest_version: String::new(),
+                update_available: false,
+                release_url: fallback_url,
+                notes: String::new(),
+                error: Some(format!("Invalid GitHub response: {e}")),
+            };
+        }
+    };
+    let tag = parsed
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim_start_matches('v')
+        .to_string();
+    let url = parsed
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&fallback_url)
+        .to_string();
+    let notes = parsed
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .chars()
+        .take(500)
+        .collect::<String>();
+    let avail = !tag.is_empty() && is_semver_newer(&tag, &current);
+    UpdateCheckResult {
+        current_version: current,
+        latest_version: tag,
+        update_available: avail,
+        release_url: url,
+        notes,
+        error: None,
+    }
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("mailto:"))
+    {
+        return Err("Only http://, https://, or mailto: links are allowed".to_string());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| format!("open link: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("open link: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("open link: {e}"))?;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn window_minimize(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.minimize();
+    }
+}
+
+#[tauri::command]
+fn window_toggle_maximize(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let is_max = w.is_maximized().unwrap_or(false);
+        if is_max {
+            let _ = w.unmaximize();
+        } else {
+            let _ = w.maximize();
+        }
+    }
+}
+
+#[tauri::command]
+fn window_close_to_tray(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let hibernate = app
+            .state::<AppState>()
+            .settings
+            .lock()
+            .map(|s| s.tray_hibernation)
+            .unwrap_or(true);
+        if hibernate {
+            let _ = w.destroy();
+        } else {
+            let _ = w.hide();
+        }
+    }
+}
+
+fn is_semver_newer(latest: &str, current: &str) -> bool {
+    let parse = |s: &str| -> Vec<u32> {
+        s.split('.')
+            .filter_map(|p| p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u32>().ok())
+            .collect()
+    };
+    let a = parse(latest);
+    let b = parse(current);
+    for i in 0..3 {
+        let av = a.get(i).copied().unwrap_or(0);
+        let bv = b.get(i).copied().unwrap_or(0);
+        if av != bv {
+            return av > bv;
+        }
+    }
+    false
 }
 
 #[tauri::command]
@@ -646,7 +994,7 @@ fn show_or_recreate_main_window(app: &AppHandle) {
 
 pub fn run() {
     let _ = tracing_subscriber::fmt()
-        .with_env_filter("birdgerdroid_desktop=info")
+        .with_env_filter("bridgerdroid_desktop=info")
         .try_init();
 
     let start_minimized = std::env::args().any(|a| a == "--minimized");
@@ -664,7 +1012,7 @@ pub fn run() {
     diag.info(
         "Core",
         format!(
-            "BirdgerDroid initialized ({} / {}, port {})",
+            "BridgerDroid initialized ({} / {}, port {})",
             identity.device_name,
             platform.platform_name(),
             settings.listen_port
@@ -679,6 +1027,10 @@ pub fn run() {
         platform.platform_name(),
         settings.listen_port,
     ));
+    if let Some(mac) = platform.primary_mac_address() {
+        diag.info("Core", format!("Primary MAC address for Wake-on-LAN: {mac}"));
+        session.set_host_mac(mac);
+    }
     let clipboard = ClipboardModule::new(
         identity.device_id.clone(),
         Arc::clone(&session),
@@ -707,6 +1059,8 @@ pub fn run() {
         Arc::clone(&diag),
     );
     let cached_firewall = platform.check_firewall(settings.listen_port);
+    let multi_control_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let auto_lock_deadline = Arc::new(Mutex::new(None));
 
     let state = AppState {
         platform: Arc::clone(&platform),
@@ -723,6 +1077,8 @@ pub fn run() {
         notifications: Arc::clone(&notifications),
         dock: Arc::clone(&dock),
         cached_firewall: Mutex::new(cached_firewall),
+        multi_control_active: Arc::clone(&multi_control_active),
+        auto_lock_deadline: Arc::clone(&auto_lock_deadline),
     };
 
     tauri::Builder::default()
@@ -750,14 +1106,53 @@ pub fn run() {
                     }
                 }));
 
+            let mc_handle = app.handle().clone();
+            app.state::<AppState>()
+                .platform
+                .start_multi_control_hotkey(Box::new(move || {
+                    let st = mc_handle.state::<AppState>();
+                    let enabled = st
+                        .settings
+                        .lock()
+                        .map(|s| s.multi_control_enabled)
+                        .unwrap_or(true);
+                    if !enabled {
+                        return;
+                    }
+                    let next = !st
+                        .multi_control_active
+                        .fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+                    st.platform.show_native_toast(
+                        if next { "Multi Control Active" } else { "Multi Control Off" },
+                        if next {
+                            "PC input routed to phone (Ctrl+Alt+P to exit)"
+                        } else {
+                            "Returned control to PC"
+                        },
+                    );
+                }));
+
+            // Zero-taskbar startup: window starts hidden (`visible: false`); only show if launched interactively
             if start_minimized {
                 if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.destroy();
+                    let hibernate = app
+                        .state::<AppState>()
+                        .settings
+                        .lock()
+                        .map(|s| s.tray_hibernation)
+                        .unwrap_or(true);
+                    if hibernate {
+                        let _ = win.destroy();
+                    } else {
+                        let _ = win.hide();
+                    }
                 }
+            } else {
+                show_or_recreate_main_window(app.handle());
             }
 
-            let show_item = MenuItemBuilder::with_id("show", "Open BirdgerDroid").build(app)?;
-            let quit_item = MenuItemBuilder::with_id("quit", "Quit BirdgerDroid").build(app)?;
+            let show_item = MenuItemBuilder::with_id("show", "Open BridgerDroid").build(app)?;
+            let quit_item = MenuItemBuilder::with_id("quit", "Quit BridgerDroid").build(app)?;
             let tray_menu = MenuBuilder::new(app)
                 .item(&show_item)
                 .separator()
@@ -767,7 +1162,7 @@ pub fn run() {
             let icon = app.default_window_icon().cloned();
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
-                .tooltip("BirdgerDroid — Always Ready")
+                .tooltip("BridgerDroid — Always Ready")
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => show_or_recreate_main_window(app),
                     "quit" => app.exit(0),
@@ -792,6 +1187,11 @@ pub fn run() {
             let auto_lan = settings.auto_lan_discovery;
             let plat_name = app.state::<AppState>().platform.platform_name();
 
+            let app_link_handle = app.handle().clone();
+            let link_session = Arc::clone(&session);
+            let link_platform = Arc::clone(&platform);
+            let link_deadline = Arc::clone(&auto_lock_deadline);
+
             tauri::async_runtime::spawn(async move {
                 Arc::clone(&session).start_listener();
                 Arc::clone(&clipboard).start();
@@ -804,6 +1204,62 @@ pub fn run() {
                 }
                 if auto_lan {
                     Arc::clone(&discovery).start(identity, plat_name, listen_port);
+                }
+
+                // Connection alerts & Walk-Away Auto-Lock monitor
+                let mut ev_rx = link_session.subscribe_link_events();
+                let mut tick = tokio::time::interval(tokio::time::Duration::from_secs(1));
+                loop {
+                    tokio::select! {
+                        Ok(ev) = ev_rx.recv() => {
+                            let (alerts_on, lock_on, lock_delay) = app_link_handle
+                                .state::<AppState>()
+                                .settings
+                                .lock()
+                                .map(|s| (s.connection_alerts_enabled, s.auto_lock_enabled, s.auto_lock_delay_sec))
+                                .unwrap_or((true, false, 30));
+                            if ev.connected {
+                                *link_deadline.lock().expect("autolock lock") = None;
+                                if alerts_on && !ev.is_transport_switch {
+                                    link_platform.show_native_toast(
+                                        &format!("Connected · {}", ev.peer_name),
+                                        &ev.transport,
+                                    );
+                                }
+                            } else {
+                                if alerts_on {
+                                    link_platform.show_native_toast(
+                                        &format!("Disconnected · {}", ev.peer_name),
+                                        &ev.reason,
+                                    );
+                                }
+                                if lock_on && ev.reason != "Disconnected by user" {
+                                    let secs = lock_delay.max(10);
+                                    *link_deadline.lock().expect("autolock lock") =
+                                        Some(std::time::Instant::now() + std::time::Duration::from_secs(secs as u64));
+                                    link_platform.show_native_toast(
+                                        "Walk-Away Auto-Lock",
+                                        &format!("Locking PC in {secs}s unless phone reconnects"),
+                                    );
+                                }
+                            }
+                        }
+                        _ = tick.tick() => {
+                            let should_lock = {
+                                let mut g = link_deadline.lock().expect("autolock lock");
+                                match *g {
+                                    Some(dl) if std::time::Instant::now() >= dl => {
+                                        *g = None;
+                                        true
+                                    }
+                                    _ => false,
+                                }
+                            };
+                            if should_lock && !link_session.snapshot().connected {
+                                let _ = link_platform.execute_power_action("lock");
+                            }
+                        }
+                    }
                 }
             });
 
@@ -849,6 +1305,22 @@ pub fn run() {
             pick_download_folder,
             control_phone_mic,
             set_mic_monitor,
+            set_mic_noise_suppress,
+            set_audio_relay,
+            get_vcam_status,
+            register_vcam_dll,
+            export_deck_file,
+            import_deck_file,
+            trigger_termux_command,
+            save_gallery_original,
+            toggle_multi_control,
+            multi_control_adb_input,
+            cancel_auto_lock,
+            check_for_updates,
+            open_external_url,
+            window_minimize,
+            window_toggle_maximize,
+            window_close_to_tray,
             clear_clipboard_unpinned,
             dismiss_latest_otp,
             auto_type_otp,
@@ -902,19 +1374,12 @@ pub fn run() {
             reset_settings,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building BirdgerDroid desktop")
-        .run(|app_handle, event| {
+        .expect("error while building BridgerDroid desktop")
+        .run(|_app_handle, event| {
+            // Brutal always-on background: NEVER exit when closing the window — only Quit from tray (code == Some(0)) exits!
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
                 if code.is_none() {
-                    let hibernate = app_handle
-                        .state::<AppState>()
-                        .settings
-                        .lock()
-                        .map(|s| s.tray_hibernation)
-                        .unwrap_or(true);
-                    if hibernate {
-                        api.prevent_exit();
-                    }
+                    api.prevent_exit();
                 }
             }
         });
