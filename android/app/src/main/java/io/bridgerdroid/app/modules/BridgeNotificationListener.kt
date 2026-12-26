@@ -36,6 +36,7 @@ class BridgeNotificationListener : NotificationListenerService() {
     private val sentIconPackages = ConcurrentHashMap.newKeySet<String>()
     private val lastMediaHash = ConcurrentHashMap<String, String>()
     private val lastContentDigest = ConcurrentHashMap<String, String>()
+    private val recentGlobalContent = ConcurrentHashMap<String, Long>()
     private val actionMap = ConcurrentHashMap<String, Notification.Action>()
 
     override fun onListenerConnected() {
@@ -186,9 +187,37 @@ class BridgeNotificationListener : NotificationListenerService() {
             onOtpDetected?.invoke(parsed)
         }
 
-        // Skip completely empty summary headers with zero content
+        // Skip FLAG_GROUP_SUMMARY twins (WhatsApp / Telegram / Gmail emit both child + summary with different keys!)
         val isGroupSummary = (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0
         if (title.isBlank() && body.isBlank() && subText.isBlank() && msgLines.isEmpty()) return
+        if (isGroupSummary) {
+            val hasChildSibling = runCatching {
+                val grp = sbn.groupKey
+                !grp.isNullOrBlank() && activeNotifications?.any { other ->
+                    other.key != sbn.key &&
+                        other.packageName == sbn.packageName &&
+                        other.groupKey == grp &&
+                        (other.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0
+                } == true
+            }.getOrDefault(false)
+            if (hasChildSibling || msgLines.isEmpty()) {
+                return
+            }
+        }
+
+        // Cross-key content deduplication (prevents twin WhatsApp/system alerts inside 12s window)
+        val normKey = "${sbn.packageName}|${title.trim().lowercase()}|${body.trim().lowercase()}"
+        val nowMs = System.currentTimeMillis()
+        if (!forceMedia) {
+            val prevAt = recentGlobalContent[normKey]
+            if (prevAt != null && nowMs - prevAt < 12_000L) {
+                return
+            }
+        }
+        recentGlobalContent[normKey] = nowMs
+        if (recentGlobalContent.size > 160) {
+            recentGlobalContent.entries.removeIf { nowMs - it.value > 30_000L }
+        }
 
         val appName = runCatching {
             val ai = packageManager.getApplicationInfo(sbn.packageName, 0)
@@ -242,10 +271,10 @@ class BridgeNotificationListener : NotificationListenerService() {
             .setIsClearable(sbn.isClearable)
             .setIsSilent(isSilent)
 
-        // App icon: always send if not yet sent in this active PC session (confirmed sent below!)
+        // Always guarantee app icon is sent whenever missing or when forceMedia resets
         val needAppIcon = forceMedia || !sentIconPackages.contains(sbn.packageName)
         if (needAppIcon) {
-            extractAppIconPng(sbn.packageName, 64)?.let {
+            extractAppIconPng(sbn.packageName, 72)?.let {
                 builder.appIconPng = ByteString.copyFrom(it)
             }
         }
@@ -310,8 +339,8 @@ class BridgeNotificationListener : NotificationListenerService() {
             val icon = n.smallIcon ?: return@runCatching null
             val pkgCtx = runCatching {
                 createPackageContext(sbn.packageName, 0)
-            }.getOrDefault(this)
-            val drawable = icon.loadDrawable(pkgCtx) ?: return@runCatching null
+            }.getOrNull() ?: return@runCatching null
+            val drawable = runCatching { icon.loadDrawable(pkgCtx) }.getOrNull() ?: return@runCatching null
             val mutable = drawable.mutate()
             val accent = if (n.color != Notification.COLOR_DEFAULT && Color.alpha(n.color) > 0) {
                 n.color
@@ -329,8 +358,8 @@ class BridgeNotificationListener : NotificationListenerService() {
         sizePx: Int
     ): ByteArray? = runCatching {
         val icon = n.getLargeIcon() ?: messagingIcon ?: return@runCatching null
-        val pkgCtx = runCatching { createPackageContext(pkg, 0) }.getOrDefault(this)
-        val drawable = icon.loadDrawable(pkgCtx) ?: return@runCatching null
+        val pkgCtx = runCatching { createPackageContext(pkg, 0) }.getOrNull() ?: this
+        val drawable = runCatching { icon.loadDrawable(pkgCtx) }.getOrNull() ?: return@runCatching null
         drawableToPngBytes(drawable, sizePx)
     }.getOrNull()
 

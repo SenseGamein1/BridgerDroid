@@ -2,11 +2,15 @@ package io.bridgerdroid.app.ui
 
 import android.app.Activity
 import android.content.Context
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
 import android.os.BatteryManager
+import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,6 +41,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -46,19 +52,28 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.bridgerdroid.app.core.BiometricApproval
+import io.bridgerdroid.app.modules.DockPageUi
 import io.bridgerdroid.app.modules.DockTileUi
 import io.bridgerdroid.app.modules.MixerStateUi
 import io.bridgerdroid.app.modules.PcMediaInfo
@@ -77,6 +92,7 @@ fun DockScreen(
     onBanner: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
     val pages by (service?.dockModule?.pages?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
@@ -89,15 +105,19 @@ fun DockScreen(
         service?.dockModule?.requestMixerSync(scope)
     }
 
-    // Lock to sensor landscape while Desk Stand is ON, and restore cleanly on exit/dispose
+    BackHandler(enabled = deskStandActive) {
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        onDeskStandChanged(false)
+    }
+
     DisposableEffect(deskStandActive, activity) {
-        if (deskStandActive) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        activity?.requestedOrientation = if (deskStandActive) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             if (deskStandActive) onDeskStandChanged(false)
         }
     }
@@ -106,8 +126,34 @@ fun DockScreen(
         pages.firstOrNull { it.id == activePageId } ?: pages.firstOrNull()
     }
 
+    fun fireTile(tile: DockTileUi) {
+        if (tile.actionKind == "termux") {
+            val ok = service?.termuxBridge?.runTermuxScript(tile.payload, "", true) == true
+            onBanner(if (ok) "Ran Termux '${tile.label}'" else "Install Termux & grant RUN_COMMAND")
+        } else {
+            service?.dockModule?.triggerTile(scope, tile)
+            onBanner("Triggered '${tile.label}'")
+        }
+    }
+
+    fun triggerTile(tile: DockTileUi) {
+        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        val needsApproval = tile.confirm || (tile.actionKind == "power" && (tile.payload == "restart" || tile.payload == "shutdown"))
+        if (needsApproval) {
+            BiometricApproval.request(
+                context = context,
+                title = "Approve PC Action",
+                subtitle = tile.label,
+                onApproved = { fireTile(tile) },
+                onCancelled = { msg -> if (msg.isNotBlank()) onBanner("Cancelled: $msg") }
+            )
+        } else {
+            fireTile(tile)
+        }
+    }
+
     if (deskStandActive) {
-        DeskStandLandscapeDisplay(
+        DeskStand2Display(
             context = context,
             pages = pages,
             activePage = activePage,
@@ -115,17 +161,16 @@ fun DockScreen(
             pcMedia = pcMedia,
             cpuRam = cpuRam,
             onSelectPage = { service?.dockModule?.selectPage(it) },
-            onTriggerTile = { tile ->
-                if (tile.actionKind == "termux") {
-                    val ok = service?.termuxBridge?.runTermuxScript(tile.payload, "", true) == true
-                    onBanner(if (ok) "Ran Termux '${tile.label}'" else "Install Termux & grant RUN_COMMAND")
-                } else {
-                    service?.dockModule?.triggerTile(scope, tile)
-                    onBanner("Sent '${tile.label}'")
-                }
+            onTriggerTile = ::triggerTile,
+            onMediaCmd = {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                service?.commsModule?.sendMediaCommand(scope, it)
             },
-            onMediaCmd = { service?.commsModule?.sendMediaCommand(scope, it) },
-            onVolume = { id, v, m -> service?.dockModule?.setVolume(scope, id, v, m) },
+            onVolume = { id, v, m ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                service?.dockModule?.setVolume(scope, id, v, m)
+            },
+            onRefreshMixer = { service?.dockModule?.requestMixerSync(scope) },
             onExit = { onDeskStandChanged(false) }
         )
         return
@@ -150,7 +195,7 @@ fun DockScreen(
                     )
                     Text(
                         "PC CPU ${cpuRam.first.toInt()}% · RAM ${cpuRam.second.toInt()}%",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.merge(TextStyle(fontFeatureSettings = "tnum")),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -158,7 +203,7 @@ fun DockScreen(
                     selected = false,
                     onClick = { onDeskStandChanged(true) },
                     leadingIcon = { Icon(Icons.Default.OpenInFull, contentDescription = null) },
-                    label = { Text("Desk Stand") }
+                    label = { Text("Desk Stand 2.0") }
                 )
             }
         }
@@ -188,15 +233,7 @@ fun DockScreen(
                             dimmed = false,
                             tileHeight = 86,
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                if (tile.actionKind == "termux") {
-                                    val ok = service?.termuxBridge?.runTermuxScript(tile.payload, "", true) == true
-                                    onBanner(if (ok) "Ran Termux '${tile.label}'" else "Install Termux & grant RUN_COMMAND")
-                                } else {
-                                    service?.dockModule?.triggerTile(scope, tile)
-                                    onBanner("Sent '${tile.label}'")
-                                }
-                            }
+                            onClick = { triggerTile(tile) }
                         )
                     }
                     repeat(3 - rows[rowIdx].size) {
@@ -273,7 +310,10 @@ fun DockScreen(
                         name = "Master Volume",
                         volume = mixer.masterVolume,
                         muted = mixer.masterMuted,
-                        onVolumeChange = { v -> service?.dockModule?.setVolume(scope, "__master__", v, null) },
+                        onVolumeChange = { v ->
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            service?.dockModule?.setVolume(scope, "__master__", v, null)
+                        },
                         onToggleMute = { service?.dockModule?.setVolume(scope, "__master__", null, !mixer.masterMuted) }
                     )
 
@@ -282,7 +322,10 @@ fun DockScreen(
                             name = app.appName,
                             volume = app.volume,
                             muted = app.muted,
-                            onVolumeChange = { v -> service?.dockModule?.setVolume(scope, app.sessionId, v, null) },
+                            onVolumeChange = { v ->
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                service?.dockModule?.setVolume(scope, app.sessionId, v, null)
+                            },
                             onToggleMute = { service?.dockModule?.setVolume(scope, app.sessionId, null, !app.muted) }
                         )
                     }
@@ -292,11 +335,16 @@ fun DockScreen(
     }
 }
 
+/**
+ * Horizontal AMOLED Desk Stand 2.0 — 3 calm modes (ZERO breathing animations!):
+ * 0: Pro Clock & PC HUD  |  1: Physical Vertical Audio Mixer  |  2: Stateful PC Dock Grid
+ * Uses subtle 2px pixel-shift every 60s to protect OLED panels.
+ */
 @Composable
-private fun DeskStandLandscapeDisplay(
+private fun DeskStand2Display(
     context: Context,
-    pages: List<io.bridgerdroid.app.modules.DockPageUi>,
-    activePage: io.bridgerdroid.app.modules.DockPageUi?,
+    pages: List<DockPageUi>,
+    activePage: DockPageUi?,
     mixer: MixerStateUi,
     pcMedia: PcMediaInfo,
     cpuRam: Pair<Float, Float>,
@@ -304,166 +352,291 @@ private fun DeskStandLandscapeDisplay(
     onTriggerTile: (DockTileUi) -> Unit,
     onMediaCmd: (MediaAction) -> Unit,
     onVolume: (String, Float?, Boolean?) -> Unit,
+    onRefreshMixer: () -> Unit,
     onExit: () -> Unit
 ) {
+    var mode by remember { mutableIntStateOf(0) }
     var timeStr by remember { mutableStateOf("") }
     var dateStr by remember { mutableStateOf("") }
-    var batteryPct by remember { mutableStateOf(0) }
+    var batteryPct by remember { mutableIntStateOf(0) }
+    var tempC by remember { mutableStateOf(0f) }
+    var shiftIdx by remember { mutableIntStateOf(0) }
+
+    val shiftOffsets = remember { listOf(0 to 0, 2 to 0, 2 to 2, 0 to 2, -2 to 0, -2 to -2) }
+    val (sx, sy) = shiftOffsets[shiftIdx % shiftOffsets.size]
 
     LaunchedEffect(Unit) {
         val tf = SimpleDateFormat("HH:mm", Locale.getDefault())
         val df = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        var ticks = 0
         while (true) {
             val now = Date()
             timeStr = tf.format(now)
             dateStr = df.format(now)
             batteryPct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
+            val bi = runCatching { context.registerReceiver(null, IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+            tempC = (bi?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
+            if (ticks > 0 && ticks % 4 == 0) shiftIdx++
+            ticks++
             delay(15_000L)
         }
     }
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
+            .offset { IntOffset(sx, sy) }
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Left column: AMOLED Clock, Telemetry, Media & Master Volume
-        Column(
-            modifier = Modifier.weight(0.36f).fillMaxHeight(),
-            verticalArrangement = Arrangement.SpaceBetween
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text(
-                    timeStr,
-                    color = Color(0xFFEDF0FF),
-                    fontSize = 50.sp,
-                    fontWeight = FontWeight.Light
-                )
-                Text(
-                    "$dateStr · Phone $batteryPct%",
-                    color = Color(0xFF8B93AB),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "PC CPU ${cpuRam.first.toInt()}%  ·  RAM ${cpuRam.second.toInt()}%",
-                    color = Color(0xFF727CF5),
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color(0xFF101218)
-            ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
-                    Text(
-                        pcMedia.title.ifBlank { "No PC media" },
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    Text(
-                        pcMedia.artist.ifBlank { "Ready" },
-                        color = Color.Gray,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        IconButton(onClick = { onMediaCmd(MediaAction.MEDIA_PREV) }) {
-                            Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = Color.White)
-                        }
-                        IconButton(onClick = { onMediaCmd(MediaAction.MEDIA_PLAY_PAUSE) }) {
-                            Icon(
-                                if (pcMedia.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = "Play/Pause",
-                                tint = Color(0xFF727CF5)
-                            )
-                        }
-                        IconButton(onClick = { onMediaCmd(MediaAction.MEDIA_NEXT) }) {
-                            Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White)
-                        }
-                    }
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                IconButton(onClick = { onVolume("__master__", null, !mixer.masterMuted) }) {
-                    Icon(
-                        if (mixer.masterMuted) Icons.AutoMirrored.Filled.VolumeOff
-                        else Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = "Mute",
-                        tint = Color.White
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("HUD & Clock", "Audio Mixer", "PC Dock").forEachIndexed { idx, label ->
+                    FilterChip(
+                        selected = mode == idx,
+                        onClick = {
+                            mode = idx
+                            if (idx == 1) onRefreshMixer()
+                        },
+                        label = { Text(label) }
                     )
                 }
-                var vol by remember(mixer.masterVolume) { mutableStateOf(mixer.masterVolume) }
-                Slider(
-                    modifier = Modifier.weight(1f),
-                    value = vol,
-                    onValueChange = { vol = it },
-                    onValueChangeFinished = { onVolume("__master__", vol, null) }
-                )
             }
-        }
-
-        // Right column: Page tabs + 4-column horizontal Deck grid + Exit button
-        Column(
-            modifier = Modifier.weight(0.64f).fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(pages, key = { it.id }) { p ->
-                        FilterChip(
-                            selected = p.id == activePage?.id,
-                            onClick = { onSelectPage(p.id) },
-                            label = { Text(p.name, maxLines = 1) }
-                        )
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "$batteryPct% · ${"%.1f".format(tempC)}°C",
+                    color = Color(0xFF94A3B8),
+                    style = MaterialTheme.typography.labelMedium.merge(TextStyle(fontFeatureSettings = "tnum"))
+                )
                 IconButton(onClick = onExit) {
                     Icon(Icons.Default.CloseFullscreen, contentDescription = "Exit Desk Stand", tint = Color.White)
                 }
             }
+        }
 
-            if (activePage != null) {
-                val rows = activePage.tiles.chunked(4)
-                LazyColumn(
+        when (mode) {
+            0 -> {
+                Row(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(rows.indices.toList(), key = { "land_${activePage.id}_$it" }) { rowIdx ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            rows[rowIdx].forEach { tile ->
-                                DockTileButton(
-                                    tile = tile,
-                                    dimmed = true,
-                                    tileHeight = 76,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onTriggerTile(tile) }
+                    Column(
+                        modifier = Modifier.weight(0.55f),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            timeStr,
+                            color = Color(0xFFEDF0FF),
+                            fontSize = 84.sp,
+                            fontWeight = FontWeight.Light,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                        Text(
+                            dateStr,
+                            color = Color(0xFF8B93AB),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF101218)) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "PC CPU ${cpuRam.first.toInt()}%",
+                                    color = Color(0xFFCBD5E1),
+                                    style = MaterialTheme.typography.labelLarge.merge(TextStyle(fontFeatureSettings = "tnum"))
+                                )
+                                LinearProgressIndicator(
+                                    progress = { (cpuRam.first / 100f).coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp))
+                                )
+                                Text(
+                                    "PC RAM ${cpuRam.second.toInt()}%",
+                                    color = Color(0xFFCBD5E1),
+                                    style = MaterialTheme.typography.labelLarge.merge(TextStyle(fontFeatureSettings = "tnum"))
+                                )
+                                LinearProgressIndicator(
+                                    progress = { (cpuRam.second / 100f).coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp))
                                 )
                             }
-                            repeat(4 - rows[rowIdx].size) {
-                                Surface(modifier = Modifier.weight(1f), color = Color.Transparent) {}
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier.weight(0.45f),
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xFF101218)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Now Playing", color = Color(0xFF727CF5), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                pcMedia.title.ifBlank { "Idle" },
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                pcMedia.artist.ifBlank { "Ready on Windows SMTC" },
+                                color = Color(0xFF94A3B8),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                IconButton(onClick = { onMediaCmd(MediaAction.MEDIA_PREV) }) {
+                                    Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = Color.White)
+                                }
+                                IconButton(onClick = { onMediaCmd(MediaAction.MEDIA_PLAY_PAUSE) }) {
+                                    Icon(
+                                        if (pcMedia.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                        contentDescription = "Play/Pause",
+                                        tint = Color(0xFF727CF5)
+                                    )
+                                }
+                                IconButton(onClick = { onMediaCmd(MediaAction.MEDIA_NEXT) }) {
+                                    Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White)
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { onVolume("__master__", null, !mixer.masterMuted) }) {
+                                    Icon(
+                                        if (mixer.masterMuted) Icons.AutoMirrored.Filled.VolumeOff
+                                        else Icons.AutoMirrored.Filled.VolumeUp,
+                                        contentDescription = "Mute",
+                                        tint = Color.White
+                                    )
+                                }
+                                var vol by remember(mixer.masterVolume) { mutableStateOf(mixer.masterVolume) }
+                                Slider(
+                                    modifier = Modifier.weight(1f),
+                                    value = vol,
+                                    onValueChange = { vol = it },
+                                    onValueChangeFinished = { onVolume("__master__", vol, null) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                // Physical Vertical Touch Audio Mixer
+                val channels = remember(mixer) {
+                    buildList {
+                        add(Triple("__master__", "Master", mixer.masterVolume to mixer.masterMuted))
+                        mixer.sessions.take(5).forEach {
+                            add(Triple(it.sessionId, it.appName, it.volume to it.muted))
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    channels.forEach { (id, name, vm) ->
+                        var localV by remember(id, vm.first) { mutableStateOf(vm.first) }
+                        Surface(
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xFF101218)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxSize().padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    name.take(10),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Box(
+                                    modifier = Modifier.weight(1f).width(56.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Slider(
+                                        value = localV,
+                                        onValueChange = { localV = it },
+                                        onValueChangeFinished = { onVolume(id, localV, null) },
+                                        modifier = Modifier
+                                            .width(150.dp)
+                                            .graphicsLayer {
+                                                rotationZ = 270f
+                                                transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                            }
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "${(localV * 100).toInt()}%",
+                                        color = Color(0xFF94A3B8),
+                                        style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum"))
+                                    )
+                                    IconButton(onClick = { onVolume(id, null, !vm.second) }) {
+                                        Icon(
+                                            if (vm.second) Icons.AutoMirrored.Filled.VolumeOff
+                                            else Icons.AutoMirrored.Filled.VolumeUp,
+                                            contentDescription = "Mute",
+                                            tint = if (vm.second) Color(0xFFEF4444) else Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                // Stateful 4-column PC Dock Grid
+                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(pages, key = { it.id }) { p ->
+                            FilterChip(
+                                selected = p.id == activePage?.id,
+                                onClick = { onSelectPage(p.id) },
+                                label = { Text(p.name, maxLines = 1) }
+                            )
+                        }
+                    }
+                    if (activePage != null) {
+                        val rows = activePage.tiles.chunked(4)
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(rows.indices.toList(), key = { "land_${activePage.id}_$it" }) { rowIdx ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rows[rowIdx].forEach { tile ->
+                                        DockTileButton(
+                                            tile = tile,
+                                            dimmed = true,
+                                            tileHeight = 76,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onTriggerTile(tile) }
+                                        )
+                                    }
+                                    repeat(4 - rows[rowIdx].size) {
+                                        Surface(modifier = Modifier.weight(1f), color = Color.Transparent) {}
+                                    }
+                                }
                             }
                         }
                     }
@@ -530,7 +703,10 @@ private fun MixerSliderRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Text("${(localVol * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+            Text(
+                "${(localVol * 100).toInt()}%",
+                style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum"))
+            )
             IconButton(onClick = onToggleMute) {
                 Icon(
                     if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,

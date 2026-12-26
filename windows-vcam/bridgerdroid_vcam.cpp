@@ -40,6 +40,8 @@ static const int64_t kFrameDuration100ns = 333333; // ~30 fps
 
 static HMODULE g_module = nullptr;
 static std::atomic<long> g_dllRefCount{0};
+static IMFVirtualCamera* g_virtualCam = nullptr;
+static SRWLOCK g_vcamLock = SRWLOCK_INIT;
 
 class BridgerMediaSource;
 
@@ -378,25 +380,94 @@ STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv) {
     return hr;
 }
 
+static HRESULT RegisterClsidAtRoot(HKEY root, const wchar_t* prefix, const wchar_t* dllPath) {
+    wchar_t clsidKey[192] = {};
+    wchar_t inprocKey[224] = {};
+    StringCchPrintfW(clsidKey, 192, L"%sCLSID\\%s", prefix, kClsidStr);
+    StringCchPrintfW(inprocKey, 224, L"%sCLSID\\%s\\InprocServer32", prefix, kClsidStr);
+
+    HRESULT hr = SetRegStr(root, clsidKey, nullptr, kFriendlyName);
+    if (FAILED(hr)) return hr;
+    hr = SetRegStr(root, inprocKey, nullptr, dllPath);
+    if (FAILED(hr)) return hr;
+    return SetRegStr(root, inprocKey, L"ThreadingModel", L"Both");
+}
+
 STDAPI DllRegisterServer() {
     wchar_t path[MAX_PATH] = {};
     if (!GetModuleFileNameW(g_module, path, MAX_PATH)) return E_FAIL;
 
-    wchar_t clsidKey[128] = {};
-    wchar_t inprocKey[160] = {};
-    StringCchPrintfW(clsidKey, 128, L"CLSID\\%s", kClsidStr);
-    StringCchPrintfW(inprocKey, 160, L"CLSID\\%s\\InprocServer32", kClsidStr);
-
-    HRESULT hr = SetRegStr(HKEY_CLASSES_ROOT, clsidKey, nullptr, kFriendlyName);
-    if (FAILED(hr)) return hr;
-    hr = SetRegStr(HKEY_CLASSES_ROOT, inprocKey, nullptr, path);
-    if (FAILED(hr)) return hr;
-    return SetRegStr(HKEY_CLASSES_ROOT, inprocKey, L"ThreadingModel", L"Both");
+    // Register per-user (HKCU) always so MFCreateVirtualCamera works without admin rights.
+    HRESULT hrUser = RegisterClsidAtRoot(HKEY_CURRENT_USER, L"Software\\Classes\\", path);
+    // Best-effort machine-wide (HKCR) registration if elevated.
+    HRESULT hrSys = RegisterClsidAtRoot(HKEY_CLASSES_ROOT, L"", path);
+    return (SUCCEEDED(hrSys) || SUCCEEDED(hrUser)) ? S_OK : hrUser;
 }
 
 STDAPI DllUnregisterServer() {
-    wchar_t clsidKey[128] = {};
-    StringCchPrintfW(clsidKey, 128, L"CLSID\\%s", kClsidStr);
-    LSTATUS st = RegDeleteTreeW(HKEY_CLASSES_ROOT, clsidKey);
-    return (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND) ? S_OK : HRESULT_FROM_WIN32(st);
+    wchar_t clsidKeySys[192] = {};
+    wchar_t clsidKeyUser[192] = {};
+    StringCchPrintfW(clsidKeySys, 192, L"CLSID\\%s", kClsidStr);
+    StringCchPrintfW(clsidKeyUser, 192, L"Software\\Classes\\CLSID\\%s", kClsidStr);
+    LSTATUS stSys = RegDeleteTreeW(HKEY_CLASSES_ROOT, clsidKeySys);
+    LSTATUS stUser = RegDeleteTreeW(HKEY_CURRENT_USER, clsidKeyUser);
+    bool ok = (stSys == ERROR_SUCCESS || stSys == ERROR_FILE_NOT_FOUND || stSys == ERROR_ACCESS_DENIED)
+           && (stUser == ERROR_SUCCESS || stUser == ERROR_FILE_NOT_FOUND);
+    return ok ? S_OK : HRESULT_FROM_WIN32(stUser);
+}
+
+// Host-process entrypoints: activate a live Windows 11 Media Foundation Software Virtual Camera.
+// Apps (Zoom, Discord, Meet, OBS, Windows Camera) enumerate devices started via MFCreateVirtualCamera.
+extern "C" HRESULT __stdcall BridgerVCamStart() {
+    AcquireSRWLockExclusive(&g_vcamLock);
+    if (g_virtualCam) {
+        ReleaseSRWLockExclusive(&g_vcamLock);
+        return S_OK;
+    }
+
+    // Ensure HKCU CLSID registration exists for zero-admin activation
+    DllRegisterServer();
+
+    MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    IMFVirtualCamera* cam = nullptr;
+    HRESULT hr = MFCreateVirtualCamera(
+        MFVirtualCameraType_SoftwareCameraSource,
+        MFVirtualCameraLifetime_Session,
+        MFVirtualCameraAccess_CurrentUser,
+        kFriendlyName,
+        kClsidStr,
+        nullptr,
+        0,
+        &cam
+    );
+    if (SUCCEEDED(hr) && cam) {
+        hr = cam->Start(nullptr);
+        if (SUCCEEDED(hr)) {
+            g_virtualCam = cam;
+        } else {
+            cam->Shutdown();
+            cam->Release();
+        }
+    }
+    ReleaseSRWLockExclusive(&g_vcamLock);
+    return hr;
+}
+
+extern "C" void __stdcall BridgerVCamStop() {
+    AcquireSRWLockExclusive(&g_vcamLock);
+    if (g_virtualCam) {
+        g_virtualCam->Stop();
+        g_virtualCam->Remove();
+        g_virtualCam->Shutdown();
+        g_virtualCam->Release();
+        g_virtualCam = nullptr;
+    }
+    ReleaseSRWLockExclusive(&g_vcamLock);
+}
+
+extern "C" BOOL __stdcall BridgerVCamIsActive() {
+    AcquireSRWLockShared(&g_vcamLock);
+    BOOL active = (g_virtualCam != nullptr) ? TRUE : FALSE;
+    ReleaseSRWLockShared(&g_vcamLock);
+    return active;
 }

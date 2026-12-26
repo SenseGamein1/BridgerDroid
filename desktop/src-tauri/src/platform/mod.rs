@@ -43,6 +43,7 @@ pub struct AudioMixerSnapshot {
     pub master_muted: bool,
     pub sessions: Vec<AudioSessionDto>,
     pub outputs: Vec<AudioEndpointDto>,
+    pub inputs: Vec<AudioEndpointDto>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -56,12 +57,14 @@ pub struct RichToastAction {
 pub struct VcamStatusDto {
     pub dll_built: bool,
     pub dll_registered: bool,
+    pub session_active: bool,
     pub active: bool,
     pub frames_written: u64,
     pub width: u32,
     pub height: u32,
     pub dll_path: String,
     pub status_msg: String,
+    pub session_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -145,7 +148,35 @@ pub trait PlatformBackend: Send + Sync {
     fn register_vcam_dll(&self) -> Result<String, String> {
         Err("Virtual Camera is Windows-only".to_string())
     }
+    fn start_vcam_session(&self) -> Result<String, String> {
+        Err("Virtual Camera is Windows-only".to_string())
+    }
+    fn stop_vcam_session(&self) {}
     fn push_vcam_frame_jpeg(&self, _jpeg_bytes: &[u8], _flip_h: bool) {}
+    fn ocr_image_file(&self, _path: &str) -> Result<String, String> {
+        Err("Built-in OCR is currently Windows 11-only".to_string())
+    }
+    fn find_running_process(&self, _names: &[String]) -> Option<String> {
+        None
+    }
+    fn list_waveout_devices(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn start_clipboard_listener(&self, _on_change: std::sync::Arc<dyn Fn() + Send + Sync>) {}
+    fn start_foreground_hook(&self, _on_change: std::sync::Arc<dyn Fn(String) + Send + Sync>) {}
+    fn is_fullscreen_game_active(&self) -> bool {
+        false
+    }
+    fn capture_screenshot_png(&self) -> Result<String, String> {
+        Err("Screen capture is currently Windows-only".to_string())
+    }
+    fn trim_working_set(&self) {}
+    fn start_extra_hotkeys(
+        &self,
+        _on_screenshot_to_phone: Box<dyn Fn() + Send + Sync>,
+        _on_paste_stack: Box<dyn Fn() + Send + Sync>,
+    ) {
+    }
     fn get_media_state(&self) -> MediaSnapshot;
     fn control_media(&self, action: &str) -> Result<(), String>;
     fn system_cpu_ram_pct(&self) -> (f32, f32);
@@ -167,7 +198,12 @@ pub trait PlatformBackend: Send + Sync {
     fn send_vk_key(&self, vk: u16, pressed: bool) -> Result<(), String>;
     fn send_hotkey_combo(&self, combo: &str) -> Result<(), String>;
     fn play_mic_pcm(&self, _sample_rate: u32, _pcm_le16: &[u8]) {}
+    fn play_mic_pcm_to(&self, sample_rate: u32, pcm_le16: &[u8], _target_substr: Option<&str>) {
+        self.play_mic_pcm(sample_rate, pcm_le16);
+    }
     fn stop_mic_playback(&self) {}
+    fn play_phone_audio_pcm(&self, _sample_rate: u32, _pcm_le16: &[u8]) {}
+    fn stop_phone_audio_playback(&self) {}
 }
 
 pub fn create_backend() -> Box<dyn PlatformBackend> {

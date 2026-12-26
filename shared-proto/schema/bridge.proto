@@ -490,6 +490,8 @@ message TelemetrySnapshot {
   RingerMode ringer_mode = 7;
   float pc_cpu_pct = 8;
   float pc_ram_pct = 9;
+  string wallpaper_seed_hex = 10;
+  float battery_temp_c = 11;
 }
 
 message FindDeviceCommand {

@@ -62,10 +62,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.bridgerdroid.app.BuildConfig
 import io.bridgerdroid.app.core.AndroidUpdateInfo
 import io.bridgerdroid.app.core.DiagnosticsLog
+import io.bridgerdroid.app.core.OfflineQueue
 import io.bridgerdroid.app.core.UpdateChecker
 import io.bridgerdroid.app.core.WakeOnLan
 import io.bridgerdroid.app.modules.AudioRelayUiState
 import io.bridgerdroid.app.modules.BridgeNotificationListener
+import io.bridgerdroid.app.modules.BridgerClipboardAccessibilityService
 import io.bridgerdroid.app.service.BridgeForegroundService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -162,6 +164,15 @@ fun PermissionHealthScreen(
                 val overlayOk = remember(context, refreshTick, permRefreshSignal) {
                     Settings.canDrawOverlays(context)
                 }
+                val a11yOk = remember(context, refreshTick, permRefreshSignal) {
+                    BridgerClipboardAccessibilityService.isEnabled(context)
+                }
+                val clipStatus = remember(context, refreshTick, permRefreshSignal) {
+                    service?.clipboardModule?.boosterStatus()
+                }
+                val queuedCount = remember(context, refreshTick) {
+                    OfflineQueue.list(context).size
+                }
                 val notifOk = remember(context, refreshTick, permRefreshSignal) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -241,6 +252,36 @@ fun PermissionHealthScreen(
                                     service?.openPersistentNotifChannelSettings(context)
                                 }) {
                                     Text("Hide Notification in Android Settings")
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "clip_engine_card") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Auto-Clipboard Engine", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Active: ${clipStatus?.activeEngine ?: "Unknown"}" +
+                                        if (queuedCount > 0) " · Offline queue: $queuedCount waiting" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    "For zero-button Phone → PC sync, either click 'Boost Phone Now' on Desktop (USB ADB READ_LOGS + Overlay) OR enable the optional Accessibility fallback below.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedButton(onClick = {
+                                    service?.clipboardModule?.openAccessibilitySettingsIntent()?.let {
+                                        runCatching { context.startActivity(it) }
+                                    }
+                                }) {
+                                    Text(if (a11yOk) "Accessibility Fallback: ON" else "Enable Accessibility Fallback")
                                 }
                             }
                         }

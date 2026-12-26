@@ -2,6 +2,7 @@ package io.bridgerdroid.app.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -12,10 +13,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -63,11 +67,22 @@ fun TrackpadScreen(
     onBanner: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     var sensitivity by remember { mutableFloatStateOf(1.6f) }
     var textInput by remember { mutableStateOf("") }
     var liveKeyboard by remember { mutableStateOf(true) }
     var lastLiveText by remember { mutableStateOf("") }
+    var presentationMode by remember { mutableStateOf(false) }
+
+    val camActive by (service?.cameraStreamModule?.active?.collectAsState() ?: remember { mutableStateOf(false) })
+    val camErr by (service?.cameraStreamModule?.lastError?.collectAsState() ?: remember { mutableStateOf<String?>(null) })
+    val camPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) service?.cameraStreamModule?.startStreaming(scope, lens = "front")
+        else onBanner("Camera permission is needed to Use as Camera.")
+    }
 
     val micState by (service?.micModule?.state?.collectAsState() ?: remember {
         mutableStateOf(MicStateUi())
@@ -106,47 +121,116 @@ fun TrackpadScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "mod_bar") {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    FilterChip(
+                        selected = presentationMode,
+                        onClick = { presentationMode = !presentationMode },
+                        label = { Text(if (presentationMode) "Exit Slides" else "Present Mode") }
+                    )
+                }
+                item { OutlinedButton(onClick = { view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); sendVk(0x1B) }) { Text("Esc") } }
+                item { OutlinedButton(onClick = { view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); sendVk(0x09) }) { Text("Tab") } }
+                item { OutlinedButton(onClick = { view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); sendVk(0x5B) }) { Text("Win") } }
+                item { OutlinedButton(onClick = { view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); service?.dockModule?.sendGesture(scope, "copy") }) { Text("Copy") } }
+                item { OutlinedButton(onClick = { view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); service?.dockModule?.sendGesture(scope, "paste") }) { Text("Paste") } }
+                item { OutlinedButton(onClick = { view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); sendVk(0x25) }) { Text("←") } }
+                item { OutlinedButton(onClick = { view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); sendVk(0x26) }) { Text("↑") } }
+                item { OutlinedButton(onClick = { view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); sendVk(0x28) }) { Text("↓") } }
+                item { OutlinedButton(onClick = { view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); sendVk(0x27) }) { Text("→") } }
+            }
+        }
+
+        if (presentationMode) {
+            item(key = "present_controls") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(150.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        shape = RoundedCornerShape(22.dp),
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            service?.dockModule?.sendGesture(scope, "prev_slide")
+                        }
+                    ) { Text("← Previous", style = MaterialTheme.typography.titleMedium) }
+                    Button(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        shape = RoundedCornerShape(22.dp),
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            service?.dockModule?.sendGesture(scope, "next_slide")
+                        }
+                    ) { Text("Next Slide →", style = MaterialTheme.typography.titleMedium) }
+                }
+            }
+        }
+
         item(key = "pad") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(230.dp)
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .pointerInput(sensitivity) {
-                        detectTapGestures(
-                            onTap = { service?.dockModule?.sendMouseClick(scope, 0) },
-                            onDoubleTap = {
-                                service?.dockModule?.sendMouseClick(scope, 0)
-                                service?.dockModule?.sendMouseClick(scope, 0)
-                            },
-                            onLongPress = { service?.dockModule?.sendMouseClick(scope, 1) }
-                        )
-                    }
-                    .pointerInput(sensitivity) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            service?.dockModule?.sendMouseMove(
-                                scope,
-                                dragAmount.x * sensitivity,
-                                dragAmount.y * sensitivity
+            Row(
+                modifier = Modifier.fillMaxWidth().height(230.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .pointerInput(sensitivity) {
+                            detectTapGestures(
+                                onTap = { service?.dockModule?.sendMouseClick(scope, 0) },
+                                onDoubleTap = {
+                                    service?.dockModule?.sendMouseClick(scope, 0)
+                                    service?.dockModule?.sendMouseClick(scope, 0)
+                                },
+                                onLongPress = { service?.dockModule?.sendMouseClick(scope, 1) }
                             )
                         }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        "Touchpad Area",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        "Drag to move · Tap = Left · Double = Open · Hold = Right",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                        .pointerInput(sensitivity) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                service?.dockModule?.sendMouseMove(
+                                    scope,
+                                    dragAmount.x * sensitivity,
+                                    dragAmount.y * sensitivity
+                                )
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            "Touchpad",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Tap = Left · Hold = Right · Edge = Scroll",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                // One-thumb right-edge scroll strip
+                Box(
+                    modifier = Modifier
+                        .width(42.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                service?.dockModule?.sendScroll(scope, -dragAmount.y * 4f)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("⇅", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -385,6 +469,44 @@ fun TrackpadScreen(
                     }
                 }
             }
+        }
+
+        item(key = "use_as_camera") {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Use as PC Camera", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            camErr ?: if (camActive) "Streaming live to Windows Virtual Camera" else "Safe stride-aware Camera2 stream (front/rear)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (camErr != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Button(onClick = {
+                        if (camActive) {
+                            service?.cameraStreamModule?.stopStreaming()
+                        } else {
+                            val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                            if (ok) service?.cameraStreamModule?.startStreaming(scope, lens = "front")
+                            else camPermLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    }) {
+                        Text(if (camActive) "Stop" else "Start")
+                    }
+                }
+            }
+        }
+
+        item(key = "sketch_pad") {
+            SketchPadCard(service = service, onBanner = onBanner)
         }
 
         item(key = "power") {

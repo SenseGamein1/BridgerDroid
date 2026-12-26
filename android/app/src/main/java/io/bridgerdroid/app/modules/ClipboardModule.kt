@@ -5,6 +5,7 @@ import android.app.AppOpsManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.os.Build
@@ -16,8 +17,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
+import com.google.protobuf.ByteString
 import io.bridgerdroid.app.core.DiagnosticsLog
 import io.bridgerdroid.app.core.IdentityManager
+import io.bridgerdroid.app.core.OfflineQueue
 import io.bridgerdroid.app.core.SessionClient
 import io.bridgerdroid.app.core.WireFrame
 import io.bridgerdroid.app.proto.ClipboardKind
@@ -33,6 +36,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -51,9 +56,18 @@ data class ClipboardBoosterStatus(
     val readLogsGranted: Boolean,
     val overlayAllowed: Boolean,
     val readClipboardAppOp: Boolean,
-    val notifListenerEnabled: Boolean
+    val notifListenerEnabled: Boolean,
+    val accessibilityEnabled: Boolean,
+    val shizukuInstalled: Boolean,
+    val activeEngine: String
 )
 
+/**
+ * 3-Tier Zero-Button Android -> PC Auto-Clipboard Engine:
+ * 1. ADB READ_LOGS + SYSTEM_ALERT_WINDOW instant kernel-blocking logcat hook (0% idle CPU, zero extra app)
+ * 2. Opt-in Accessibility copy/toast listener (zero ADB needed)
+ * 3. Direct foreground focus + Quick Settings tile + Share Sheet (+ offline queue)
+ */
 class ClipboardModule(
     private val context: Context,
     private val identity: IdentityManager,
@@ -63,20 +77,118 @@ class ClipboardModule(
     private val _history = MutableStateFlow<List<AndroidClipItem>>(emptyList())
     val history: StateFlow<List<AndroidClipItem>> = _history.asStateFlow()
 
+    private val _engineLabel = MutableStateFlow("Checking...")
+    val engineLabel: StateFlow<String> = _engineLabel.asStateFlow()
+
     @Volatile private var suppressHash: String? = null
     @Volatile private var suppressUntilMs: Long = 0L
     @Volatile private var lastLocalHash: String = ""
+    @Volatile private var lastLocalWriteMs: Long = 0L
+    @Volatile private var lastOverlayAttemptMs: Long = 0L
     private var inboundJob: Job? = null
     private var expiryJob: Job? = null
+    private var logWatcherJob: Job? = null
+    private var logProc: java.lang.Process? = null
     private var activeScope: CoroutineScope? = null
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         val scope = activeScope ?: return@OnPrimaryClipChangedListener
-        // First try direct read (works in foreground or with READ_LOGS/appops on some ROMs)
+        // Suppress echo triggered immediately after we wrote PC clipboard to Android
+        if (System.currentTimeMillis() - lastLocalWriteMs < 900L) return@OnPrimaryClipChangedListener
         if (!pushCurrentClipboard(scope, silentIfEmpty = true)) {
-            // Android 10-13+ background fallback: grab 1px transparent overlay focus briefly
             readClipboardViaOverlayFocus(scope)
         }
+    }
+
+    fun start(scope: CoroutineScope) {
+        if (inboundJob != null) return
+        activeScope = scope
+        runCatching { clipboard.addPrimaryClipChangedListener(clipListener) }
+        BridgerClipboardAccessibilityService.onCopyHint = {
+            if (System.currentTimeMillis() - lastLocalWriteMs >= 900L) {
+                if (!pushCurrentClipboard(scope, silentIfEmpty = true)) {
+                    readClipboardViaOverlayFocus(scope)
+                }
+            }
+        }
+        inboundJob = scope.launch(Dispatchers.Main.immediate) {
+            session.inbound.collectLatest { env ->
+                if (env.hasClipboardSync()) {
+                    handleRemoteClipboard(env.clipboardSync)
+                }
+            }
+        }
+        expiryJob = scope.launch(Dispatchers.Main.immediate) {
+            while (isActive) {
+                delay(5000L)
+                purgeExpiredSensitiveItems()
+            }
+        }
+        refreshEngineAndWatchers(scope)
+        DiagnosticsLog.info("Clipboard", "ClipboardModule active (${_engineLabel.value})")
+    }
+
+    fun refreshEngineAndWatchers(scope: CoroutineScope? = activeScope) {
+        val st = boosterStatus()
+        _engineLabel.value = st.activeEngine
+        val s = scope ?: return
+        if (st.readLogsGranted && st.overlayAllowed && logWatcherJob == null) {
+            startLogcatClipboardWatcher(s)
+        } else if ((!st.readLogsGranted || !st.overlayAllowed) && logWatcherJob != null) {
+            stopLogcatWatcher()
+        }
+    }
+
+    private fun startLogcatClipboardWatcher(scope: CoroutineScope) {
+        logWatcherJob?.cancel()
+        logWatcherJob = scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                val proc = runCatching {
+                    // Kernel-blocks at 0% idle CPU until a real ClipboardService/OneUI clipboard event prints
+                    ProcessBuilder(
+                        "logcat", "-v", "brief", "-T", "1",
+                        "ClipboardService:E",
+                        "ClipboardDataHandler:I",
+                        "SemClipboardToastController:V",
+                        "*:S"
+                    ).redirectErrorStream(true).start()
+                }.getOrNull() ?: break
+                logProc = proc
+                try {
+                    BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+                        while (isActive) {
+                            val line = reader.readLine() ?: break
+                            val now = System.currentTimeMillis()
+                            // Ignore events caused by our own setPrimaryClip write
+                            if (now - lastLocalWriteMs < 1100L) continue
+                            if (now - lastOverlayAttemptMs < 600L) continue
+                            val isCopyTrigger =
+                                line.contains("Denying clipboard access to ${context.packageName}") ||
+                                    line.contains("SemClipboardToastController") ||
+                                    line.contains("loadClipItemConsumers") ||
+                                    line.contains("handleClipboardChanged")
+                            if (isCopyTrigger) {
+                                lastOverlayAttemptMs = now
+                                readClipboardViaOverlayFocus(scope)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    runCatching { proc.destroy() }
+                    logProc = null
+                }
+                delay(2000L)
+            }
+        }
+        DiagnosticsLog.info("Clipboard", "Zero-button READ_LOGS clipboard hook started (0% idle CPU)")
+    }
+
+    private fun stopLogcatWatcher() {
+        logWatcherJob?.cancel()
+        logWatcherJob = null
+        runCatching { logProc?.destroy() }
+        logProc = null
     }
 
     private fun readClipboardViaOverlayFocus(scope: CoroutineScope) {
@@ -86,6 +198,7 @@ class ClipboardModule(
         handler.post {
             val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@post
             val view = View(context)
+            // Focusable 1x1 invisible overlay lets Android 10-15 grant brief clipboard window focus
             val params = WindowManager.LayoutParams(
                 1,
                 1,
@@ -108,32 +221,14 @@ class ClipboardModule(
             handler.postDelayed({
                 runCatching { pushCurrentClipboard(scope, silentIfEmpty = true) }
                 runCatching { wm.removeViewImmediate(view) }
-            }, 65L)
+            }, 60L)
         }
-    }
-
-    fun start(scope: CoroutineScope) {
-        if (inboundJob != null) return
-        activeScope = scope
-        runCatching { clipboard.addPrimaryClipChangedListener(clipListener) }
-        inboundJob = scope.launch(Dispatchers.Main.immediate) {
-            session.inbound.collectLatest { env ->
-                if (env.hasClipboardSync()) {
-                    handleRemoteClipboard(env.clipboardSync)
-                }
-            }
-        }
-        expiryJob = scope.launch(Dispatchers.Main.immediate) {
-            while (isActive) {
-                delay(1000L)
-                purgeExpiredSensitiveItems()
-            }
-        }
-        DiagnosticsLog.info("Clipboard", "ClipboardModule active")
     }
 
     fun stop() {
+        BridgerClipboardAccessibilityService.onCopyHint = null
         runCatching { clipboard.removePrimaryClipChangedListener(clipListener) }
+        stopLogcatWatcher()
         inboundJob?.cancel()
         inboundJob = null
         expiryJob?.cancel()
@@ -144,32 +239,69 @@ class ClipboardModule(
 
     fun pushCurrentClipboard(scope: CoroutineScope, silentIfEmpty: Boolean = false): Boolean {
         val clip = runCatching { clipboard.primaryClip }.getOrNull()
-        val text = clip?.takeIf { it.itemCount > 0 }
-            ?.getItemAt(0)
-            ?.coerceToText(context)
-            ?.toString()
-            ?.trim()
-            .orEmpty()
-
-        if (text.isEmpty()) {
-            if (!silentIfEmpty) {
-                DiagnosticsLog.warn("Clipboard", "Phone clipboard is empty or unreadable in background (use ADB Booster or Share Sheet)")
-            }
-            return false
+        val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+        // 1) Try text first
+        val text = item?.coerceToText(context)?.toString()?.trim().orEmpty()
+        if (text.isNotEmpty()) {
+            return pushText(scope, text, sensitive = false)
         }
-        return pushText(scope, text, sensitive = false)
+        // 2) Try image URI on clipboard (e.g., Copy Image in Chrome/Gallery)
+        val uri = item?.uri
+        if (uri != null) {
+            val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+            if (mime.startsWith("image/")) {
+                val bytes = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                }.getOrNull()
+                if (bytes != null && bytes.isNotEmpty() && bytes.size <= 6 * 1024 * 1024) {
+                    return pushImagePng(scope, bytes, "Copied Image")
+                }
+            }
+        }
+        if (!silentIfEmpty) {
+            DiagnosticsLog.warn("Clipboard", "Clipboard empty or blocked — run ADB Booster or enable Auto-Clipboard Accessibility")
+        }
+        return false
+    }
+
+    fun pushImagePng(scope: CoroutineScope, bytes: ByteArray, label: String = "Image"): Boolean {
+        if (bytes.isEmpty()) return false
+        val hash = sha256Hex(bytes)
+        val now = System.currentTimeMillis()
+        if (suppressHash == hash && now < suppressUntilMs) return false
+        if (lastLocalHash == hash && now - suppressUntilMs < 1000L) return false
+        lastLocalHash = hash
+        recordItem("[$label (${bytes.size / 1024} KB)]", "phone", hash, false, 0)
+        if (!session.state.value.connected) return false
+        return session.sendEnvelope(scope) {
+            setClipboardSync(
+                ClipboardSync.newBuilder()
+                    .setItemId(UUID.randomUUID().toString())
+                    .setKind(ClipboardKind.CLIP_IMAGE_PNG)
+                    .setText(label)
+                    .setBinaryData(ByteString.copyFrom(bytes))
+                    .setContentHash(hash)
+                    .setSourceDeviceId(identity.deviceId)
+                    .setIsSensitive(false)
+            )
+        }
     }
 
     fun pushText(scope: CoroutineScope, text: String, sensitive: Boolean = false): Boolean {
         if (text.isBlank()) return false
-        val hash = sha256Hex(text.toByteArray(Charsets.UTF_8))
+        val safeText = if (text.length > 100_000) text.substring(0, 100_000) else text
+        val hash = sha256Hex(safeText.toByteArray(Charsets.UTF_8))
         val now = System.currentTimeMillis()
         if (suppressHash == hash && now < suppressUntilMs) return false
-        if (lastLocalHash == hash && now - suppressUntilMs < 800L) return false
+        if (lastLocalHash == hash && now - lastLocalWriteMs < 1500L) return false
         lastLocalHash = hash
 
         val expirySec = if (sensitive) 60 else 0
-        recordItem(text, "phone", hash, sensitive, expirySec)
+        recordItem(safeText, "phone", hash, sensitive, expirySec)
+        if (!session.state.value.connected) {
+            OfflineQueue.enqueue(context, if (safeText.startsWith("http")) "url" else "text", safeText)
+            return false
+        }
         val sent = session.sendEnvelope(
             scope,
             flags = if (sensitive) WireFrame.FLAG_SENSITIVE else 0
@@ -178,7 +310,7 @@ class ClipboardModule(
                 ClipboardSync.newBuilder()
                     .setItemId(UUID.randomUUID().toString())
                     .setKind(ClipboardKind.CLIP_TEXT)
-                    .setText(text)
+                    .setText(safeText)
                     .setContentHash(hash)
                     .setSourceDeviceId(identity.deviceId)
                     .setIsSensitive(sensitive)
@@ -186,7 +318,7 @@ class ClipboardModule(
             )
         }
         if (sent) {
-            DiagnosticsLog.info("Clipboard", "Sent clipboard text (${text.length} chars) -> PC")
+            DiagnosticsLog.info("Clipboard", "Auto-synced phone clipboard (${safeText.length} chars) -> PC")
         }
         return sent
     }
@@ -207,19 +339,17 @@ class ClipboardModule(
 
     fun copyToLocal(item: AndroidClipItem) {
         suppressHash = item.hash
-        suppressUntilMs = System.currentTimeMillis() + 1800L
+        suppressUntilMs = System.currentTimeMillis() + 2000L
         lastLocalHash = item.hash
+        lastLocalWriteMs = System.currentTimeMillis()
         runCatching {
             clipboard.setPrimaryClip(ClipData.newPlainText("BridgerDroid", item.text))
-        }.onFailure {
-            DiagnosticsLog.warn("Clipboard", "Couldn't copy the selected item to Android: ${it.message}")
         }
     }
 
     fun togglePin(id: String) {
         _history.value = _history.value.map {
-            if (it.id == id) it.copy(pinned = !it.pinned)
-            else it
+            if (it.id == id) it.copy(pinned = !it.pinned) else it
         }
     }
 
@@ -245,38 +375,55 @@ class ClipboardModule(
                 AppOpsManager.MODE_ALLOWED
             }
         }.getOrDefault(AppOpsManager.MODE_DEFAULT)
+        val a11y = BridgerClipboardAccessibilityService.isEnabled(context)
+        val shizukuInstalled = runCatching {
+            context.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
+            true
+        }.getOrDefault(false)
+
+        val engine = when {
+            readLogs && overlay -> "Auto (ADB Logcat Hook)"
+            a11y && overlay -> "Auto (Accessibility Hook)"
+            a11y -> "Semi-Auto (Enable Overlay)"
+            overlay -> "Tile / Share (Run ADB Booster)"
+            else -> "Manual (Run ADB Booster)"
+        }
 
         return ClipboardBoosterStatus(
             readLogsGranted = readLogs,
             overlayAllowed = overlay,
             readClipboardAppOp = mode == AppOpsManager.MODE_ALLOWED,
-            notifListenerEnabled = BridgeNotificationListener.isEnabled(context)
+            notifListenerEnabled = BridgeNotificationListener.isEnabled(context),
+            accessibilityEnabled = a11y,
+            shizukuInstalled = shizukuInstalled,
+            activeEngine = engine
         )
     }
+
+    fun openAccessibilitySettingsIntent(): Intent =
+        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     private fun handleRemoteClipboard(sync: ClipboardSync) {
         if (sync.sourceDeviceId == identity.deviceId) return
         if (sync.kind != ClipboardKind.CLIP_TEXT && sync.kind != ClipboardKind.CLIP_HTML) {
             if (sync.kind == ClipboardKind.CLIP_IMAGE_PNG || sync.kind == ClipboardKind.CLIP_IMAGE_WEBP) {
                 recordItem("[Image received from PC (${sync.binaryData.size() / 1024} KB)]", "pc", sync.contentHash, false, 0)
-                DiagnosticsLog.info("Clipboard", "Received image (${sync.binaryData.size() / 1024} KB) from PC")
             }
             return
         }
         val text = sync.text
         if (text.isEmpty()) return
         val hash = sync.contentHash.ifBlank { sha256Hex(text.toByteArray(Charsets.UTF_8)) }
+        if (lastLocalHash == hash && System.currentTimeMillis() - lastLocalWriteMs < 2000L) return
         suppressHash = hash
-        suppressUntilMs = System.currentTimeMillis() + 1800L
+        suppressUntilMs = System.currentTimeMillis() + 2200L
         lastLocalHash = hash
+        lastLocalWriteMs = System.currentTimeMillis()
 
         val clipboardWrite = runCatching {
             clipboard.setPrimaryClip(ClipData.newPlainText("BridgerDroid", text))
         }
-        if (clipboardWrite.isFailure) {
-            DiagnosticsLog.warn("Clipboard", "Couldn't copy received text to Android clipboard: ${clipboardWrite.exceptionOrNull()?.message}")
-            return
-        }
+        if (clipboardWrite.isFailure) return
         recordItem(text, "pc", hash, sync.isSensitive, sync.autoExpireSec)
         DiagnosticsLog.info("Clipboard", "Received text (${text.length} chars) from PC -> Phone")
     }
@@ -287,23 +434,7 @@ class ClipboardModule(
             it.isSensitive && it.expiresMs != null && it.expiresMs <= now
         }
         if (expired.isEmpty()) return
-
         _history.value = _history.value.filterNot { item -> expired.any { it.id == item.id } }
-        val currentText = runCatching {
-            clipboard.primaryClip?.takeIf { it.itemCount > 0 }
-                ?.getItemAt(0)?.coerceToText(context)?.toString()
-        }.getOrNull()
-        if (currentText != null) {
-            val currentHash = sha256Hex(currentText.toByteArray(Charsets.UTF_8))
-            if (expired.any { it.hash == currentHash }) {
-                runCatching {
-                    clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
-                }.onFailure {
-                    DiagnosticsLog.warn("Clipboard", "Expired sensitive text couldn't be cleared from Android clipboard: ${it.message}")
-                }
-            }
-        }
-        DiagnosticsLog.info("Clipboard", "Removed ${expired.size} expired sensitive item(s) from Android history")
     }
 
     private fun recordItem(

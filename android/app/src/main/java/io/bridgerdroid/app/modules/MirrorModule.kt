@@ -1,0 +1,317 @@
+package io.bridgerdroid.app.modules
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Bundle
+import android.view.Surface
+import com.google.protobuf.ByteString
+import io.bridgerdroid.app.core.DiagnosticsLog
+import io.bridgerdroid.app.core.SessionClient
+import io.bridgerdroid.app.proto.AudioStreamDirection
+import io.bridgerdroid.app.proto.AudioStreamPacket
+import io.bridgerdroid.app.proto.MirrorVideoFrame
+import io.bridgerdroid.app.tiles.MirrorConsentActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class MirrorParams(
+    val maxDimension: Int = 540,
+    val maxFps: Int = 30,
+    val bitrateBps: Int = 2_000_000,
+    val screenOff: Boolean = true,
+    val forwardAudio: Boolean = true
+)
+
+/**
+ * Hardware-accelerated Android screen mirroring (MediaProjection + VirtualDisplay + MediaCodec H.264)
+ * with optional Android 10+ AudioPlaybackCapture forwarding and AMOLED screen-off overlay signaling.
+ */
+class MirrorModule(
+    private val context: Context,
+    private val session: SessionClient
+) {
+    private val _active = MutableStateFlow(false)
+    val active: StateFlow<Boolean> = _active.asStateFlow()
+
+    private val _screenOffOverlay = MutableStateFlow(false)
+    val screenOffOverlay: StateFlow<Boolean> = _screenOffOverlay.asStateFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    @Volatile private var pendingParams = MirrorParams()
+    private var inboundJob: Job? = null
+    private var encodeJob: Job? = null
+    private var audioJob: Job? = null
+    private var projection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var codec: MediaCodec? = null
+    private var inputSurface: Surface? = null
+    private var audioSeq = 1L
+
+    fun startListener(scope: CoroutineScope) {
+        if (inboundJob != null) return
+        inboundJob = scope.launch(Dispatchers.IO) {
+            session.inbound.collectLatest { env ->
+                if (env.hasMirrorControl()) {
+                    val c = env.mirrorControl
+                    if (c.start) {
+                        val params = MirrorParams(
+                            maxDimension = c.maxDimension.coerceIn(360, 1080),
+                            maxFps = c.maxFps.coerceIn(15, 60),
+                            bitrateBps = c.bitrateBps.coerceIn(800_000, 10_000_000),
+                            screenOff = c.screenOff,
+                            forwardAudio = c.forwardAudio
+                        )
+                        pendingParams = params
+                        if (c.requestIdr && _active.value) {
+                            requestKeyFrame()
+                        }
+                        if (!_active.value) {
+                            launchConsentPrompt()
+                        }
+                    } else {
+                        stopMirroring()
+                    }
+                }
+            }
+        }
+    }
+
+    fun launchConsentPrompt(params: MirrorParams = pendingParams) {
+        pendingParams = params
+        _lastError.value = null
+        val intent = Intent(context, MirrorConsentActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        runCatching { context.startActivity(intent) }
+            .onFailure { err ->
+                _lastError.value = "Could not open screen capture prompt: ${err.message}"
+                DiagnosticsLog.warn("Mirror", _lastError.value ?: "")
+            }
+    }
+
+    fun onConsentGranted(scope: CoroutineScope, resultCode: Int, data: Intent) {
+        stopMirroring()
+        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+            ?: run {
+                _lastError.value = "MediaProjectionManager unavailable"
+                return
+            }
+        val mp = runCatching { mgr.getMediaProjection(resultCode, data) }.getOrNull() ?: run {
+            _lastError.value = "Screen capture permission denied"
+            return
+        }
+        projection = mp
+        mp.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                stopMirroring()
+            }
+        }, null)
+
+        val p = pendingParams
+        val metrics = context.resources.displayMetrics
+        val srcW = metrics.widthPixels.coerceAtLeast(360)
+        val srcH = metrics.heightPixels.coerceAtLeast(640)
+        val maxSide = maxOf(srcW, srcH).toFloat()
+        val scale = (p.maxDimension.toFloat() / maxSide).coerceAtMost(1f)
+        // H.264 encoders require even dimensions
+        val encW = ((srcW * scale).toInt() / 2) * 2
+        val encH = ((srcH * scale).toInt() / 2) * 2
+        val dpi = metrics.densityDpi
+
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, p.bitrateBps)
+            setInteger(MediaFormat.KEY_FRAME_RATE, p.maxFps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            }
+        }
+
+        val enc = runCatching {
+            MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+                configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
+        }.getOrElse { err ->
+            _lastError.value = "H.264 encoder failed: ${err.message}"
+            DiagnosticsLog.warn("Mirror", _lastError.value ?: "")
+            stopMirroring()
+            return
+        }
+
+        val surface = enc.createInputSurface()
+        codec = enc
+        inputSurface = surface
+        enc.start()
+
+        virtualDisplay = mp.createVirtualDisplay(
+            "BridgerDroidMirror",
+            encW,
+            encH,
+            dpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            surface,
+            null,
+            null
+        )
+
+        _active.value = true
+        _screenOffOverlay.value = p.screenOff
+        DiagnosticsLog.info("Mirror", "Streaming H.264 screen (${encW}x${encH}@${p.maxFps}fps, ${(p.bitrateBps / 1_000_000f)} Mbps)")
+
+        encodeJob = scope.launch(Dispatchers.IO) {
+            val info = MediaCodec.BufferInfo()
+            try {
+                while (isActive && _active.value) {
+                    val outIdx = enc.dequeueOutputBuffer(info, 25_000L)
+                    if (outIdx >= 0) {
+                        val buf = enc.getOutputBuffer(outIdx)
+                        if (buf != null && info.size > 0) {
+                            buf.position(info.offset)
+                            buf.limit(info.offset + info.size)
+                            val bytes = ByteArray(info.size)
+                            buf.get(bytes)
+                            val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            val isKey = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                            if (session.state.value.connected) {
+                                session.sendEnvelope(scope) {
+                                    setMirrorVideo(
+                                        MirrorVideoFrame.newBuilder()
+                                            .setPtsUs(info.presentationTimeUs)
+                                            .setIsKeyframe(isKey)
+                                            .setIsConfig(isConfig)
+                                            .setWidth(encW)
+                                            .setHeight(encH)
+                                            .setNalData(ByteString.copyFrom(bytes))
+                                    )
+                                }
+                            }
+                        }
+                        enc.releaseOutputBuffer(outIdx, false)
+                    }
+                }
+            } catch (e: Exception) {
+                if (_active.value) {
+                    DiagnosticsLog.warn("Mirror", "Encoder loop ended: ${e.message}")
+                }
+            }
+        }
+
+        if (p.forwardAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startPhoneAudioCapture(scope, mp)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startPhoneAudioCapture(scope: CoroutineScope, mp: MediaProjection) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val sr = 48000
+        val minBuf = AudioRecord.getMinBufferSize(
+            sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBuf <= 0) return
+
+        val cfg = runCatching {
+            AudioPlaybackCaptureConfiguration.Builder(mp)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .build()
+        }.getOrNull() ?: return
+
+        val fmt = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(sr)
+            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+            .build()
+
+        val recorder = runCatching {
+            AudioRecord.Builder()
+                .setAudioFormat(fmt)
+                .setBufferSizeInBytes(maxOf(minBuf * 2, 3840))
+                .setAudioPlaybackCaptureConfig(cfg)
+                .build()
+        }.getOrNull() ?: return
+
+        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+            recorder.release()
+            return
+        }
+
+        audioJob = scope.launch(Dispatchers.IO) {
+            val chunk = ByteArray(1920)
+            try {
+                recorder.startRecording()
+                while (isActive && _active.value) {
+                    val read = recorder.read(chunk, 0, chunk.size)
+                    if (read > 0 && session.state.value.connected) {
+                        val s = audioSeq++
+                        session.sendEnvelope(scope) {
+                            setAudioPacket(
+                                AudioStreamPacket.newBuilder()
+                                    .setDirection(AudioStreamDirection.AUDIO_PHONE_SYS_TO_PC)
+                                    .setSeq(s)
+                                    .setOpusFrame(ByteString.copyFrom(chunk, 0, read))
+                            )
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { recorder.stop() }
+                runCatching { recorder.release() }
+            }
+        }
+    }
+
+    fun requestKeyFrame() {
+        runCatching {
+            val b = Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }
+            codec?.setParameters(b)
+        }
+    }
+
+    fun dismissScreenOffOverlay() {
+        _screenOffOverlay.value = false
+    }
+
+    fun stopMirroring() {
+        _active.value = false
+        _screenOffOverlay.value = false
+        encodeJob?.cancel(); encodeJob = null
+        audioJob?.cancel(); audioJob = null
+        runCatching { virtualDisplay?.release() }; virtualDisplay = null
+        runCatching { codec?.stop() }
+        runCatching { codec?.release() }; codec = null
+        runCatching { inputSurface?.release() }; inputSurface = null
+        runCatching { projection?.stop() }; projection = null
+    }
+
+    fun stopAll() {
+        inboundJob?.cancel()
+        inboundJob = null
+        stopMirroring()
+    }
+}

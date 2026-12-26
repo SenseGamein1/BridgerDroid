@@ -15,8 +15,8 @@ use crate::core::session::SessionManager;
 use crate::platform::{PlatformBackend, RichToastAction, RichToastPayload};
 use crate::proto::v1;
 
-const MAX_NOTIFICATIONS: usize = 250;
-const MAX_HISTORY: usize = 150;
+const MAX_NOTIFICATIONS: usize = 80;
+const MAX_HISTORY: usize = 80;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NotificationActionDto {
@@ -86,6 +86,8 @@ pub struct PhoneTelemetryDto {
     pub storage_free_bytes: u64,
     pub storage_total_bytes: u64,
     pub ringer_mode: String, // "normal" | "vibrate" | "silent"
+    pub wallpaper_seed_hex: String,
+    pub battery_temp_c: f32,
     pub updated_unix: i64,
 }
 
@@ -144,7 +146,7 @@ impl Default for NotificationPrefs {
             show_big_picture_in_hub: true,
             inline_reply_in_toasts: true,
             privacy_hide_body_in_toasts: false,
-            toast_privacy_style: "compact".to_string(),
+            toast_privacy_style: "concise".to_string(),
             toast_show_source_icon: true,
             toast_show_attribution: false,
             toast_show_actions: true,
@@ -194,6 +196,7 @@ pub struct CommsSnapshotDto {
     pub telemetry: Option<PhoneTelemetryDto>,
     pub pc_media: crate::platform::MediaSnapshot,
     pub whisper_pill: Option<WhisperPillDto>,
+    pub auto_privacy_app: Option<String>,
 }
 
 struct NotifInner {
@@ -204,17 +207,23 @@ struct NotifInner {
     large_icon_cache: HashMap<String, (String, String)>, // key -> (data_url, temp_file_path)
     big_pic_cache: HashMap<String, (String, String)>,    // key -> (data_url, temp_file_path)
     toast_dedupe: HashMap<String, Instant>,
+    content_dedupe: HashMap<String, Instant>,
     prefs: NotificationPrefs,
     active_call: Option<CallBannerDto>,
     auto_paused_media: bool,
     sms_messages: Vec<SmsMessageDto>,
     telemetry: Option<PhoneTelemetryDto>,
     last_battery_alert_pct: Option<u32>,
+    last_overheat_alert_unix: i64,
+    battery_limit_pct: u32,
+    battery_overheat_c: f32,
+    game_mode_active: bool,
     blocked_set: HashSet<String>,
     muted_toast_set: HashSet<String>,
     priority_set: HashSet<String>,
     whisper_seq: u64,
     whisper_pill: Option<WhisperPillDto>,
+    auto_privacy_app: Option<String>,
 }
 
 pub struct NotificationsModule {
@@ -231,7 +240,7 @@ impl NotificationsModule {
         platform: Arc<dyn PlatformBackend>,
         diag: Arc<DiagnosticsStore>,
     ) -> Arc<Self> {
-        let media_dir = std::env::temp_dir().join("BridgerDroid").join("notif_media");
+        let media_dir = app_data_dir().join("notif_icons");
         let _ = fs::create_dir_all(&media_dir);
         let prefs: NotificationPrefs = fs::read_to_string(prefs_path())
             .ok()
@@ -254,17 +263,23 @@ impl NotificationsModule {
                 large_icon_cache: HashMap::new(),
                 big_pic_cache: HashMap::new(),
                 toast_dedupe: HashMap::new(),
+                content_dedupe: HashMap::new(),
                 prefs,
                 active_call: None,
                 auto_paused_media: false,
                 sms_messages: Vec::new(),
                 telemetry: None,
                 last_battery_alert_pct: None,
+                last_overheat_alert_unix: 0,
+                battery_limit_pct: 85,
+                battery_overheat_c: 42.0,
+                game_mode_active: false,
                 blocked_set,
                 muted_toast_set,
                 priority_set,
                 whisper_seq: 1,
                 whisper_pill: None,
+                auto_privacy_app: None,
             })),
         })
     }
@@ -286,7 +301,81 @@ impl NotificationsModule {
             telemetry: g.telemetry.clone(),
             pc_media: self.platform.get_media_state(),
             whisper_pill: g.whisper_pill.clone(),
+            auto_privacy_app: g.auto_privacy_app.clone(),
         }
+    }
+
+    pub fn set_auto_privacy_app(&self, app: Option<String>) {
+        let mut g = self.inner.lock().expect("notif lock");
+        g.auto_privacy_app = app;
+    }
+
+    pub fn is_auto_privacy_active(&self) -> bool {
+        self.inner.lock().expect("notif lock").auto_privacy_app.is_some()
+    }
+
+    pub fn set_battery_guardian(&self, limit_pct: u32, overheat_c: f32) {
+        let mut g = self.inner.lock().expect("notif lock");
+        g.battery_limit_pct = limit_pct;
+        g.battery_overheat_c = overheat_c;
+    }
+
+    pub fn set_game_mode(&self, active: bool) {
+        self.inner.lock().expect("notif lock").game_mode_active = active;
+    }
+
+    pub fn trim_memory_caches(&self) {
+        let mut g = self.inner.lock().expect("notif lock");
+        g.big_pic_cache.clear();
+        g.large_icon_cache.clear();
+        for item in &mut g.history {
+            item.big_picture_data_url = None;
+            item.large_icon_data_url = None;
+        }
+    }
+
+    pub fn send_test_toast(&self, style_override: Option<String>) {
+        let style = style_override
+            .unwrap_or_else(|| self.inner.lock().expect("notif lock").prefs.toast_privacy_style.clone());
+        let (title, body, silent) = match style.as_str() {
+            "private" => ("WhatsApp".to_string(), "New message".to_string(), false),
+            "concise" | "compact" => ("WhatsApp: Alex".to_string(), "Hey, are we still on for 7 PM?".to_string(), false),
+            "rich" | "full" => (
+                "Alex · Group Chat".to_string(),
+                "Hey, are we still on for 7 PM?\nShared 2 photos in the thread.".to_string(),
+                false,
+            ),
+            "whisper" => {
+                let mut g = self.inner.lock().expect("notif lock");
+                let seq = g.whisper_seq;
+                g.whisper_seq += 1;
+                g.whisper_pill = Some(WhisperPillDto {
+                    id: seq,
+                    app_name: "WhatsApp".to_string(),
+                    title: "Alex".to_string(),
+                    body: "Hey, still on for 7 PM?".to_string(),
+                    icon_data_url: None,
+                    width_px: g.prefs.toast_pill_width_px.clamp(200, 420),
+                    expires_unix_ms: chrono::Utc::now().timestamp_millis() + 4500,
+                });
+                return;
+            }
+            _ => ("WhatsApp: Alex".to_string(), "Test alert preview".to_string(), false),
+        };
+        self.platform.show_rich_toast(
+            RichToastPayload {
+                notif_key: format!("test_{}", chrono::Utc::now().timestamp_millis()),
+                tag: "bd_test".to_string(),
+                group: "bd_test".to_string(),
+                attribution: if style == "rich" || style == "full" { "WhatsApp · Messages".to_string() } else { String::new() },
+                title,
+                body,
+                silent,
+                is_phone_notification: false,
+                ..Default::default()
+            },
+            None,
+        );
     }
 
     pub fn update_prefs(&self, prefs: NotificationPrefs) {
@@ -566,6 +655,7 @@ impl NotificationsModule {
                         ringer_mode: 0,
                         pc_cpu_pct: cpu,
                         pc_ram_pct: ram,
+                        ..Default::default()
                     }),
                 );
             }
@@ -772,14 +862,27 @@ impl NotificationsModule {
                 );
 
             let dedupe_key = format!("{}|{}|{}", ev.key, ev.title, ev.text);
+            // Cross-key content dedupe kills WhatsApp/Telegram child+summary duplicate twins permanently!
+            let content_key = format!(
+                "{}|{}|{}",
+                ev.package_name.to_lowercase(),
+                ev.title.trim().to_lowercase(),
+                ev.text.trim().to_lowercase()
+            );
             let now = Instant::now();
             let recently_toasted = g
                 .toast_dedupe
                 .get(&dedupe_key)
-                .map(|t| now.duration_since(*t) < Duration::from_secs(4))
-                .unwrap_or(false);
+                .map(|t| now.duration_since(*t) < Duration::from_secs(12))
+                .unwrap_or(false)
+                || g.content_dedupe
+                    .get(&content_key)
+                    .map(|t| now.duration_since(*t) < Duration::from_secs(30))
+                    .unwrap_or(false);
 
             let fire_toast = g.prefs.win_toasts_enabled
+                && !g.game_mode_active
+                && !ev.is_group_summary
                 && (!g.prefs.dnd_enabled || is_priority)
                 && !is_muted_toast
                 && !recently_toasted
@@ -787,19 +890,32 @@ impl NotificationsModule {
 
             if fire_toast {
                 g.toast_dedupe.insert(dedupe_key, now);
-                if g.toast_dedupe.len() > 250 {
+                g.content_dedupe.insert(content_key, now);
+                if g.toast_dedupe.len() > 200 {
                     g.toast_dedupe
-                        .retain(|_, v| now.duration_since(*v) < Duration::from_secs(30));
+                        .retain(|_, v| now.duration_since(*v) < Duration::from_secs(60));
+                }
+                if g.content_dedupe.len() > 200 {
+                    g.content_dedupe
+                        .retain(|_, v| now.duration_since(*v) < Duration::from_secs(90));
                 }
 
-                let style = g.prefs.toast_privacy_style.as_str();
+                // Normalize legacy mode names -> 4 strict mutually exclusive Style Modes
+                let raw_style = g.prefs.toast_privacy_style.as_str();
+                let style = match raw_style {
+                    "full" | "rich" => "rich",
+                    "balanced" => "balanced",
+                    "discreet" | "private" => "private",
+                    "whisper" => "whisper",
+                    _ => "concise",
+                };
                 let app_label = if ev.app_name.is_empty() {
                     &ev.package_name
                 } else {
                     &ev.app_name
                 };
-                // Keep attribution OFF by default so Windows replicates the short Android alert cleanly
-                let attribution = if g.prefs.toast_show_attribution && style == "full" {
+                // Attribution only in Rich mode
+                let attribution = if style == "rich" && g.prefs.toast_show_attribution {
                     if is_system {
                         if ev.channel_name.is_empty() {
                             app_label.to_string()
@@ -821,7 +937,7 @@ impl NotificationsModule {
                     ev.title.clone()
                 };
                 let raw_body = if !ev.message_lines.is_empty() {
-                    if style == "full" {
+                    if style == "rich" {
                         ev.message_lines.iter().rev().take(2).rev().cloned().collect::<Vec<_>>().join("\n")
                     } else {
                         ev.message_lines.last().cloned().unwrap_or_default()
@@ -832,9 +948,9 @@ impl NotificationsModule {
                     ev.text.clone()
                 };
 
-                let hide_content = g.prefs.privacy_hide_body_in_toasts && !is_priority;
+                let hide_content = (g.prefs.privacy_hide_body_in_toasts || g.auto_privacy_app.is_some()) && !is_priority;
                 let (title, body) = match style {
-                    "discreet" => (app_label.to_string(), "New alert".to_string()),
+                    "private" => (app_label.to_string(), "New notification".to_string()),
                     "whisper" => {
                         let w_title = if hide_content {
                             app_label.to_string()
@@ -862,40 +978,47 @@ impl NotificationsModule {
                             width_px: g.prefs.toast_pill_width_px.clamp(200, 420),
                             expires_unix_ms: chrono::Utc::now().timestamp_millis() + timeout_ms,
                         });
-                        // Whisper uses the compact in-app/corner pill instead of a wide WinRT banner
                         return;
                     }
-                    "compact" => {
+                    "concise" => {
                         let t = if raw_title == *app_label {
-                            truncate_chars(&raw_title, 44)
+                            truncate_chars(&raw_title, 40)
                         } else {
-                            truncate_chars(&format!("{app_label}: {raw_title}"), 54)
+                            truncate_chars(&format!("{app_label} · {raw_title}"), 50)
                         };
                         let b = if hide_content {
                             "Hidden".to_string()
                         } else {
-                            truncate_chars(&raw_body, 78)
+                            truncate_chars(raw_body.lines().next().unwrap_or(""), 68)
                         };
                         (t, b)
                     }
-                    _ => (
-                        truncate_chars(&raw_title, 70),
+                    "balanced" => (
+                        truncate_chars(&raw_title, 64),
                         if hide_content {
                             "Content hidden".to_string()
                         } else {
-                            truncate_chars(&raw_body, 140)
+                            truncate_chars(&raw_body, 120)
+                        },
+                    ),
+                    _ => (
+                        truncate_chars(&raw_title, 76),
+                        if hide_content {
+                            "Content hidden".to_string()
+                        } else {
+                            truncate_chars(&raw_body, 180)
                         },
                     ),
                 };
 
-                let progress_value = if style == "discreet" {
+                let progress_value = if style == "private" || style == "concise" {
                     None
                 } else if ev.progress_max > 0 {
                     Some(ev.progress_current as f32 / ev.progress_max as f32)
                 } else {
                     None
                 };
-                let toast_actions = if !g.prefs.toast_show_actions || style == "discreet" {
+                let toast_actions = if !g.prefs.toast_show_actions || style == "private" || style == "concise" {
                     Vec::new()
                 } else if g.prefs.inline_reply_in_toasts {
                     ev.actions
@@ -920,6 +1043,17 @@ impl NotificationsModule {
                         .collect()
                 };
 
+                // Guaranteed icon fallback chain: app icon file -> large icon -> None (never drop icon in concise!)
+                let logo_choice = if g.prefs.toast_show_source_icon {
+                    if style == "concise" || style == "private" {
+                        app_icon_path.or(large_icon_path)
+                    } else {
+                        large_icon_path.or(app_icon_path)
+                    }
+                } else {
+                    None
+                };
+
                 Some(RichToastPayload {
                     notif_key: ev.key.clone(),
                     tag: toast_tag(&ev.key),
@@ -927,14 +1061,9 @@ impl NotificationsModule {
                     attribution,
                     title,
                     body,
-                    // Source app icon only — never show big BridgerDroid logo on phone notifications
-                    app_logo_path: if g.prefs.toast_show_source_icon && style != "discreet" {
-                        large_icon_path.or(app_icon_path)
-                    } else {
-                        None
-                    },
-                    hero_image_path: if g.prefs.show_images_in_toasts
-                        && style == "full"
+                    app_logo_path: logo_choice,
+                    hero_image_path: if style == "rich"
+                        && g.prefs.show_images_in_toasts
                         && !hide_content
                     {
                         big_pic_path
@@ -1060,6 +1189,8 @@ impl NotificationsModule {
         };
         let alert = {
             let mut g = self.inner.lock().expect("notif lock");
+            let prev_seed = g.telemetry.as_ref().map(|x| x.wallpaper_seed_hex.clone()).unwrap_or_default();
+            let seed = if t.wallpaper_seed_hex.is_empty() { prev_seed } else { t.wallpaper_seed_hex.clone() };
             g.telemetry = Some(PhoneTelemetryDto {
                 battery_pct: t.battery_pct,
                 is_charging: t.is_charging,
@@ -1068,17 +1199,40 @@ impl NotificationsModule {
                 storage_free_bytes: t.storage_free_bytes,
                 storage_total_bytes: t.storage_total_bytes,
                 ringer_mode: ringer.to_string(),
+                wallpaper_seed_hex: seed,
+                battery_temp_c: t.battery_temp_c,
                 updated_unix: chrono::Utc::now().timestamp(),
             });
-            if !g.prefs.battery_alerts_enabled {
+            let now_unix = chrono::Utc::now().timestamp();
+            if !g.prefs.battery_alerts_enabled || g.game_mode_active {
                 None
+            } else if t.battery_temp_c >= g.battery_overheat_c
+                && g.battery_overheat_c > 30.0
+                && now_unix - g.last_overheat_alert_unix > 600
+            {
+                g.last_overheat_alert_unix = now_unix;
+                Some((
+                    "Phone Overheating Warning",
+                    format!("Battery temperature reached {:.1}°C — unplug or pause streaming.", t.battery_temp_c),
+                ))
+            } else if g.battery_limit_pct > 0
+                && t.is_charging
+                && t.battery_pct >= g.battery_limit_pct
+                && g.last_battery_alert_pct != Some(g.battery_limit_pct)
+            {
+                let lim = g.battery_limit_pct;
+                g.last_battery_alert_pct = Some(lim);
+                Some((
+                    "Battery Guardian Limit Reached",
+                    format!("Phone reached {}% charge — unplug to preserve battery health.", t.battery_pct),
+                ))
             } else if t.is_charging && t.battery_pct >= 100 && g.last_battery_alert_pct != Some(100) {
                 g.last_battery_alert_pct = Some(100);
-                Some(("Phone Battery Full", "Your phone reached 100% charge."))
+                Some(("Phone Battery Full", "Your phone reached 100% charge.".to_string()))
             } else if !t.is_charging && t.battery_pct <= 15 && g.last_battery_alert_pct != Some(15) {
                 g.last_battery_alert_pct = Some(15);
-                Some(("Phone Battery Low", "Your phone battery is at 15% or lower."))
-            } else if t.battery_pct > 20 && t.battery_pct < 95 {
+                Some(("Phone Battery Low", "Your phone battery is at 15% or lower.".to_string()))
+            } else if t.battery_pct > 20 && t.battery_pct < g.battery_limit_pct.saturating_sub(5).max(75) {
                 g.last_battery_alert_pct = None;
                 None
             } else {
@@ -1086,12 +1240,15 @@ impl NotificationsModule {
             }
         };
         if let Some((title, body)) = alert {
-            self.platform.show_native_toast(title, body);
+            self.platform.show_native_toast(title, &body);
         }
     }
 }
 
-fn push_history(history: &mut VecDeque<NotificationRecordDto>, rec: NotificationRecordDto) {
+fn push_history(history: &mut VecDeque<NotificationRecordDto>, mut rec: NotificationRecordDto) {
+    // Strip heavy base64 images from history to keep idle Rust heap RAM tiny (<45 MB target!)
+    rec.big_picture_data_url = None;
+    rec.large_icon_data_url = None;
     history.retain(|h| h.key != rec.key);
     if history.len() >= MAX_HISTORY {
         history.pop_back();

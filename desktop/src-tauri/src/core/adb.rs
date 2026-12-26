@@ -109,6 +109,106 @@ impl AdbManager {
         }
     }
 
+    pub fn install_apk(&self, serial: Option<&str>, apk_path: &str) -> Result<String, String> {
+        let adb = self
+            .adb_path
+            .as_ref()
+            .ok_or_else(|| "adb binary not found on PC".to_string())?;
+        let p = PathBuf::from(apk_path);
+        if !p.exists() {
+            return Err(format!("APK file not found: {apk_path}"));
+        }
+        let target_serial = self.first_serial(serial)?;
+        let mut cmd = Command::new(adb);
+        cmd.args(["-s", &target_serial, "install", "-r", apk_path]);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd.output().map_err(|e| format!("adb install failed: {e}"))?;
+        let combined = format!(
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout).trim(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )
+        .trim()
+        .to_string();
+        if out.status.success() && combined.contains("Success") {
+            self.diag.info("APK", format!("Sideloaded {apk_path} onto {target_serial}"));
+            Ok(format!("Installed {}", p.file_name().unwrap_or_default().to_string_lossy()))
+        } else {
+            Err(format!("APK install failed: {combined}"))
+        }
+    }
+
+    pub fn list_user_packages(&self, serial: Option<&str>) -> Result<Vec<String>, String> {
+        let adb = self
+            .adb_path
+            .as_ref()
+            .ok_or_else(|| "adb binary not found on PC".to_string())?;
+        let target_serial = self.first_serial(serial)?;
+        let mut cmd = Command::new(adb);
+        cmd.args(["-s", &target_serial, "shell", "pm", "list", "packages", "-3"]);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd.output().map_err(|e| format!("pm list packages failed: {e}"))?;
+        if !out.status.success() {
+            return Err("Could not list installed apps via ADB".to_string());
+        }
+        let mut pkgs: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("package:").map(|s| s.to_string()))
+            .collect();
+        pkgs.sort();
+        Ok(pkgs)
+    }
+
+    pub fn pull_app_apk(&self, serial: Option<&str>, package: &str, dest_dir: &PathBuf) -> Result<String, String> {
+        let adb = self
+            .adb_path
+            .as_ref()
+            .ok_or_else(|| "adb binary not found on PC".to_string())?;
+        let target_serial = self.first_serial(serial)?;
+        let mut path_cmd = Command::new(adb);
+        path_cmd.args(["-s", &target_serial, "shell", "pm", "path", package]);
+        #[cfg(windows)]
+        path_cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = path_cmd.output().map_err(|e| format!("pm path failed: {e}"))?;
+        let remote_apk = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("package:"))
+            .map(|s| s.to_string())
+            .ok_or_else(|| format!("No APK path returned for {package}"))?;
+
+        let _ = std::fs::create_dir_all(dest_dir);
+        let safe_pkg: String = package.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_').collect();
+        let dest_file = dest_dir.join(format!("{safe_pkg}.apk"));
+        let mut pull_cmd = Command::new(adb);
+        pull_cmd.args(["-s", &target_serial, "pull", &remote_apk, &dest_file.to_string_lossy()]);
+        #[cfg(windows)]
+        pull_cmd.creation_flags(CREATE_NO_WINDOW);
+        let p_out = pull_cmd.output().map_err(|e| format!("adb pull failed: {e}"))?;
+        if p_out.status.success() && dest_file.exists() {
+            let dest_str = dest_file.to_string_lossy().to_string();
+            self.diag.info("APK", format!("Backed up {package} -> {dest_str}"));
+            Ok(dest_str)
+        } else {
+            Err(format!("APK backup failed: {}", String::from_utf8_lossy(&p_out.stderr)))
+        }
+    }
+
+    fn first_serial(&self, serial: Option<&str>) -> Result<String, String> {
+        match serial {
+            Some(s) if !s.trim().is_empty() => Ok(s.trim().to_string()),
+            _ => self
+                .devices
+                .lock()
+                .expect("adb devices lock")
+                .iter()
+                .find(|d| d.state == "device")
+                .map(|d| d.serial.clone())
+                .ok_or_else(|| "No authorized ADB device connected".to_string()),
+        }
+    }
+
     pub fn probe_and_setup_tunnels(&self, port: u16) -> Vec<AdbDevice> {
         let Some(adb) = &self.adb_path else {
             return Vec::new();

@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">BridgerDroid</string>
+    <string name="a11y_clipboard_label">BridgerDroid Auto-Clipboard</string>
+    <string name="a11y_clipboard_desc">Optional fallback that detects when you tap Copy on Android so clipboard items sync to your PC automatically without ADB.</string>
 </resources>

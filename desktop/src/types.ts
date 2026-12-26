@@ -81,8 +81,20 @@ export interface AppSettings {
   auto_lock_delay_sec: number;
   multi_control_enabled: boolean;
   multi_control_edge_handoff: boolean;
+  multi_control_edge_side: string;
   mic_noise_suppress: boolean;
+  mic_route_target: string;
   pc_audio_relay_enabled: boolean;
+  auto_privacy_shield: boolean;
+  privacy_shield_apps: string[];
+  wallpaper_accent_sync: boolean;
+  game_mode_auto: boolean;
+  battery_limit_alert_pct: number;
+  battery_overheat_alert_c: number;
+  watched_folder: string;
+  reverse_screenshot_enabled: boolean;
+  paste_stack_enabled: boolean;
+  magnetic_drop_enabled: boolean;
   auto_update_check: boolean;
   termux_hooks_enabled: boolean;
   modules: Record<string, boolean>;
@@ -93,6 +105,8 @@ export interface UpdateCheckResult {
   latest_version: string;
   update_available: boolean;
   release_url: string;
+  installer_url: string | null;
+  checksums_url: string | null;
   notes: string;
   error: string | null;
 }
@@ -116,6 +130,7 @@ export interface DashboardSnapshot {
   host_mac_address: string;
   app_version: string;
   multi_control_active: boolean;
+  game_mode_active: boolean;
   auto_lock_countdown_sec: number | null;
   settings: AppSettings;
 }
@@ -324,6 +339,8 @@ export interface PhoneTelemetryDto {
   storage_free_bytes: number;
   storage_total_bytes: number;
   ringer_mode: string;
+  wallpaper_seed_hex: string;
+  battery_temp_c: number;
   updated_unix: number;
 }
 
@@ -354,6 +371,7 @@ export interface CommsSnapshotDto {
   telemetry: PhoneTelemetryDto | null;
   pc_media: MediaSnapshot;
   whisper_pill: WhisperPillDto | null;
+  auto_privacy_app: string | null;
 }
 
 // Phase 5: Dock, Audio Mixer, Mirror, Cam
@@ -408,6 +426,7 @@ export interface AudioMixerSnapshot {
   master_muted: boolean;
   sessions: AudioSessionDto[];
   outputs: AudioEndpointDto[];
+  inputs: AudioEndpointDto[];
 }
 
 export interface StreamFrameDto {
@@ -428,7 +447,10 @@ export interface MicStatusDto {
   last_packet_unix: number;
   monitor_enabled: boolean;
   noise_suppress: boolean;
+  route_target: string;
   virtual_cable_name: string | null;
+  virtual_mic_input_name: string | null;
+  waveout_devices: string[];
 }
 
 export interface AudioRelayStatusDto {
@@ -440,12 +462,14 @@ export interface AudioRelayStatusDto {
 export interface VcamStatusDto {
   dll_built: boolean;
   dll_registered: boolean;
+  session_active: boolean;
   active: boolean;
   frames_written: number;
   width: number;
   height: number;
   dll_path: string;
   status_msg: string;
+  session_error: string | null;
 }
 
 export interface PeripheralsSnapshotDto {

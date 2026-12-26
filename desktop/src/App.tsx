@@ -2,17 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Activity,
-  BatteryCharging,
   Bell,
+  Camera,
   Check,
   ClipboardCopy,
   HeartPulse,
   Image as ImageIcon,
-  Keyboard,
+  Layers,
   Laptop,
-  Link2,
   Mail,
-  Mic,
   Minus,
   MonitorSmartphone,
   Palette,
@@ -20,28 +18,27 @@ import {
   Pin,
   QrCode,
   RefreshCw,
+  Search,
   Send,
   Settings as SettingsIcon,
   Share2,
+  Shield,
   Sliders,
   Smartphone,
   Square,
   Trash2,
   Undo2,
   Usb,
-  Volume2,
   Wifi,
   X,
-  Zap,
 } from "lucide-react";
 import { applyMaterialYouTheme, ACCENT_PRESETS } from "./theme";
-import {
-  DockAudioTab,
-  GalleryTab,
-  MirrorInputsTab,
-  ShareDropFilesTab,
-} from "./components/SecondaryTabs";
-import { NotificationsTab } from "./components/NotificationsTab";
+import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
+import { NotificationsView } from "./components/NotificationsView";
+import { CallsSmsView } from "./components/CallsSmsView";
+import { MirrorPeripheralsView } from "./components/MirrorPeripheralsView";
+import { DockAudioView, FilesShareDropView, GalleryView } from "./components/SecondaryViews";
+import { detectClipChips } from "./utils/smartClip";
 import type {
   AppSettings,
   ClipboardHistoryItem,
@@ -49,12 +46,14 @@ import type {
   DashboardSnapshot,
   LogEntry,
   PairingPayloadInfo,
+  PeripheralsSnapshotDto,
   UpdateCheckResult,
 } from "./types";
 
 type NavTab =
-  | "connect"
+  | "home"
   | "notifications"
+  | "calls"
   | "clipboard"
   | "gallery"
   | "files"
@@ -63,638 +62,669 @@ type NavTab =
   | "health"
   | "settings";
 
-function BridgerDroidLogo({ size = 32 }: { size?: number }) {
+function BridgerDroidLogo({ size = 28 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 100 100" fill="none">
-      <rect x="0" y="0" width="100" height="100" rx="24" fill="#121420" />
-      <path
-        d="M 21 76 A 29 32 0 0 1 79 76"
-        stroke="#727CF5"
-        strokeWidth="13"
-        strokeLinecap="round"
-      />
-      <path
-        d="M 21 48 A 21 21 0 1 1 36 67"
-        stroke="#121420"
-        strokeWidth="20"
-        strokeLinecap="round"
-      />
-      <path
-        d="M 21 48 A 21 21 0 1 1 36 67"
-        stroke="#FFFFFF"
-        strokeWidth="13"
-        strokeLinecap="round"
-      />
+      <rect width="100" height="100" rx="24" fill="#121420" />
+      <path d="M 21 76 A 29 32 0 0 1 79 76" stroke="#727CF5" strokeWidth="13" strokeLinecap="round" />
+      <path d="M 21 48 A 21 21 0 1 1 36 67" stroke="#121420" strokeWidth="20" strokeLinecap="round" />
+      <path d="M 21 48 A 21 21 0 1 1 36 67" stroke="#FFFFFF" strokeWidth="13" strokeLinecap="round" />
     </svg>
   );
 }
 
 const TAB_META: Record<NavTab, { title: string; subtitle: string }> = {
-  connect: {
-    title: "Home",
-    subtitle: "USB + LAN pairing, Wake-on-LAN MAC & quick shortcuts",
-  },
-  notifications: {
-    title: "Notifications",
-    subtitle: "Android & System alerts, discreet popup styles & per-app toggles",
-  },
-  clipboard: {
-    title: "Clipboard & OTP",
-    subtitle: "Two-way auto sync, custom retention & Ctrl+Shift+V auto-type",
-  },
-  gallery: {
-    title: "Gallery",
-    subtitle: "MediaStore photos & videos — 100% uncompressed originals",
-  },
-  files: {
-    title: "ShareDrop & Files",
-    subtitle: "Zero-install LAN portal & download folder picker",
-  },
-  dock: {
-    title: "PC Dock & Audio",
-    subtitle: "Decks (.bdeck), Core Audio mixer, RNNoise Mic, AudioRelay & Termux",
-  },
-  mirror: {
-    title: "Multi Control & Cam",
-    subtitle: "PC keyboard/mouse to phone, virtual camera & tab handoff",
-  },
-  health: {
-    title: "Health & Logs",
-    subtitle: "Firewall check, USB ADB booster & live logs",
-  },
-  settings: {
-    title: "Settings",
-    subtitle: "Appearance, background, auto-lock, updates & credits",
-  },
+  home: { title: "Home", subtitle: "Live link telemetry, ongoing events, readiness & pairing" },
+  notifications: { title: "Notifications", subtitle: "Single-alert mirroring, strict style modes & rules drawer" },
+  calls: { title: "Calls & SMS", subtitle: "Incoming calls, SMS composer, ringer & Find My Phone" },
+  clipboard: { title: "Clipboard & OTP", subtitle: "Zero-button two-way sync, smart chips & Paste Stack" },
+  gallery: { title: "Gallery", subtitle: "MediaStore photos & videos — 100% uncompressed originals" },
+  files: { title: "Files & ShareDrop", subtitle: "LAN QR portal, folder watcher & APK sideloader" },
+  dock: { title: "PC Dock & Audio", subtitle: "Workspace scenes, Core Audio mixer, .bdeck & Termux" },
+  mirror: { title: "Mirror & Cam", subtitle: "H.264 mirroring, Virtual Camera, RNNoise Mic & Multi Control" },
+  health: { title: "Health & Logs", subtitle: "Firewall, ADB permission booster, ping & live diagnostics" },
+  settings: { title: "Settings", subtitle: "Material You wallpaper sync, Game Mode, Battery Guardian & updates" },
 };
 
-function formatRetentionLabel(sec: number): string {
-  if (sec <= 0) return "Never";
-  if (sec < 120) return `${sec}s`;
-  if (sec < 3600) return `${Math.round(sec / 60)} min`;
-  if (sec < 86400) return `${Math.round(sec / 3600)} hr`;
-  return `${Math.round(sec / 86400)} d`;
-}
-
-export function App() {
-  const [tab, setTab] = useState<NavTab>("connect");
-  const [snap, setSnap] = useState<DashboardSnapshot | null>(null);
-  const [commsMini, setCommsMini] = useState<CommsSnapshotDto | null>(null);
+export default function App() {
+  const [tab, setTab] = useState<NavTab>("home");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [dash, setDash] = useState<DashboardSnapshot | null>(null);
+  const [comms, setComms] = useState<CommsSnapshotDto | null>(null);
+  const [periph, setPeriph] = useState<PeripheralsSnapshotDto | null>(null);
   const [pairing, setPairing] = useState<PairingPayloadInfo | null>(null);
-  const [logs, setLogs] = useState<LogEntry[]>([]);
   const [clipHistory, setClipHistory] = useState<ClipboardHistoryItem[]>([]);
-  const [banner, setBanner] = useState<{ kind: "info" | "warn" | "err"; text: string } | null>(null);
-  const [undoToast, setUndoToast] = useState<{ text: string; undo: () => void } | null>(null);
-  const undoTimerRef = useRef<number | null>(null);
-
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [clipDraft, setClipDraft] = useState("");
+  const [clipSensitive, setClipSensitive] = useState(false);
   const [manualIp, setManualIp] = useState("");
   const [manualPort, setManualPort] = useState("53317");
   const [manualPin, setManualPin] = useState("");
-  const [importJson, setImportJson] = useState("");
-
-  const [clipSearch, setClipSearch] = useState("");
-  const [draftClipText, setDraftClipText] = useState("");
-  const [draftSensitive, setDraftSensitive] = useState(false);
-  const [customRetentionMin, setCustomRetentionMin] = useState("60");
-  const [customSensSec, setCustomSensSec] = useState("60");
-  const [boostReport, setBoostReport] = useState<string[] | null>(null);
+  const [showPairCard, setShowPairCard] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [banner, setBanner] = useState<{ kind: "info" | "warn" | "err"; text: string } | null>(null);
+  const [undoToast, setUndoToast] = useState<{ text: string; undo: () => void } | null>(null);
+  const autoUpdateRan = useRef(false);
 
   const notify = useCallback((kind: "info" | "warn" | "err", text: string) => {
     setBanner({ kind, text });
+    window.setTimeout(() => setBanner((b) => (b?.text === text ? null : b)), 4200);
   }, []);
-
-  const runUpdateCheck = useCallback(async (silent = false) => {
-    setCheckingUpdate(true);
-    try {
-      const res = await invoke<UpdateCheckResult>("check_for_updates");
-      setUpdateInfo(res);
-      if (!silent) {
-        if (res.error) notify("warn", `Update check failed: ${res.error}`);
-        else if (res.update_available) notify("info", `BridgerDroid v${res.latest_version} is available!`);
-        else notify("info", `You are up to date (v${res.current_version}).`);
-      }
-    } catch (err) {
-      if (!silent) notify("warn", String(err));
-    } finally {
-      setCheckingUpdate(false);
-    }
-  }, [notify]);
-
-  useEffect(() => {
-    if (snap?.settings.auto_update_check) {
-      runUpdateCheck(true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [snap?.settings.auto_update_check]);
 
   const notifyUndo = useCallback((text: string, undo: () => void) => {
-    if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
     setUndoToast({ text, undo });
-    undoTimerRef.current = window.setTimeout(() => setUndoToast(null), 8000);
+    window.setTimeout(() => setUndoToast((u) => (u?.text === text ? null : u)), 5200);
   }, []);
+
+  const refreshCore = useCallback(() => {
+    invoke<DashboardSnapshot>("get_dashboard_snapshot").then(setDash).catch(() => {});
+    invoke<CommsSnapshotDto>("get_comms_snapshot").then(setComms).catch(() => {});
+  }, []);
+
+  const refreshExtra = useCallback(() => {
+    if (tab === "clipboard") {
+      invoke<ClipboardHistoryItem[]>("get_clipboard_history").then(setClipHistory).catch(() => {});
+    } else if (tab === "health") {
+      invoke<LogEntry[]>("get_diagnostics_logs").then(setLogs).catch(() => {});
+    } else if (tab === "home" || paletteOpen) {
+      invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot").then(setPeriph).catch(() => {});
+    }
+  }, [tab, paletteOpen]);
 
   useEffect(() => {
-    return () => {
-      if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
-    };
-  }, []);
-
-  const refresh = useCallback(async () => {
-    try {
-      const data = await invoke<DashboardSnapshot>("get_dashboard_snapshot");
-      setSnap(data);
-    } catch (err) {
-      setBanner({ kind: "err", text: `Status fetch failed: ${String(err)}` });
-    }
-  }, []);
-
-  const refreshLogs = useCallback(async () => {
-    try {
-      setLogs(await invoke<LogEntry[]>("get_diagnostics_logs"));
-    } catch {
-      // ignore transient error
-    }
-  }, []);
-
-  const refreshClipboard = useCallback(async () => {
-    try {
-      setClipHistory(await invoke<ClipboardHistoryItem[]>("get_clipboard_history"));
-    } catch {
-      // ignore transient error
-    }
-  }, []);
-
-  const refreshQr = useCallback(async () => {
-    try {
-      setPairing(await invoke<PairingPayloadInfo>("generate_pairing_qr"));
-    } catch (err) {
-      setBanner({ kind: "err", text: `QR generation failed: ${String(err)}` });
-    }
-  }, []);
-
-  useEffect(() => {
-    refreshQr();
-  }, [refreshQr]);
-
-  useEffect(() => {
-    refresh();
-    refreshLogs();
-    refreshClipboard();
-    invoke<CommsSnapshotDto>("get_comms_snapshot").then(setCommsMini).catch(() => {});
-    const timer = window.setInterval(() => {
-      refresh();
-      invoke<CommsSnapshotDto>("get_comms_snapshot").then(setCommsMini).catch(() => {});
-      if (tab === "health") refreshLogs();
-      if (tab === "clipboard") refreshClipboard();
+    refreshCore();
+    refreshExtra();
+    const id = window.setInterval(() => {
+      refreshCore();
+      refreshExtra();
     }, 1800);
-    return () => window.clearInterval(timer);
-  }, [refresh, refreshLogs, refreshClipboard, tab]);
+    return () => window.clearInterval(id);
+  }, [refreshCore, refreshExtra]);
+
+  // Global Ctrl+K Command Palette shortcut
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Material You theme + optional Phone Wallpaper Seed Sync + AMOLED Pure Black
+  useEffect(() => {
+    if (!dash) return;
+    const pref = dash.settings.theme;
+    const isDark =
+      pref === "amoled" ||
+      pref === "dark" ||
+      (pref === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const mode = pref === "amoled" ? "amoled" : isDark ? "dark" : "light";
+    const phoneSeed = comms?.telemetry?.wallpaper_seed_hex;
+    const seed =
+      dash.settings.wallpaper_accent_sync && phoneSeed && /^#[0-9a-fA-F]{6}$/.test(phoneSeed)
+        ? phoneSeed
+        : dash.settings.accent_seed === "system"
+        ? dash.system_accent_hex || "#727CF5"
+        : dash.settings.accent_seed;
+    applyMaterialYouTheme(seed, mode);
+  }, [dash?.settings.theme, dash?.settings.accent_seed, dash?.settings.wallpaper_accent_sync, dash?.system_accent_hex, comms?.telemetry?.wallpaper_seed_hex]);
 
   useEffect(() => {
-    const theme = snap?.settings.theme ?? "system";
-    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-    const isDark = theme === "system" ? prefersDark : theme === "dark";
-    const seedPref = snap?.settings.accent_seed ?? "system";
-    const seedHex = seedPref === "system" ? snap?.system_accent_hex ?? "#727CF5" : seedPref;
-    applyMaterialYouTheme(seedHex, isDark);
-  }, [snap?.settings.theme, snap?.settings.accent_seed, snap?.system_accent_hex]);
+    if (!dash || autoUpdateRan.current || !dash.settings.auto_update_check) return;
+    autoUpdateRan.current = true;
+    invoke<UpdateCheckResult>("check_for_updates")
+      .then((res) => {
+        if (res.update_available) setUpdateInfo(res);
+      })
+      .catch(() => {});
+  }, [dash]);
 
-  const filteredClips = useMemo(() => {
-    if (!clipSearch.trim()) return clipHistory;
-    const q = clipSearch.toLowerCase();
-    return clipHistory.filter((c) => c.text.toLowerCase().includes(q));
-  }, [clipHistory, clipSearch]);
+  const saveSettings = useCallback(
+    (patch: Partial<AppSettings>) => {
+      if (!dash) return;
+      const next = { ...dash.settings, ...patch };
+      invoke("update_settings", { next })
+        .then(() => {
+          refreshCore();
+          notify("info", "Settings saved");
+        })
+        .catch((e) => notify("err", String(e)));
+    },
+    [dash, notify, refreshCore]
+  );
 
-  const saveSettings = async (next: AppSettings) => {
-    try {
-      await invoke("update_settings", { next });
-      notify("info", "Preferences saved.");
-      refresh();
-    } catch (err) {
-      notify("err", String(err));
+  const toggleMultiControl = useCallback(() => {
+    invoke<boolean>("toggle_multi_control", { enabled: null })
+      .then((active) => {
+        refreshCore();
+        notify("info", active ? "Multi Control ACTIVE (Ctrl+Alt+P to exit)" : "Multi Control OFF");
+      })
+      .catch((e) => notify("warn", String(e)));
+  }, [notify, refreshCore]);
+
+  const paletteActions = useMemo<PaletteAction[]>(() => {
+    const base: PaletteAction[] = (Object.keys(TAB_META) as NavTab[]).map((id) => ({
+      id: `nav_${id}`,
+      label: `Go to ${TAB_META[id].title}`,
+      category: "Navigation",
+      run: () => setTab(id),
+    }));
+    base.push(
+      {
+        id: "act_ring",
+        label: "Ring My Phone (override silent)",
+        category: "Action",
+        run: () =>
+          invoke("find_phone", { ringStart: true, ringerMode: null })
+            .then(() => notify("info", "Ringing phone…"))
+            .catch((e) => notify("warn", String(e))),
+      },
+      {
+        id: "act_shot",
+        label: "Capture PC Screenshot → Phone",
+        category: "Action",
+        hint: "Ctrl+Alt+S",
+        run: () =>
+          invoke("capture_and_send_screenshot")
+            .then(() => notify("info", "Sent screenshot to phone"))
+            .catch((e) => notify("warn", String(e))),
+      },
+      {
+        id: "act_paste_stack",
+        label: "Paste Stack Next Item",
+        category: "Clipboard",
+        hint: "Ctrl+Alt+V",
+        run: () =>
+          invoke("paste_stack_next")
+            .then(() => notify("info", "Typed next Paste Stack item"))
+            .catch((e) => notify("warn", String(e))),
+      },
+      {
+        id: "act_test_toast",
+        label: "Send Live Test Notification Toast",
+        category: "Notifications",
+        run: () => invoke("send_test_notification", { style: null }),
+      },
+      {
+        id: "act_mc",
+        label: "Toggle Multi Control (PC → Phone)",
+        category: "Peripherals",
+        hint: "Ctrl+Alt+P",
+        run: toggleMultiControl,
+      },
+      {
+        id: "act_lock",
+        label: "Lock PC",
+        category: "Power",
+        run: () => invoke("execute_power_action", { action: "lock", commandId: null }),
+      },
+      {
+        id: "act_mon",
+        label: "Turn Off Monitor",
+        category: "Power",
+        run: () => invoke("execute_power_action", { action: "monitor_off", commandId: null }),
+      },
+      {
+        id: "act_sd",
+        label: "Start Zero-Install ShareDrop Portal",
+        category: "Files",
+        run: () => {
+          invoke("start_sharedrop", { port: 53318 });
+          setTab("files");
+        },
+      }
+    );
+    for (const ep of periph?.mixer.outputs ?? []) {
+      base.push({
+        id: `out_${ep.endpoint_id}`,
+        label: `Audio Output → ${ep.name}`,
+        category: "Audio",
+        run: () =>
+          invoke("set_audio_volume", {
+            targetId: ep.endpoint_id,
+            volume: null,
+            muted: null,
+            setDefaultOutput: true,
+          }).then(() => notify("info", `Switched output to ${ep.name}`)),
+      });
     }
-  };
+    return base;
+  }, [notify, periph?.mixer.outputs, toggleMultiControl]);
 
-  const handlePing = async () => {
-    try {
-      const rtt = await invoke<number>("test_connection_ping");
-      notify("info", `Ping succeeded: ${rtt} ms round-trip`);
-      refresh();
-    } catch (err) {
-      notify("warn", String(err));
-    }
-  };
+  const connected = dash?.connection.connected ?? false;
+  const isUsb = dash?.connection.transport.toUpperCase().includes("USB") ?? false;
+  const rtt = dash?.connection.rtt_ms;
+  const tel = comms?.telemetry;
+  const ongoingEvents = useMemo(
+    () => (comms?.notifications ?? []).filter((n) => n.is_ongoing).slice(0, 4),
+    [comms?.notifications]
+  );
 
-  const handleBoostAdb = async () => {
-    try {
-      const res = await invoke<string[]>("boost_android_permissions", { serial: null });
-      setBoostReport(res);
-      notify("info", "ADB Permission Booster completed!");
-    } catch (err) {
-      notify("warn", String(err));
-    }
-  };
-
-  const conn = snap?.connection;
-  const otp = snap?.latest_otp;
-  const notifCount = commsMini?.notifications.length ?? 0;
-  const tel = commsMini?.telemetry;
+  const navGroups: Array<{ label: string; items: Array<{ id: NavTab; text: string; icon: typeof Laptop; badge?: number }> }> = [
+    {
+      label: "Core",
+      items: [
+        { id: "home", text: "Home", icon: Laptop },
+        { id: "notifications", text: "Notifications", icon: Bell, badge: comms?.notifications.length || undefined },
+        { id: "calls", text: "Calls & SMS", icon: PhoneCall },
+        { id: "clipboard", text: "Clipboard & OTP", icon: ClipboardCopy },
+      ],
+    },
+    {
+      label: "Studio",
+      items: [
+        { id: "gallery", text: "Gallery", icon: ImageIcon },
+        { id: "files", text: "Files & ShareDrop", icon: Share2 },
+        { id: "dock", text: "PC Dock & Audio", icon: Sliders },
+        { id: "mirror", text: "Mirror & Cam", icon: MonitorSmartphone },
+      ],
+    },
+    {
+      label: "System",
+      items: [
+        { id: "health", text: "Health & Logs", icon: HeartPulse },
+        { id: "settings", text: "Settings", icon: SettingsIcon },
+      ],
+    },
+  ];
 
   return (
     <div className="m3-scaffold">
+      {/* Unified Frameless Material 3 Titlebar */}
       <div className="m3-window-titlebar" data-tauri-drag-region>
-        <div className="m3-titlebar-left" data-tauri-drag-region>
+        <div className="m3-titlebar-left">
           <BridgerDroidLogo size={20} />
           <span>BridgerDroid</span>
-          <span className="m3-muted" style={{ fontSize: 11, fontWeight: 500 }}>
-            v{snap?.app_version ?? "2.0.0"}
+          <span className="m3-muted m3-num" style={{ fontWeight: 400, fontSize: 11 }}>
+            v{dash?.app_version || "3.0.0"}
           </span>
         </div>
         <div className="m3-titlebar-controls">
           <button
-            className="m3-win-btn"
-            title="Minimize"
-            onClick={() => invoke("window_minimize").catch(() => {})}
+            className="m3-assist-chip"
+            style={{ padding: "3px 10px", fontSize: 11.5, marginRight: 6 }}
+            onClick={() => setPaletteOpen(true)}
+            title="Command Palette (Ctrl+K)"
           >
+            <Search size={12} /> Search <span className="m3-kbd">Ctrl+K</span>
+          </button>
+          <button className="m3-win-btn" onClick={() => invoke("window_minimize")} title="Minimize">
             <Minus size={14} />
           </button>
-          <button
-            className="m3-win-btn"
-            title="Maximize / Restore"
-            onClick={() => invoke("window_toggle_maximize").catch(() => {})}
-          >
+          <button className="m3-win-btn" onClick={() => invoke("window_toggle_maximize")} title="Maximize">
             <Square size={11} />
           </button>
-          <button
-            className="m3-win-btn close"
-            title="Hide to tray (keeps running in background)"
-            onClick={() => invoke("window_close_to_tray").catch(() => {})}
-          >
+          <button className="m3-win-btn close" onClick={() => invoke("window_close_to_tray")} title="Hibernate to System Tray">
             <X size={14} />
           </button>
         </div>
       </div>
 
-      <aside className="m3-rail">
-        <div className="m3-brand" style={{ padding: "4px 6px 10px" }}>
-          <BridgerDroidLogo size={38} />
-          <div>
-            <div className="m3-brand-title" style={{ fontSize: 16 }}>
-              BridgerDroid
-            </div>
-            <div className="m3-muted" style={{ fontSize: 11 }}>
-              v{snap?.app_version ?? "2.0.0"} · Connected Core
-            </div>
+      {/* Navigation Rail (auto-collapses <820px) */}
+      <aside className="m3-rail" style={{ paddingTop: 10 }}>
+        {navGroups.map((group) => (
+          <div key={group.label}>
+            <div className="m3-rail-section">{group.label}</div>
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  className={`m3-rail-item ${tab === item.id ? "active" : ""}`}
+                  onClick={() => setTab(item.id)}
+                >
+                  <Icon size={17} />
+                  <span>{item.text}</span>
+                  {item.badge != null && <span className="m3-rail-badge m3-num">{item.badge}</span>}
+                </button>
+              );
+            })}
           </div>
-        </div>
-
-        <div className="m3-rail-section">Overview</div>
-        <button className={`m3-rail-item ${tab === "connect" ? "active" : ""}`} onClick={() => setTab("connect")}>
-          <Link2 size={17} /> <span>Home &amp; Pair</span>
-        </button>
-
-        <div className="m3-rail-section">Continuity</div>
-        <button className={`m3-rail-item ${tab === "notifications" ? "active" : ""}`} onClick={() => setTab("notifications")}>
-          <Bell size={17} /> <span>Notifications</span>
-          {notifCount > 0 && <span className="m3-rail-badge">{notifCount}</span>}
-        </button>
-        <button className={`m3-rail-item ${tab === "clipboard" ? "active" : ""}`} onClick={() => { setTab("clipboard"); refreshClipboard(); }}>
-          <ClipboardCopy size={17} /> <span>Clipboard &amp; OTP</span>
-        </button>
-        <button className={`m3-rail-item ${tab === "gallery" ? "active" : ""}`} onClick={() => setTab("gallery")}>
-          <ImageIcon size={17} /> <span>Phone Gallery</span>
-        </button>
-        <button className={`m3-rail-item ${tab === "files" ? "active" : ""}`} onClick={() => setTab("files")}>
-          <Share2 size={17} /> <span>ShareDrop &amp; Files</span>
-        </button>
-
-        <div className="m3-rail-section">Controls</div>
-        <button className={`m3-rail-item ${tab === "dock" ? "active" : ""}`} onClick={() => setTab("dock")}>
-          <Sliders size={17} /> <span>PC Dock &amp; Audio</span>
-        </button>
-        <button className={`m3-rail-item ${tab === "mirror" ? "active" : ""}`} onClick={() => setTab("mirror")}>
-          <MonitorSmartphone size={17} /> <span>Mirror &amp; Cam</span>
-        </button>
-
-        <div className="m3-rail-section">System</div>
-        <button className={`m3-rail-item ${tab === "health" ? "active" : ""}`} onClick={() => { setTab("health"); refreshLogs(); }}>
-          <HeartPulse size={17} /> <span>Health &amp; Logs</span>
-        </button>
-        <button className={`m3-rail-item ${tab === "settings" ? "active" : ""}`} onClick={() => setTab("settings")}>
-          <SettingsIcon size={17} /> <span>Settings</span>
-        </button>
+        ))}
 
         <div className="m3-rail-foot">
-          <strong>{snap?.device_name ?? "PC"}</strong>
-          <span className="m3-mono">Port {snap?.listen_port ?? 53317}</span>
-          <span>RAM: {snap ? `${snap.ram_mb.toFixed(1)} MB` : "--"}</span>
-          <span>Startup: {snap?.launch_on_startup_active ? "Tray Auto-Start" : "Manual"}</span>
+          <strong>{dash?.device_name || "Windows 11 PC"}</strong>
+          <span className="m3-num">
+            {dash?.connection.connected ? `${isUsb ? "USB ADB" : "Encrypted LAN"} · ${rtt ?? "—"} ms` : "Listening on USB & LAN"}
+          </span>
         </div>
       </aside>
 
-      <div className="m3-main-col">
+      {/* Main Content */}
+      <main className="m3-main-col">
         <header className="m3-topbar">
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontWeight: 650, fontSize: 17, letterSpacing: "-0.015em" }}>
-              {TAB_META[tab].title}
-            </div>
+          <div>
+            <div style={{ fontSize: 21, fontWeight: 700, letterSpacing: "-0.02em" }}>{TAB_META[tab].title}</div>
             <div className="m3-topbar-sub">{TAB_META[tab].subtitle}</div>
           </div>
-          <div className="m3-chips">
-            <button className="m3-assist-chip" onClick={() => refresh()}>
-              <Activity size={14} /> {snap ? `${snap.ram_mb.toFixed(1)} MB` : "--"}
-            </button>
+          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+            {dash?.game_mode_active && (
+              <span className="m3-mini-tag warn">Game Mode</span>
+            )}
+            {comms?.auto_privacy_app && (
+              <span className="m3-mini-tag warn">
+                <Shield size={11} /> Privacy Shield
+              </span>
+            )}
             <button
-              className={`m3-assist-chip ${conn?.connected ? "connected" : ""}`}
-              onClick={conn?.connected ? handlePing : refresh}
+              className={`m3-assist-chip ${connected ? (isUsb ? "connected" : "connected-lan") : ""}`}
+              onClick={() => setTab("home")}
             >
-              <span className={`m3-status-dot ${conn?.connected ? "" : "pulsing"}`} />
-              {conn?.connected
-                ? `${conn.peer_name} · ${conn.transport}${conn.rtt_ms !== null ? ` · ${conn.rtt_ms} ms` : ""}`
-                : "Always Ready (USB / LAN)"}
+              <span className="m3-status-dot" />
+              {connected
+                ? `${isUsb ? "USB" : "LAN"}${rtt != null ? ` · ${rtt} ms` : ""}`
+                : "Offline"}
             </button>
           </div>
         </header>
 
-        <main className="m3-scroll">
-          <div className="m3-container" key={tab}>
-            {snap?.auto_lock_countdown_sec !== null && snap?.auto_lock_countdown_sec !== undefined && (
-              <div className="m3-banner warn">
-                <span>
-                  Phone disconnected — Walk-Away Auto-Lock in <strong>{snap.auto_lock_countdown_sec}s</strong>
-                </span>
-                <button className="m3-btn tonal" onClick={() => invoke("cancel_auto_lock").then(refresh)}>
-                  Cancel Lock
-                </button>
+        <div className="m3-scroll">
+          <div className="m3-container">
+            {banner && (
+              <div className={`m3-banner ${banner.kind === "err" ? "err" : banner.kind === "warn" ? "warn" : ""}`}>
+                <span>{banner.text}</span>
+                <button className="m3-win-btn" onClick={() => setBanner(null)}><X size={14} /></button>
               </div>
             )}
+
             {updateInfo?.update_available && (
               <div className="m3-banner">
                 <span>
                   Update available: <strong>v{updateInfo.latest_version}</strong> (installed v{updateInfo.current_version})
                 </span>
-                <button
-                  className="m3-btn"
-                  style={{ padding: "6px 14px" }}
-                  onClick={() => invoke("open_external_url", { url: updateInfo.release_url })}
-                >
-                  Download
-                </button>
+                <div className="m3-chips">
+                  {updateInfo.installer_url && updateInfo.checksums_url && (
+                    <button
+                      className="m3-btn"
+                      onClick={() =>
+                        invoke<string>("download_and_install_update", {
+                          installerUrl: updateInfo.installer_url,
+                          checksumsUrl: updateInfo.checksums_url,
+                        })
+                          .then((m) => notify("info", m))
+                          .catch((e) => notify("err", String(e)))
+                      }
+                    >
+                      Verify &amp; Install
+                    </button>
+                  )}
+                  <button className="m3-btn text" onClick={() => invoke("open_external_url", { url: updateInfo.release_url })}>
+                    Release Notes
+                  </button>
+                </div>
               </div>
             )}
-            {otp && (
+
+            {dash?.latest_otp && (
               <div className="m3-otp-banner">
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 600 }}>
-                    OTP Detected · {otp.sender} (auto-copied to clipboard)
-                  </div>
-                  <div className="m3-otp-code">{otp.code}</div>
+                  <div style={{ fontSize: 12, fontWeight: 600 }}>Incoming OTP · {dash.latest_otp.sender}</div>
+                  <div className="m3-otp-code m3-num">{dash.latest_otp.code}</div>
                 </div>
                 <div className="m3-chips">
                   <button
                     className="m3-btn"
                     onClick={() =>
-                      invoke("auto_type_otp", { code: otp.code })
-                        .then(() => notify("info", "Auto-typed OTP into active window."))
+                      invoke("auto_type_otp", { code: dash.latest_otp!.code })
+                        .then(() => notify("info", "Auto-typed OTP"))
                         .catch((e) => notify("warn", String(e)))
                     }
                   >
-                    <Keyboard size={15} /> Auto-Type (Ctrl+Shift+V)
+                    Auto-Type (Ctrl+Shift+V)
                   </button>
-                  <button className="m3-btn text" onClick={() => invoke("dismiss_latest_otp").then(refresh)}>
+                  <button className="m3-btn outlined" onClick={() => navigator.clipboard?.writeText(dash.latest_otp!.code)}>
+                    Copy
+                  </button>
+                  <button className="m3-btn text" onClick={() => invoke("dismiss_latest_otp").then(refreshCore)}>
                     Dismiss
                   </button>
                 </div>
               </div>
             )}
 
-            {banner && (
-              <div className={`m3-banner ${banner.kind}`}>
-                <span>{banner.text}</span>
-                <button className="m3-btn text" onClick={() => setBanner(null)}>
-                  Dismiss
-                </button>
-              </div>
-            )}
-
-            {tab === "connect" && (
+            {/* === TAB: HOME === */}
+            {tab === "home" && (
               <>
-                <div className={`m3-card ${conn?.connected ? "hero-connected" : "hero"}`}>
-                  <div className="m3-card-head">
-                    <h2 className="m3-title">
-                      {conn?.connected ? <Smartphone size={18} /> : <Laptop size={18} />}
-                      {conn?.connected ? `Connected to ${conn.peer_name}` : "Quick Pair"}
-                    </h2>
-                    {conn?.connected && (
-                      <button className="m3-btn tonal" onClick={refreshQr}>
-                        <QrCode size={15} /> Pair Another
-                      </button>
-                    )}
-                  </div>
-
-                  {conn?.connected ? (
-                    <>
-                      <div style={{ opacity: 0.92 }}>
-                        Link: <strong>{conn.transport}</strong> · Latency:{" "}
-                        <strong>{conn.rtt_ms !== null ? `${conn.rtt_ms} ms` : "measuring..."}</strong>
+                <div className={`m3-card ${connected ? "hero-connected" : "hero"}`}>
+                  <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                      <div style={{ width: 48, height: 48, borderRadius: 16, background: "rgba(255,255,255,0.14)", display: "grid", placeItems: "center" }}>
+                        <Smartphone size={24} />
                       </div>
-
-                      {tel && (
-                        <div className="m3-stat-grid">
-                          <div className="m3-stat-card" style={{ background: "rgba(255,255,255,0.12)" }}>
-                            <span style={{ fontSize: 11.5, opacity: 0.8 }}>Battery</span>
-                            <strong>
-                              <BatteryCharging size={14} /> {tel.battery_pct}% {tel.is_charging ? "⚡" : ""}
-                            </strong>
-                          </div>
-                          <div className="m3-stat-card" style={{ background: "rgba(255,255,255,0.12)" }}>
-                            <span style={{ fontSize: 11.5, opacity: 0.8 }}>Wi-Fi</span>
-                            <strong>{tel.wifi_rssi_dbm} dBm</strong>
-                          </div>
-                          <div className="m3-stat-card" style={{ background: "rgba(255,255,255,0.12)" }}>
-                            <span style={{ fontSize: 11.5, opacity: 0.8 }}>Storage Free</span>
-                            <strong>{(tel.storage_free_bytes / (1024 ** 3)).toFixed(1)} GB</strong>
-                          </div>
-                          <div className="m3-stat-card" style={{ background: "rgba(255,255,255,0.12)" }}>
-                            <span style={{ fontSize: 11.5, opacity: 0.8 }}>Ringer</span>
-                            <strong>{tel.ringer_mode.toUpperCase()}</strong>
-                          </div>
+                      <div>
+                        <h2 style={{ margin: 0, fontSize: 20 }}>
+                          {connected ? dash?.connection.peer_name || "Android Phone" : "Ready to Connect"}
+                        </h2>
+                        <div className="m3-num" style={{ opacity: 0.85, fontSize: 13 }}>
+                          {connected
+                            ? `${isUsb ? "USB ADB Tunnel (<5 ms)" : "Encrypted LAN (TLS 1.3 + Pin)"}${rtt != null ? ` · ${rtt} ms` : ""}`
+                            : "Scan QR code below or plug in USB with Debugging enabled."}
                         </div>
-                      )}
-
-                      <div className="m3-chips" style={{ flexWrap: "wrap", marginTop: 4 }}>
+                      </div>
+                    </div>
+                    <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                      {connected ? (
+                        <>
+                          <button
+                            className="m3-btn tonal"
+                            onClick={() =>
+                              invoke("capture_and_send_screenshot")
+                                .then(() => notify("info", "Captured PC screenshot → phone"))
+                                .catch((e) => notify("warn", String(e)))
+                            }
+                          >
+                            <Camera size={14} /> PC Shot → Phone
+                          </button>
+                          <button className="m3-btn tonal" onClick={() => invoke("find_phone", { ringStart: true, ringerMode: null })}>
+                            Ring Phone
+                          </button>
+                          <button className="m3-btn outlined" onClick={() => invoke("disconnect_session").then(refreshCore)}>
+                            Disconnect
+                          </button>
+                        </>
+                      ) : (
                         <button
                           className="m3-btn"
-                          onClick={() => invoke("find_phone", { ringStart: true, ringerMode: "normal" }).then(() => notify("info", "Ringing phone at max volume!"))}
+                          onClick={() =>
+                            invoke<PairingPayloadInfo>("generate_pairing_qr")
+                              .then(setPairing)
+                              .catch((e) => notify("err", String(e)))
+                          }
                         >
-                          <PhoneCall size={14} /> Ring My Phone
+                          <QrCode size={15} /> Show Pairing QR
                         </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {tel && (
+                    <div className="m3-stat-grid">
+                      <div className="m3-stat-card" style={{ background: "rgba(0,0,0,0.14)" }}>
+                        <span style={{ fontSize: 11.5, opacity: 0.8 }}>Battery</span>
+                        <strong className="m3-num" style={{ fontSize: 20 }}>
+                          {tel.battery_pct}%{tel.is_charging ? " ⚡" : ""}
+                        </strong>
+                      </div>
+                      <div className="m3-stat-card" style={{ background: "rgba(0,0,0,0.14)" }}>
+                        <span style={{ fontSize: 11.5, opacity: 0.8 }}>Battery Temp</span>
+                        <strong className="m3-num" style={{ fontSize: 20 }}>
+                          {tel.battery_temp_c > 0 ? `${tel.battery_temp_c.toFixed(1)}°C` : "—"}
+                        </strong>
+                      </div>
+                      <div className="m3-stat-card" style={{ background: "rgba(0,0,0,0.14)" }}>
+                        <span style={{ fontSize: 11.5, opacity: 0.8 }}>Storage Free</span>
+                        <strong className="m3-num" style={{ fontSize: 20 }}>
+                          {tel.storage_total_bytes > 0 ? `${(tel.storage_free_bytes / 1e9).toFixed(0)} GB` : "—"}
+                        </strong>
+                      </div>
+                      <div className="m3-stat-card" style={{ background: "rgba(0,0,0,0.14)" }}>
+                        <span style={{ fontSize: 11.5, opacity: 0.8 }}>PC Idle RAM</span>
+                        <strong className="m3-num" style={{ fontSize: 20 }}>
+                          {dash?.ram_mb.toFixed(0) ?? "—"} MB
+                        </strong>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Live Ongoing Events Pill Strip */}
+                {ongoingEvents.length > 0 && (
+                  <div className="m3-card" style={{ gap: 8 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", opacity: 0.72 }}>
+                      Live Ongoing Events
+                    </div>
+                    <div className="m3-ongoing-strip">
+                      {ongoingEvents.map((ev) => (
+                        <div className="m3-ongoing-pill" key={ev.key}>
+                          {ev.app_icon_data_url && <img src={ev.app_icon_data_url} alt="" />}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                              {ev.title || ev.app_name}
+                            </div>
+                            <div className="m3-muted" style={{ fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                              {ev.text || ev.sub_text}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Audio & Camera Readiness Card */}
+                <div className="m3-bento">
+                  <div className="m3-card">
+                    <div className="m3-card-head">
+                      <h3 className="m3-title"><Camera size={16} /> Audio &amp; Camera Readiness</h3>
+                      <button className="m3-btn text" onClick={() => setTab("mirror")}>Configure</button>
+                    </div>
+                    <div className="m3-row">
+                      <span>Virtual Camera (MFCreateVirtualCamera)</span>
+                      <span className={`m3-mini-tag ${periph?.vcam.session_active ? "ok" : periph?.vcam.dll_built ? "accent" : "warn"}`}>
+                        {periph?.vcam.session_active ? "LIVE" : periph?.vcam.dll_built ? "Ready" : "Missing DLL"}
+                      </span>
+                    </div>
+                    <div className="m3-row">
+                      <span>Virtual Mic Route (VB-Cable)</span>
+                      <span className={`m3-mini-tag ${periph?.mic.virtual_cable_name ? "ok" : "warn"}`}>
+                        {periph?.mic.virtual_cable_name ? "Detected" : "Not Installed"}
+                      </span>
+                    </div>
+                    <div className="m3-row">
+                      <span>Notification Mode</span>
+                      <span className="m3-mini-tag accent" style={{ textTransform: "capitalize" }}>
+                        {comms?.prefs.toast_privacy_style || "concise"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="m3-card">
+                    <div className="m3-card-head">
+                      <h3 className="m3-title"><Usb size={16} /> USB ADB &amp; LAN Discovery</h3>
+                      <button className="m3-btn outlined" onClick={() => invoke("probe_adb_devices").then(refreshCore)}>
+                        <RefreshCw size={13} /> Probe
+                      </button>
+                    </div>
+                    {(dash?.adb_devices ?? []).length === 0 ? (
+                      <span className="m3-muted" style={{ fontSize: 12.5 }}>No USB debugging devices detected.</span>
+                    ) : (
+                      (dash?.adb_devices ?? []).map((d) => (
+                        <div className="m3-row" key={d.serial}>
+                          <div>
+                            <strong>{d.model || d.serial}</strong>
+                            <div className="m3-muted m3-mono" style={{ fontSize: 11 }}>{d.serial} · {d.state}</div>
+                          </div>
+                          <span className={`m3-mini-tag ${d.reverse_active ? "ok" : "warn"}`}>
+                            {d.reverse_active ? "Tunnel Active" : "Pending"}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                    {(dash?.discovered_peers ?? []).map((p) => (
+                      <div className="m3-row" key={p.device_id}>
+                        <div>
+                          <strong><Wifi size={12} /> {p.device_name}</strong>
+                          <div className="m3-muted m3-mono" style={{ fontSize: 11 }}>{p.ip}:{p.port}</div>
+                        </div>
                         <button
                           className="m3-btn tonal"
-                          onClick={() => invoke("find_phone", { ringStart: false, ringerMode: null })}
+                          style={{ padding: "5px 12px", fontSize: 12 }}
+                          onClick={() =>
+                            invoke("connect_to_peer", { ip: p.ip, port: p.port, fp: p.fp, pin: manualPin || null })
+                              .then(() => notify("info", `Connected to ${p.device_name}`))
+                              .catch((e) => notify("warn", String(e)))
+                          }
                         >
-                          Stop Ring
-                        </button>
-                        <button
-                          className="m3-btn outlined"
-                          onClick={() => invoke("find_phone", { ringStart: false, ringerMode: "vibrate" })}
-                        >
-                          <Volume2 size={14} /> Vibrate
-                        </button>
-                        <button className="m3-btn outlined" onClick={handlePing}>
-                          Ping
-                        </button>
-                        <button
-                          className="m3-btn outlined"
-                          onClick={() => invoke("disconnect_session").then(refresh)}
-                        >
-                          Disconnect
+                          Connect
                         </button>
                       </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="m3-muted">
-                        Scan this QR code in BridgerDroid Android, or plug in USB with Debugging
-                        enabled. Auto-starts silently in tray after PC restarts.
-                      </div>
-                      {pairing && (
-                        <div className="m3-qr-layout" style={{ marginTop: 4 }}>
-                          <div className="m3-qr-frame" dangerouslySetInnerHTML={{ __html: pairing.qr_svg }} />
-                          <div style={{ flex: 1, minWidth: 210 }}>
-                            <div className="m3-muted">6-Digit Pairing PIN (5 min)</div>
-                            <div className="m3-pin-pill">{pairing.pin}</div>
-                            <div className="m3-muted">
-                              LAN: <span className="m3-mono">{pairing.ips.join(", ") || "None"}</span> · Port{" "}
-                              <span className="m3-mono">{pairing.port}</span>
-                            </div>
-                            <div style={{ marginTop: 12 }}>
-                              <button className="m3-btn tonal" onClick={refreshQr}>
-                                <RefreshCw size={14} /> New QR &amp; PIN
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-
-                <div className="m3-card">
-                  <h2 className="m3-title">Quick Launch Features</h2>
-                  <div className="m3-dock-grid quick-5">
-                    <button className="m3-dock-tile" onClick={() => setTab("notifications")}>
-                      <Bell size={18} />
-                      <strong>All Notifications</strong>
-                      <span className="m3-muted">{notifCount} active · Termux &amp; System</span>
-                    </button>
-                    <button className="m3-dock-tile" onClick={() => setTab("clipboard")}>
-                      <ClipboardCopy size={18} />
-                      <strong>Clipboard &amp; OTP</strong>
-                      <span className="m3-muted">Auto 2-way sync &amp; retention</span>
-                    </button>
-                    <button className="m3-dock-tile" onClick={() => setTab("gallery")}>
-                      <ImageIcon size={18} />
-                      <strong>Phone Gallery</strong>
-                      <span className="m3-muted">MediaStore photos &amp; drag</span>
-                    </button>
-                    <button className="m3-dock-tile" onClick={() => setTab("files")}>
-                      <Share2 size={18} />
-                      <strong>Web ShareDrop</strong>
-                      <span className="m3-muted">iPhone / Mac / Guest QR</span>
-                    </button>
-                    <button className="m3-dock-tile" onClick={() => setTab("dock")}>
-                      <Mic size={18} />
-                      <strong>PC Dock &amp; Mic-Only</strong>
-                      <span className="m3-muted">Audio mixer, macros &amp; mic</span>
-                    </button>
+                    ))}
                   </div>
                 </div>
 
-                <div className="m3-bento">
+                {/* Pairing QR & Manual IP (collapsible when already connected) */}
+                {connected && !showPairCard && !pairing ? (
+                  <div className="m3-card tonal" style={{ padding: "12px 18px" }}>
+                    <div className="m3-row" style={{ padding: 0 }}>
+                      <span className="m3-muted" style={{ fontSize: 12.5 }}>Want to link another phone or enter a manual LAN/Tailscale IP?</span>
+                      <button className="m3-btn outlined" style={{ padding: "6px 14px", fontSize: 12 }} onClick={() => setShowPairCard(true)}>
+                        <QrCode size={13} /> Pair Another Phone
+                      </button>
+                    </div>
+                  </div>
+                ) : (
                 <div className="m3-card">
                   <div className="m3-card-head">
-                    <h2 className="m3-title">
-                      <Usb size={17} /> USB ADB Auto-Tunnel
-                    </h2>
-                    <button
-                      className="m3-btn text"
-                      onClick={() =>
-                        invoke("probe_adb_devices").then(() => {
-                          notify("info", "Probed USB ADB devices.");
-                          refresh();
-                        })
-                      }
-                    >
-                      Probe USB
-                    </button>
-                  </div>
-                  {snap?.adb_devices.length ? (
-                    snap.adb_devices.map((d) => (
-                      <div className="m3-row" key={d.serial}>
-                        <div>
-                          <strong>{d.model ?? d.serial}</strong>
-                          <div className="m3-muted m3-mono">
-                            {d.serial} · {d.state}
-                          </div>
-                        </div>
-                        <span className={`m3-assist-chip ${d.reverse_active ? "connected" : ""}`}>
-                          {d.reverse_active ? "Tunnel Active" : "Pending"}
-                        </span>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="m3-muted">No USB ADB device detected.</div>
-                  )}
-                </div>
-
-                <div className="m3-card">
-                  <h2 className="m3-title">
-                    <Wifi size={17} /> Discovered LAN Peers &amp; Manual Pair
-                  </h2>
-                  {snap?.discovered_peers.map((p) => (
-                    <div className="m3-row" key={p.device_id}>
-                      <div>
-                        <strong>{p.device_name}</strong>
-                        <div className="m3-muted m3-mono">
-                          {p.ip}:{p.port}
-                        </div>
-                      </div>
+                    <h3 className="m3-title"><QrCode size={16} /> Pair New Phone (PIN-Verified TLS 1.3)</h3>
+                    <div className="m3-chips">
+                      {connected && (
+                        <button className="m3-btn text" onClick={() => { setShowPairCard(false); setPairing(null); }}>
+                          Collapse
+                        </button>
+                      )}
                       <button
-                        className="m3-btn"
+                        className="m3-btn outlined"
                         onClick={() =>
-                          invoke("connect_to_peer", {
-                            ip: p.ip,
-                            port: p.port,
-                            fp: p.fp,
-                            pin: manualPin.trim() || null,
-                          })
-                            .then(() => notify("info", `Connected to ${p.device_name}`))
+                          invoke<PairingPayloadInfo>("generate_pairing_qr")
+                            .then(setPairing)
                             .catch((e) => notify("err", String(e)))
                         }
                       >
-                        Connect
+                        Generate QR &amp; PIN
                       </button>
                     </div>
-                  ))}
+                  </div>
+                  {pairing && (
+                    <div className="m3-qr-layout">
+                      <div className="m3-qr-frame" dangerouslySetInnerHTML={{ __html: pairing.qr_svg }} />
+                      <div>
+                        <div className="m3-muted">6-digit Pairing PIN</div>
+                        <div className="m3-pin-pill">{pairing.pin}</div>
+                        <div className="m3-muted m3-mono">{pairing.ips.join(", ")}:{pairing.port}</div>
+                      </div>
+                    </div>
+                  )}
                   <div className="m3-fields-row">
-                    <div className="m3-field" style={{ flex: 2 }}>
-                      <label>Phone IP</label>
-                      <input value={manualIp} onChange={(e) => setManualIp(e.target.value)} placeholder="192.168.1.50" />
+                    <div className="m3-field">
+                      <label>Manual IP / Tailscale</label>
+                      <input value={manualIp} onChange={(e) => setManualIp(e.target.value)} placeholder="192.168.1.x" />
                     </div>
-                    <div className="m3-field" style={{ maxWidth: 96 }}>
+                    <div className="m3-field" style={{ maxWidth: 100 }}>
                       <label>Port</label>
-                      <input type="number" value={manualPort} onChange={(e) => setManualPort(e.target.value)} />
+                      <input value={manualPort} onChange={(e) => setManualPort(e.target.value)} />
                     </div>
-                    <div className="m3-field" style={{ maxWidth: 120 }}>
+                    <div className="m3-field" style={{ maxWidth: 130 }}>
                       <label>PIN</label>
-                      <input value={manualPin} onChange={(e) => setManualPin(e.target.value)} placeholder="123456" />
+                      <input value={manualPin} onChange={(e) => setManualPin(e.target.value)} placeholder="6 digits" />
                     </div>
                     <button
                       className="m3-btn"
                       style={{ alignSelf: "flex-end" }}
+                      disabled={!manualIp.trim()}
                       onClick={() =>
                         invoke("connect_to_peer", {
                           ip: manualIp.trim(),
@@ -710,330 +740,266 @@ export function App() {
                     </button>
                   </div>
                 </div>
-                </div>
+                )}
               </>
             )}
 
-            {tab === "notifications" && <NotificationsTab notify={notify} />}
-            {tab === "gallery" && <GalleryTab notify={notify} />}
-            {tab === "files" && (
-              <ShareDropFilesTab notify={notify} defaultDlDir={snap?.download_dir ?? ""} />
-            )}
-            {tab === "dock" && <DockAudioTab notify={notify} notifyUndo={notifyUndo} />}
-            {tab === "mirror" && <MirrorInputsTab notify={notify} />}
+            {tab === "notifications" && <NotificationsView notify={notify} />}
+            {tab === "calls" && <CallsSmsView notify={notify} />}
 
+            {/* === TAB: CLIPBOARD & OTP === */}
             {tab === "clipboard" && (
               <>
-                <div className="m3-card tonal">
-                  <div className="m3-row">
-                    <div style={{ flex: 1 }}>
-                      <h2 className="m3-title">
-                        <Zap size={17} /> 1-Click USB ADB Permission Booster
-                      </h2>
-                      <div className="m3-muted">
-                        Grants background clipboard, overlay, ALL-notifications OTP listener &amp;
-                        Doze battery whitelist in one click.
-                      </div>
-                    </div>
-                    <button className="m3-btn" onClick={handleBoostAdb}>
-                      Boost Phone Now
-                    </button>
-                  </div>
-                  {boostReport && (
-                    <div className="m3-mono" style={{ fontSize: 12 }}>
-                      {boostReport.map((line, i) => (
-                        <div key={i}>• {line}</div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
                 <div className="m3-card">
-                  <h2 className="m3-title">
-                    <Send size={17} /> Push Text or Link to Phone
-                  </h2>
-                  <textarea
-                    className="m3-textarea"
-                    rows={3}
-                    placeholder="Type text/URL to send straight to Android clipboard..."
-                    value={draftClipText}
-                    onChange={(e) => setDraftClipText(e.target.value)}
-                  />
-                  <div className="m3-row">
-                    <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <input
-                        type="checkbox"
-                        checked={draftSensitive}
-                        onChange={(e) => setDraftSensitive(e.target.checked)}
-                      />
-                      <span className="m3-muted">
-                        Sensitive ({formatRetentionLabel(snap?.settings.clipboard_sensitive_expiry_sec ?? 60)} auto-expiry)
-                      </span>
+                  <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+                    <h2 className="m3-title"><ClipboardCopy size={17} /> Zero-Button Two-Way Clipboard</h2>
+                    <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                      <span className="m3-mini-tag ok">Win32 WM_CLIPBOARDUPDATE (0% idle CPU)</span>
+                      <button
+                        className="m3-btn tonal"
+                        onClick={() =>
+                          invoke("paste_stack_next")
+                            .then(() => notify("info", "Typed next Paste Stack item"))
+                            .catch((e) => notify("warn", String(e)))
+                        }
+                      >
+                        <Layers size={14} /> Paste Stack Next (Ctrl+Alt+V)
+                      </button>
+                      <button className="m3-btn danger" onClick={() => invoke("clear_clipboard_unpinned").then(refreshExtra)}>
+                        Clear Unpinned
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      className="m3-select"
+                      placeholder="Send text to phone clipboard…"
+                      value={clipDraft}
+                      onChange={(e) => setClipDraft(e.target.value)}
+                    />
+                    <label className="m3-checkbox-row">
+                      <input type="checkbox" checked={clipSensitive} onChange={(e) => setClipSensitive(e.target.checked)} />
+                      Sensitive
                     </label>
                     <button
                       className="m3-btn"
-                      disabled={!draftClipText.trim()}
+                      disabled={!clipDraft.trim()}
                       onClick={() =>
-                        invoke("push_clipboard_text", {
-                          text: draftClipText.trim(),
-                          sensitive: draftSensitive,
-                        })
+                        invoke("push_clipboard_text", { text: clipDraft, sensitive: clipSensitive })
                           .then(() => {
-                            setDraftClipText("");
-                            refreshClipboard();
-                            notify("info", "Sent text to phone.");
+                            setClipDraft("");
+                            refreshExtra();
                           })
                           .catch((e) => notify("warn", String(e)))
                       }
                     >
-                      Push to Phone
+                      <Send size={14} /> Push
                     </button>
+                  </div>
+                  <div className="m3-fields-row">
+                    <div className="m3-field" style={{ maxWidth: 220 }}>
+                      <label>Normal History Retention</label>
+                      <select
+                        className="m3-select"
+                        value={dash?.settings.clipboard_history_retention_sec ?? 0}
+                        onChange={(e) => saveSettings({ clipboard_history_retention_sec: Number(e.target.value) })}
+                      >
+                        <option value={0}>Never auto-delete</option>
+                        <option value={3600}>1 hour</option>
+                        <option value={86400}>24 hours</option>
+                        <option value={604800}>7 days</option>
+                      </select>
+                    </div>
+                    <div className="m3-field" style={{ maxWidth: 220 }}>
+                      <label>Sensitive / OTP Expiry</label>
+                      <select
+                        className="m3-select"
+                        value={dash?.settings.clipboard_sensitive_expiry_sec ?? 60}
+                        onChange={(e) => saveSettings({ clipboard_sensitive_expiry_sec: Number(e.target.value) })}
+                      >
+                        <option value={30}>30 seconds</option>
+                        <option value={60}>60 seconds</option>
+                        <option value={300}>5 minutes</option>
+                        <option value={0}>Never auto-delete</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
 
-                {snap && (
-                  <div className="m3-card tonal">
-                    <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
-                      <strong>Clipboard Auto-Delete &amp; Retention</strong>
-                      <span className="m3-muted" style={{ fontSize: 12 }}>
-                        Normal: {formatRetentionLabel(snap.settings.clipboard_history_retention_sec)} · Sensitive:{" "}
-                        {formatRetentionLabel(snap.settings.clipboard_sensitive_expiry_sec)}
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {clipHistory.length === 0 ? (
+                    <div className="m3-card tonal" style={{ textAlign: "center", padding: 28 }}>
+                      <span className="m3-muted">Copy text or images on PC or Android — syncs instantly without pressing any button.</span>
+                    </div>
+                  ) : (
+                    clipHistory.map((item) => {
+                      const chips = item.kind === "text" ? detectClipChips(item.text) : [];
+                      return (
+                        <div key={item.id} className="m3-card tonal" style={{ padding: "12px 16px", gap: 8 }}>
+                          <div className="m3-row" style={{ padding: 0, alignItems: "flex-start" }}>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div className="m3-chips" style={{ marginBottom: 4 }}>
+                                <span className={`m3-mini-tag ${item.source === "phone" ? "accent" : ""}`}>
+                                  {item.source === "phone" ? "Phone" : "PC"}
+                                </span>
+                                {item.is_sensitive && <span className="m3-mini-tag warn">Sensitive</span>}
+                                {item.pinned && <span className="m3-mini-tag ok">Pinned</span>}
+                              </div>
+                              {item.image_data_url ? (
+                                <img src={item.image_data_url} alt={item.text} className="m3-clip-thumb" />
+                              ) : (
+                                <div style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 13 }}>{item.text}</div>
+                              )}
+                              {chips.length > 0 && (
+                                <div className="m3-chips" style={{ marginTop: 8, flexWrap: "wrap" }}>
+                                  {chips.map((ch) => (
+                                    <button
+                                      key={ch.id}
+                                      className="m3-smart-chip"
+                                      onClick={() => {
+                                        if (ch.kind === "url") {
+                                          invoke("send_url_to_phone", { url: ch.value }).then(() => notify("info", "Opened URL on phone"));
+                                        } else {
+                                          navigator.clipboard?.writeText(ch.value);
+                                          notify("info", `Copied ${ch.label}`);
+                                        }
+                                      }}
+                                    >
+                                      {ch.kind === "hex" && <span className="m3-color-dot" style={{ background: ch.value }} />}
+                                      {ch.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            <div style={{ display: "flex", gap: 3 }}>
+                              <button className="m3-win-btn" title="Copy to Windows" onClick={() => invoke("copy_clipboard_item", { id: item.id }).then(() => notify("info", "Copied"))}>
+                                <Check size={14} />
+                              </button>
+                              <button className="m3-win-btn" title="Pin" onClick={() => invoke("toggle_clipboard_pin", { id: item.id }).then(refreshExtra)}>
+                                <Pin size={14} />
+                              </button>
+                              <button
+                                className="m3-win-btn close"
+                                title="Delete"
+                                onClick={() =>
+                                  invoke<ClipboardHistoryItem | null>("delete_clipboard_item", { id: item.id }).then((removed) => {
+                                    refreshExtra();
+                                    if (removed) {
+                                      notifyUndo("Deleted clipboard item", () => {
+                                        invoke("restore_clipboard_item", { item: removed }).then(refreshExtra);
+                                      });
+                                    }
+                                  })
+                                }
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            )}
+
+            {tab === "gallery" && <GalleryView notify={notify} />}
+            {tab === "files" && (
+              <FilesShareDropView
+                notify={notify}
+                downloadDir={dash?.download_dir ?? ""}
+                watchedFolder={dash?.settings.watched_folder ?? ""}
+                onSaveWatchedFolder={(dir) => saveSettings({ watched_folder: dir })}
+                onChangeDownloadDir={(dir) =>
+                  invoke("set_download_dir", { path: dir })
+                    .then(() => {
+                      refreshCore();
+                      notify("info", `Download folder -> ${dir}`);
+                    })
+                    .catch((e) => notify("err", String(e)))
+                }
+              />
+            )}
+            {tab === "dock" && <DockAudioView notify={notify} />}
+            {tab === "mirror" && (
+              <MirrorPeripheralsView
+                notify={notify}
+                multiControlActive={dash?.multi_control_active ?? false}
+                onToggleMultiControl={toggleMultiControl}
+              />
+            )}
+
+            {/* === TAB: HEALTH & LOGS === */}
+            {tab === "health" && (
+              <>
+                <div className="m3-bento">
+                  <div className="m3-card">
+                    <h2 className="m3-title"><HeartPulse size={17} /> Connectivity &amp; Firewall</h2>
+                    <div className="m3-row">
+                      <span>Windows Firewall (Private LAN)</span>
+                      <span className={`m3-mini-tag ${dash?.firewall.private_rule_present ? "ok" : "warn"}`}>
+                        {dash?.firewall.private_rule_present ? "Configured" : "Needs Rule"}
                       </span>
                     </div>
                     <div className="m3-chips" style={{ flexWrap: "wrap" }}>
-                      <span className="m3-muted" style={{ fontSize: 12, minWidth: 96 }}>Normal History:</span>
-                      {[
-                        { label: "Never", sec: 0 },
-                        { label: "10 min", sec: 600 },
-                        { label: "1 hr", sec: 3600 },
-                        { label: "24 hr", sec: 86400 },
-                        { label: "7 days", sec: 604800 },
-                      ].map((opt) => (
-                        <button
-                          key={opt.sec}
-                          className={`m3-swatch ${snap.settings.clipboard_history_retention_sec === opt.sec ? "active" : ""}`}
-                          onClick={() =>
-                            saveSettings({ ...snap.settings, clipboard_history_retention_sec: opt.sec })
-                          }
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                      <input
-                        type="number"
-                        min={0}
-                        style={{
-                          width: 78,
-                          borderRadius: 10,
-                          border: "1px solid var(--md-outline)",
-                          background: "var(--md-bg)",
-                          color: "var(--md-text)",
-                          padding: "4px 8px",
-                        }}
-                        value={customRetentionMin}
-                        onChange={(e) => setCustomRetentionMin(e.target.value)}
-                        title="Custom retention in minutes (0 = never delete)"
-                      />
                       <button
-                        className="m3-btn text"
-                        onClick={() => {
-                          const mins = Math.max(0, Number(customRetentionMin) || 0);
-                          saveSettings({
-                            ...snap.settings,
-                            clipboard_history_retention_sec: Math.round(mins * 60),
-                          });
-                        }}
-                      >
-                        Set min
-                      </button>
-                    </div>
-                    <div className="m3-chips" style={{ flexWrap: "wrap" }}>
-                      <span className="m3-muted" style={{ fontSize: 12, minWidth: 96 }}>Sensitive / OTP:</span>
-                      {[
-                        { label: "Never", sec: 0 },
-                        { label: "30s", sec: 30 },
-                        { label: "60s", sec: 60 },
-                        { label: "5 min", sec: 300 },
-                      ].map((opt) => (
-                        <button
-                          key={opt.sec}
-                          className={`m3-swatch ${snap.settings.clipboard_sensitive_expiry_sec === opt.sec ? "active" : ""}`}
-                          onClick={() =>
-                            saveSettings({ ...snap.settings, clipboard_sensitive_expiry_sec: opt.sec })
-                          }
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                      <input
-                        type="number"
-                        min={0}
-                        style={{
-                          width: 78,
-                          borderRadius: 10,
-                          border: "1px solid var(--md-outline)",
-                          background: "var(--md-bg)",
-                          color: "var(--md-text)",
-                          padding: "4px 8px",
-                        }}
-                        value={customSensSec}
-                        onChange={(e) => setCustomSensSec(e.target.value)}
-                        title="Custom sensitive expiry in seconds (0 = never delete)"
-                      />
-                      <button
-                        className="m3-btn text"
-                        onClick={() => {
-                          const sec = Math.max(0, Number(customSensSec) || 0);
-                          saveSettings({
-                            ...snap.settings,
-                            clipboard_sensitive_expiry_sec: Math.round(sec),
-                          });
-                        }}
-                      >
-                        Set sec
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div className="m3-card">
-                  <div className="m3-card-head">
-                    <h2 className="m3-title">Clipboard History ({filteredClips.length})</h2>
-                    <button
-                      className="m3-btn text"
-                      onClick={() => invoke("clear_clipboard_unpinned").then(refreshClipboard)}
-                    >
-                      Clear Unpinned
-                    </button>
-                  </div>
-                  <div className="m3-field">
-                    <input
-                      value={clipSearch}
-                      onChange={(e) => setClipSearch(e.target.value)}
-                      placeholder="Search history..."
-                    />
-                  </div>
-                  {filteredClips.map((item) => (
-                    <div className="m3-card tonal" key={item.id} style={{ padding: "12px 14px", gap: 8 }}>
-                      {item.kind === "image" && item.image_data_url ? (
-                        <img src={item.image_data_url} alt={item.text} className="m3-clip-thumb" />
-                      ) : (
-                        <div style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{item.text}</div>
-                      )}
-                      <div className="m3-row" style={{ padding: 0 }}>
-                        <span className="m3-muted">
-                          {item.source === "pc" ? "From PC" : "From Phone"}
-                          {item.is_sensitive
-                            ? ` · Sensitive (${item.expires_unix ? formatRetentionLabel(snap?.settings.clipboard_sensitive_expiry_sec ?? 60) : "Kept"})`
-                            : ""}
-                          {item.pinned ? " · Pinned" : ""}
-                        </span>
-                        <div className="m3-chips">
-                          <button
-                            className="m3-btn outlined"
-                            style={{ padding: "6px 12px" }}
-                            onClick={() =>
-                              invoke("copy_clipboard_item", { id: item.id }).then(() =>
-                                notify("info", "Copied to Windows clipboard.")
-                              )
-                            }
-                          >
-                            <Check size={13} /> Copy
-                          </button>
-                          <button
-                            className="m3-btn text"
-                            onClick={() => invoke("toggle_clipboard_pin", { id: item.id }).then(refreshClipboard)}
-                          >
-                            <Pin size={14} />
-                          </button>
-                          <button
-                            className="m3-btn text"
-                            title="Delete item (Undo available)"
-                            onClick={async () => {
-                              const deleted = await invoke<ClipboardHistoryItem | null>(
-                                "delete_clipboard_item",
-                                { id: item.id }
-                              );
-                              refreshClipboard();
-                              if (deleted) {
-                                notifyUndo("Deleted clipboard item", () => {
-                                  invoke("restore_clipboard_item", { item: deleted }).then(() => {
-                                    refreshClipboard();
-                                    notify("info", "Restored clipboard item.");
-                                  });
-                                });
-                              }
-                            }}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-
-            {tab === "health" && (
-              <>
-                <div className="m3-card">
-                  <div className="m3-row">
-                    <div style={{ flex: 1 }}>
-                      <strong>Windows Firewall (Private LAN)</strong>
-                      <div className="m3-muted">{snap?.firewall.details}</div>
-                    </div>
-                    <div className="m3-chips">
-                      <button className="m3-btn outlined" onClick={() => invoke("refresh_firewall_status").then(refresh)}>
-                        Re-check
-                      </button>
-                      <button
-                        className="m3-btn"
+                        className="m3-btn tonal"
                         onClick={() =>
                           invoke<string>("configure_firewall")
-                            .then((m) => notify("info", m))
+                            .then((m) => {
+                              refreshCore();
+                              notify("info", m);
+                            })
                             .catch((e) => notify("warn", String(e)))
                         }
                       >
-                        Configure
+                        Fix Firewall
+                      </button>
+                      <button
+                        className="m3-btn outlined"
+                        onClick={() =>
+                          invoke<number>("test_connection_ping")
+                            .then((ms) => notify("info", `Live ping RTT: ${ms} ms`))
+                            .catch((e) => notify("warn", String(e)))
+                        }
+                      >
+                        <Activity size={14} /> Ping
+                      </button>
+                      <button
+                        className="m3-btn"
+                        onClick={() =>
+                          invoke<string[]>("boost_android_permissions", { serial: null })
+                            .then((res) => notify("info", `ADB Booster: ${res.join(" · ")}`))
+                            .catch((e) => notify("warn", String(e)))
+                        }
+                      >
+                        1-Click ADB Permission Booster
                       </button>
                     </div>
+                    <span className="m3-muted" style={{ fontSize: 12 }}>
+                      Grants READ_LOGS, SYSTEM_ALERT_WINDOW, READ_CLIPBOARD &amp; Doze exemption over USB for zero-button background clipboard sync.
+                    </span>
+                  </div>
+                  <div className="m3-card">
+                    <h2 className="m3-title">Live Memory &amp; Trusted Identity</h2>
+                    <div className="m3-row"><span>Working Set RAM</span><strong className="m3-num">{dash?.ram_mb.toFixed(1)} MB</strong></div>
+                    <div className="m3-row"><span>Listen Port</span><span className="m3-mono">{dash?.listen_port}</span></div>
+                    <div className="m3-row"><span>ECDSA SPKI</span><span className="m3-mono">{dash?.spki_sha256.slice(0, 20)}…</span></div>
                   </div>
                 </div>
-
-                <div className="m3-card">
-                  <div className="m3-row">
-                    <div style={{ flex: 1 }}>
-                      <strong>Android USB ADB Permission Booster</strong>
-                      <div className="m3-muted">
-                        One-click grant for ALL Notifications Listener, Background Clipboard,
-                        Overlay &amp; One UI Doze battery whitelist.
-                      </div>
-                    </div>
-                    <button className="m3-btn" onClick={handleBoostAdb}>
-                      Boost via USB
-                    </button>
-                  </div>
-                  {boostReport && (
-                    <div className="m3-mono" style={{ fontSize: 12 }}>
-                      {boostReport.map((line, i) => (
-                        <div key={i}>• {line}</div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
                 <div className="m3-card">
                   <div className="m3-card-head">
-                    <h2 className="m3-title">Live Rust Core Logs ({logs.length})</h2>
-                    <button className="m3-btn text" onClick={() => invoke("clear_diagnostics_logs").then(refreshLogs)}>
-                      Clear
+                    <h2 className="m3-title">Live Diagnostic Logs ({logs.length})</h2>
+                    <button className="m3-btn text" onClick={() => invoke("clear_diagnostics_logs").then(refreshExtra)}>
+                      Clear Logs
                     </button>
                   </div>
                   <div className="m3-log-list">
-                    {logs.slice().reverse().map((entry) => (
-                      <div className={`m3-log-item ${entry.level}`} key={entry.id}>
-                        {entry.timestamp} [{entry.level}] {entry.component}: {entry.message}
+                    {logs.slice().reverse().map((l) => (
+                      <div key={l.id} className={`m3-log-item ${l.level}`}>
+                        [{l.timestamp}] [{l.level}] [{l.component}] {l.message}
                       </div>
                     ))}
                   </div>
@@ -1041,293 +1007,152 @@ export function App() {
               </>
             )}
 
-            {tab === "settings" && snap && (
+            {/* === TAB: SETTINGS === */}
+            {tab === "settings" && dash && (
               <>
                 <div className="m3-bento">
-                <div className="m3-card">
-                  <div className="m3-section-title" style={{ margin: 0 }}>Material You Appearance</div>
-                  <div className="m3-row">
-                    <div>
-                      <strong>Theme Mode</strong>
-                      <div className="m3-muted">Harmonized with live Windows 11 accent color</div>
+                  <div className="m3-card">
+                    <h2 className="m3-title"><Palette size={17} /> Appearance &amp; Material You</h2>
+                    <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                      {(["system", "light", "dark", "amoled"] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          className={`m3-swatch ${dash.settings.theme === mode ? "active" : ""}`}
+                          onClick={() => saveSettings({ theme: mode })}
+                          style={{ textTransform: "capitalize" }}
+                        >
+                          {mode === "amoled" ? "AMOLED Black" : mode}
+                        </button>
+                      ))}
                     </div>
-                    <select
-                      className="m3-select"
-                      style={{ width: 136 }}
-                      value={snap.settings.theme}
-                      onChange={(e) => saveSettings({ ...snap.settings, theme: e.target.value })}
-                    >
-                      <option value="system">System</option>
-                      <option value="light">Light</option>
-                      <option value="dark">Dark</option>
-                    </select>
-                  </div>
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
-                      <Palette size={15} /> <strong>Dynamic Accent Palette</strong>
+                    <div className="m3-row">
+                      <span>Sync accent color from Phone Wallpaper</span>
+                      <button
+                        className={`m3-switch ${dash.settings.wallpaper_accent_sync ? "on" : ""}`}
+                        onClick={() => saveSettings({ wallpaper_accent_sync: !dash.settings.wallpaper_accent_sync })}
+                      />
                     </div>
                     <div className="m3-swatch-row">
-                      {ACCENT_PRESETS.map((preset) => {
-                        const dotHex =
-                          preset.id === "system" ? snap.system_accent_hex ?? preset.hex : preset.hex;
-                        return (
-                          <button
-                            key={preset.id}
-                            className={`m3-swatch ${snap.settings.accent_seed === preset.id ? "active" : ""}`}
-                            onClick={() => saveSettings({ ...snap.settings, accent_seed: preset.id })}
-                          >
-                            <span className="m3-swatch-dot" style={{ backgroundColor: dotHex }} />
-                            {preset.label}
-                          </button>
-                        );
-                      })}
+                      {ACCENT_PRESETS.map((p) => (
+                        <button
+                          key={p.id}
+                          className={`m3-swatch ${dash.settings.accent_seed === p.id ? "active" : ""}`}
+                          onClick={() => saveSettings({ accent_seed: p.id })}
+                        >
+                          <span className="m3-swatch-dot" style={{ background: p.hex }} />
+                          {p.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                </div>
 
-                <div className="m3-card">
-                  <div className="m3-section-title" style={{ margin: 0 }}>Always-On Background &amp; Sync</div>
-                  <div className="m3-row">
-                    <div>
-                      <strong>Launch on Windows Startup (Minimized to Tray)</strong>
-                      <div className="m3-muted">Runs automatically after PC restart with zero popups</div>
-                    </div>
-                    <button
-                      className={`m3-switch ${snap.settings.launch_on_startup ? "on" : ""}`}
-                      onClick={() =>
-                        saveSettings({ ...snap.settings, launch_on_startup: !snap.settings.launch_on_startup })
-                      }
-                    />
-                  </div>
-                  <div className="m3-row">
-                    <div>
-                      <strong>Tray Hibernation</strong>
-                      <div className="m3-muted">Unload WebView2 renderer when closed (~15–25 MB idle RAM)</div>
-                    </div>
-                    <button
-                      className={`m3-switch ${snap.settings.tray_hibernation ? "on" : ""}`}
-                      onClick={() =>
-                        saveSettings({ ...snap.settings, tray_hibernation: !snap.settings.tray_hibernation })
-                      }
-                    />
-                  </div>
-                  <div className="m3-row">
-                    <div>
-                      <strong>Two-Way Clipboard Auto-Sync</strong>
-                      <div className="m3-muted">Sync text &amp; images automatically when connected</div>
-                    </div>
-                    <button
-                      className={`m3-switch ${snap.settings.clipboard_auto_sync ? "on" : ""}`}
-                      onClick={() =>
-                        saveSettings({ ...snap.settings, clipboard_auto_sync: !snap.settings.clipboard_auto_sync })
-                      }
-                    />
-                  </div>
-                  <div className="m3-row">
-                    <div>
-                      <strong>Auto-Copy Incoming Phone OTPs</strong>
-                      <div className="m3-muted">Copies OTPs &amp; enables Ctrl+Shift+V auto-type</div>
-                    </div>
-                    <button
-                      className={`m3-switch ${snap.settings.otp_auto_copy ? "on" : ""}`}
-                      onClick={() =>
-                        saveSettings({ ...snap.settings, otp_auto_copy: !snap.settings.otp_auto_copy })
-                      }
-                    />
-                  </div>
-                  <div className="m3-row">
-                    <div>
-                      <strong>Connected / Disconnected Alerts</strong>
-                      <div className="m3-muted">Notify on both PC &amp; phone when link connects or drops</div>
-                    </div>
-                    <button
-                      className={`m3-switch ${snap.settings.connection_alerts_enabled ? "on" : ""}`}
-                      onClick={() =>
-                        saveSettings({
-                          ...snap.settings,
-                          connection_alerts_enabled: !snap.settings.connection_alerts_enabled,
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="m3-row">
-                    <div>
-                      <strong>Walk-Away Auto-Lock ({snap.settings.auto_lock_delay_sec}s)</strong>
-                      <div className="m3-muted">Lock Windows automatically if phone disconnects unexpectedly</div>
-                    </div>
-                    <button
-                      className={`m3-switch ${snap.settings.auto_lock_enabled ? "on" : ""}`}
-                      onClick={() =>
-                        saveSettings({ ...snap.settings, auto_lock_enabled: !snap.settings.auto_lock_enabled })
-                      }
-                    />
-                  </div>
-                  <div className="m3-row">
-                    <div>
-                      <strong>Multi Control Hotkey (Ctrl+Alt+P)</strong>
-                      <div className="m3-muted">Toggle routing PC keyboard &amp; mouse to phone</div>
-                    </div>
-                    <button
-                      className={`m3-switch ${snap.settings.multi_control_enabled ? "on" : ""}`}
-                      onClick={() =>
-                        saveSettings({
-                          ...snap.settings,
-                          multi_control_enabled: !snap.settings.multi_control_enabled,
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="m3-row">
-                    <div>
-                      <strong>Auto-Check GitHub Updates</strong>
-                      <div className="m3-muted">Checks SenseGamein1/BridgerDroid releases quietly on launch</div>
-                    </div>
-                    <button
-                      className={`m3-switch ${snap.settings.auto_update_check ? "on" : ""}`}
-                      onClick={() =>
-                        saveSettings({ ...snap.settings, auto_update_check: !snap.settings.auto_update_check })
-                      }
-                    />
-                  </div>
-                  {snap.host_mac_address && (
-                    <div className="m3-muted m3-mono" style={{ fontSize: 11.5 }}>
-                      Wake-on-LAN MAC (auto-shared with phone): {snap.host_mac_address}
-                    </div>
-                  )}
-                </div>
-                </div>
-
-                <div className="m3-card">
-                  <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
-                    <div className="m3-section-title" style={{ margin: 0 }}>
-                      Clipboard History Retention
-                    </div>
-                    <span className="m3-muted" style={{ fontSize: 12 }}>
-                      Normal: {formatRetentionLabel(snap.settings.clipboard_history_retention_sec)} · Sensitive:{" "}
-                      {formatRetentionLabel(snap.settings.clipboard_sensitive_expiry_sec)}
-                    </span>
-                  </div>
-                  <div className="m3-chips" style={{ flexWrap: "wrap" }}>
-                    <span className="m3-muted" style={{ minWidth: 96 }}>Normal items:</span>
-                    {[
-                      { label: "Never Delete", sec: 0 },
-                      { label: "10 min", sec: 600 },
-                      { label: "1 hr", sec: 3600 },
-                      { label: "24 hr", sec: 86400 },
-                      { label: "7 days", sec: 604800 },
-                    ].map((opt) => (
-                      <button
-                        key={opt.sec}
-                        className={`m3-swatch ${snap.settings.clipboard_history_retention_sec === opt.sec ? "active" : ""}`}
-                        onClick={() =>
-                          saveSettings({ ...snap.settings, clipboard_history_retention_sec: opt.sec })
-                        }
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="m3-chips" style={{ flexWrap: "wrap" }}>
-                    <span className="m3-muted" style={{ minWidth: 96 }}>Sensitive / OTP:</span>
-                    {[
-                      { label: "Never Delete", sec: 0 },
-                      { label: "30s", sec: 30 },
-                      { label: "60s", sec: 60 },
-                      { label: "5 min", sec: 300 },
-                    ].map((opt) => (
-                      <button
-                        key={opt.sec}
-                        className={`m3-swatch ${snap.settings.clipboard_sensitive_expiry_sec === opt.sec ? "active" : ""}`}
-                        onClick={() =>
-                          saveSettings({ ...snap.settings, clipboard_sensitive_expiry_sec: opt.sec })
-                        }
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="m3-section-title">Backup &amp; Portability</div>
-                <div className="m3-card">
-                  <div className="m3-chips" style={{ flexWrap: "wrap" }}>
-                    <button
-                      className="m3-btn outlined"
-                      onClick={async () => {
-                        setImportJson(await invoke<string>("export_settings_json"));
-                        notify("info", "Settings JSON exported below.");
-                      }}
-                    >
-                      Export JSON
-                    </button>
-                    <button
-                      className="m3-btn outlined"
-                      onClick={async () => {
-                        await invoke("import_settings_json", { json: importJson });
-                        notify("info", "Settings imported.");
-                        refresh();
-                      }}
-                    >
-                      Import JSON
-                    </button>
-                    <button
-                      className="m3-btn danger"
-                      onClick={async () => {
-                        await invoke("reset_settings");
-                        notify("info", "Settings reset.");
-                        refresh();
-                      }}
-                    >
-                      Reset Defaults
-                    </button>
-                  </div>
-                  <textarea
-                    className="m3-textarea m3-mono"
-                    rows={5}
-                    value={importJson}
-                    onChange={(e) => setImportJson(e.target.value)}
-                    placeholder="Exported or pasted settings JSON..."
-                  />
-                </div>
-                <div className="m3-card tonal">
-                  <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
-                    <div>
-                      <strong style={{ fontSize: 15 }}>
-                        BridgerDroid v{snap.app_version} · Help, Feedback &amp; Credits
-                      </strong>
-                      <div className="m3-muted">
-                        Created by <strong>Shreyansh Mishra</strong> · MIT Open Source
+                  <div className="m3-card">
+                    <h2 className="m3-title"><SettingsIcon size={17} /> Always-On, Smart Automation &amp; Safety</h2>
+                    {(
+                      [
+                        ["launch_on_startup", "Start silently in tray on Windows login"],
+                        ["tray_hibernation", "Hibernate WebView on close (targets <45 MB RAM)"],
+                        ["connection_alerts_enabled", "Show Connected / Disconnected alerts"],
+                        ["game_mode_auto", "Auto Game Mode (pause toasts & polling in fullscreen)"],
+                        ["auto_privacy_shield", "Auto-Privacy Shield (OBS / Zoom / Teams)"],
+                        ["reverse_screenshot_enabled", "Reverse PC Screenshot hotkey (Ctrl+Alt+S)"],
+                        ["paste_stack_enabled", "Paste Stack hotkey (Ctrl+Alt+V)"],
+                        ["multi_control_edge_handoff", "Edge-Slide Multi Control handoff"],
+                        ["auto_lock_enabled", "Walk-Away Auto-Lock when phone disconnects"],
+                        ["auto_update_check", "Check GitHub Releases automatically"],
+                      ] as const
+                    ).map(([k, label]) => (
+                      <div className="m3-row" key={k} style={{ padding: "3px 0" }}>
+                        <span style={{ fontSize: 12.5 }}>{label}</span>
+                        <button
+                          className={`m3-switch ${dash.settings[k] ? "on" : ""}`}
+                          onClick={() => saveSettings({ [k]: !dash.settings[k] })}
+                        />
                       </div>
-                      <div className="m3-muted">
-                        Contact &amp; Feedback: <span className="m3-mono">sensegamein@gmail.com</span>
+                    ))}
+                    <div className="m3-fields-row" style={{ marginTop: 6 }}>
+                      <div className="m3-field">
+                        <label>Battery Guardian Charge Limit Alert</label>
+                        <select
+                          className="m3-select"
+                          value={dash.settings.battery_limit_alert_pct}
+                          onChange={(e) => saveSettings({ battery_limit_alert_pct: Number(e.target.value) })}
+                        >
+                          <option value={0}>Off</option>
+                          <option value={80}>80%</option>
+                          <option value={85}>85% (Recommended)</option>
+                          <option value={90}>90%</option>
+                        </select>
+                      </div>
+                      <div className="m3-field">
+                        <label>Edge-Slide Side</label>
+                        <select
+                          className="m3-select"
+                          value={dash.settings.multi_control_edge_side}
+                          onChange={(e) => saveSettings({ multi_control_edge_side: e.target.value })}
+                        >
+                          <option value="right">Right Edge</option>
+                          <option value="left">Left Edge</option>
+                          <option value="bottom">Bottom Edge</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="m3-card">
+                  <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+                    <div>
+                      <h2 className="m3-title">Updates, Config &amp; Credits</h2>
+                      <div className="m3-muted" style={{ fontSize: 12.5 }}>
+                        Built by <strong>Shreyansh Mishra</strong> · MIT Open Source · Zero Telemetry
                       </div>
                     </div>
                     <div className="m3-chips" style={{ flexWrap: "wrap" }}>
                       <button
-                        className="m3-btn"
-                        onClick={() =>
-                          invoke("open_external_url", {
-                            url: `mailto:sensegamein@gmail.com?subject=BridgerDroid%20v${snap.app_version}%20Feedback`,
-                          })
-                        }
+                        className="m3-btn tonal"
+                        disabled={checkingUpdate}
+                        onClick={() => {
+                          setCheckingUpdate(true);
+                          invoke<UpdateCheckResult>("check_for_updates")
+                            .then((res) => {
+                              setUpdateInfo(res);
+                              notify(
+                                res.error ? "warn" : "info",
+                                res.error
+                                  ? res.error
+                                  : res.update_available
+                                  ? `Update v${res.latest_version} available!`
+                                  : `You're on the latest version (v${res.current_version})`
+                              );
+                            })
+                            .finally(() => setCheckingUpdate(false));
+                        }}
                       >
-                        <Mail size={14} /> Email Creator
+                        <RefreshCw size={14} /> Check Updates
                       </button>
                       <button
                         className="m3-btn outlined"
-                        onClick={() => {
-                          navigator.clipboard?.writeText("sensegamein@gmail.com").catch(() => {});
-                          notify("info", "Copied sensegamein@gmail.com");
-                        }}
+                        onClick={() =>
+                          invoke<string>("export_settings_json").then((json) => {
+                            navigator.clipboard?.writeText(json);
+                            notify("info", "Exported settings JSON to clipboard");
+                          })
+                        }
                       >
-                        Copy Email
+                        Export JSON
                       </button>
                       <button
-                        className="m3-btn tonal"
-                        disabled={checkingUpdate}
-                        onClick={() => runUpdateCheck(false)}
+                        className="m3-btn danger"
+                        onClick={() => invoke("reset_settings").then(() => { refreshCore(); notify("info", "Reset to defaults"); })}
                       >
-                        <RefreshCw size={14} /> {checkingUpdate ? "Checking..." : "Check Updates"}
+                        Reset
+                      </button>
+                      <button
+                        className="m3-btn outlined"
+                        onClick={() => invoke("open_external_url", { url: "mailto:sensegamein@gmail.com?subject=BridgerDroid%20Feedback" })}
+                      >
+                        <Mail size={14} /> sensegamein@gmail.com
                       </button>
                     </div>
                   </div>
@@ -1335,49 +1160,37 @@ export function App() {
               </>
             )}
           </div>
-        </main>
-      </div>
+        </div>
+      </main>
 
-      {commsMini?.whisper_pill && (
-        <div
-          className="m3-whisper-pill"
-          style={{ width: commsMini.whisper_pill.width_px || 280 }}
-        >
-          {commsMini.whisper_pill.icon_data_url && (
-            <img src={commsMini.whisper_pill.icon_data_url} alt="" />
-          )}
+      {/* Whisper Pill overlay */}
+      {comms?.whisper_pill && (
+        <div className="m3-whisper-pill" style={{ maxWidth: comms.whisper_pill.width_px }}>
+          {comms.whisper_pill.icon_data_url && <img src={comms.whisper_pill.icon_data_url} alt="" />}
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {commsMini.whisper_pill.title}
-            </div>
-            {commsMini.whisper_pill.body && (
-              <div className="m3-muted" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {commsMini.whisper_pill.body}
-              </div>
-            )}
+            <div style={{ fontWeight: 700, fontSize: 12 }}>{comms.whisper_pill.title}</div>
+            <div className="m3-muted" style={{ fontSize: 11.5 }}>{comms.whisper_pill.body}</div>
           </div>
         </div>
       )}
 
+      {/* Undo Snackbar */}
       {undoToast && (
-        <div className="m3-snackbar" role="status">
-          <span style={{ fontSize: 13.5 }}>{undoToast.text}</span>
+        <div className="m3-snackbar">
+          <span>{undoToast.text}</span>
           <button
-            className="m3-btn tonal"
-            style={{ padding: "6px 12px" }}
+            className="m3-btn text"
             onClick={() => {
-              const fn = undoToast.undo;
+              undoToast.undo();
               setUndoToast(null);
-              if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
-              fn();
             }}
           >
             <Undo2 size={14} /> Undo
           </button>
         </div>
       )}
+
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={paletteActions} />
     </div>
   );
 }
-
-export default App;

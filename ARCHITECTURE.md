@@ -1,6 +1,6 @@
 # BridgerDroid — System Architecture (`ARCHITECTURE.md`)
 
-> **Status:** Phase 0 Architecture Specification (Pre-Implementation Review)  
+> **Status:** Production Architecture Specification (`v3.0.0`)  
 > **Primary Tier (Tier 1):** Windows 11 (`x64` / `arm64`) + Android (`minSdk 26`, `targetSdk 35`, optimized for Samsung One UI)  
 > **Cross-Platform Tier (Tier 2):** Zero-Install LAN Web ShareDrop (iOS/iPadOS/macOS/Linux), Shared Rust/Tauri macOS Backend (`platform/macos.rs`), Community SwiftUI `/ios` Companion Scaffold
 
@@ -8,10 +8,8 @@
 
 ## 1. Project Identity, Naming & Visual Direction
 
-### Recommended Name: **BridgerDroid**
-- **Slug / CLI / Package:** `BridgerDroid` / `io.BridgerDroid.app`
-- **Rationale:** Short, trademark-clean, descriptive of a high-speed wired & wireless arc connecting PC and mobile devices without cloud lock-in.
-- **Alternatives (if preferred before Phase 1):** `DeskBridge`, `TetherDeck`.
+### Name: **BridgerDroid**
+- **Slug / CLI / Package:** `BridgerDroid` / `io.bridgerdroid.app` / `io.bridgerdroid.desktop`
 
 ### Minimal SVG Logo Concept
 - **Geometry:** Two clean rounded device frames (a desktop monitor silhouette and a compact phone silhouette) linked by a crisp, continuous cubic-Bezier electric arc (`stroke-width: 2.5`, `stroke-linecap: round`) with a single centered pulse node.
@@ -65,7 +63,7 @@ BridgerDroid/
 │       ├── Cargo.toml
 │       └── src/
 │           ├── main.rs
-│           ├── core/             # Identity, TLS 1.3 + pinned Ed25519, Session/Failover, ADB tracker, mDNS+UDP, ShareDrop HTTP/WS
+│       ├── src/core/             # Identity (ECDSA P-256), TLS 1.3 + pinned SPKI, Session/Failover, ADB tracker, mDNS+UDP, ShareDrop HTTP/WS
 │           ├── modules/          # Clipboard, OTP, Gallery cache, Notifications, Dock/Macros, Peripherals, Mirroring, Calls/SMS, Media, Power, Rules
 │           └── platform/
 │               ├── mod.rs        # OS abstraction traits
@@ -75,7 +73,7 @@ BridgerDroid/
 ├── android/                      # Native Kotlin + Jetpack Compose (Material 3), minSdk 26, targetSdk 35
 │   ├── build.gradle.kts
 │   ├── settings.gradle.kts
-│   └── app/src/main/java/io/BridgerDroid/app/
+│   └── app/src/main/java/io/bridgerdroid/app/
 │       ├── core/                 # TLS 1.3 transport, session resume, mDNS/NSD, ADB/LAN failover, proto codec
 │       ├── service/              # BridgeForegroundService + lazy module lifecycle manager
 │       ├── modules/              # Clipboard+OTP, MediaStore Gallery, NotificationListener, Dock UI, Trackpad/HID, VirtualCam/Mic, Mirroring, Calls/SMS, Telemetry
@@ -95,8 +93,8 @@ BridgerDroid/
 ### 4.1 Why Unified TCP + TLS 1.3 (Multi-Stream) Works Everywhere
 - **Constraint:** PCs without Wi-Fi cards (Ethernet-only desktops) cannot use Wi-Fi Direct; `adb reverse` and `adb forward` exclusively tunnel **TCP** streams (not UDP).
 - **Design:** Every transport path (LAN Wi-Fi/Ethernet, USB ADB Tunnel, optional Tailscale/WireGuard subnet) converges on the **exact same encrypted TCP + TLS 1.3 layer**:
-  1. **Mutual Pinned Ed25519 TLS 1.3 (`rustls` on Desktop, `SSLContext` + Conscrypt/KeyStore on Android):**
-     - First-run generates a persistent device Ed25519 keypair + self-signed X.509 certificate.
+  1. **Mutual Pinned ECDSA P-256 TLS 1.3 (`rustls` on Desktop, `SSLContext` + Conscrypt/KeyStore on Android):**
+     - First-run generates a persistent device ECDSA P-256 keypair + self-signed X.509 certificate.
      - QR code / 1-click USB pairing exchanges the SHA-256 certificate SPKI fingerprint + ephemeral pairing nonce (`pair_secret`), verified visually via a 6-digit SAS code on manual PIN pairing.
      - Zero CA trust reliance, zero MITM vulnerability on open LANs.
   2. **Multi-Channel Socket Topology (Zero Head-of-Line Blocking):**
@@ -124,9 +122,9 @@ BridgerDroid/
 Android 10+ blocks background `ClipboardManager` reads unless the app has window focus or privileged capabilities. BridgerDroid implements a clean, honest 3-tier strategy:
 1. **Tier 1 — 1-Click USB ADB Booster + Optional Shizuku (Seamless Background Sync):**
    - Over USB, Desktop's **Permission & Health Center** executes:
-     - `adb shell appops set io.BridgerDroid.app READ_CLIPBOARD allow`
-     - `adb shell pm grant io.BridgerDroid.app android.permission.READ_LOGS`
-     - `adb shell appops set io.BridgerDroid.app SYSTEM_ALERT_WINDOW allow`
+     - `adb shell appops set io.bridgerdroid.app READ_CLIPBOARD allow`
+     - `adb shell pm grant io.bridgerdroid.app android.permission.READ_LOGS`
+     - `adb shell appops set io.bridgerdroid.app SYSTEM_ALERT_WINDOW allow`
    - If **Shizuku** is running, BridgerDroid binds `IClipboard` directly for instant zero-focus clipboard reads/writes.
    - Without Shizuku (on boosted devices where OEM permits `READ_LOGS` + `SYSTEM_ALERT_WINDOW`), BridgerDroid watches clipboard denial/copy events and briefly acquires a 1×1 transparent focusable `SYSTEM_ALERT_WINDOW` (<20 ms) to read `ClipboardManager` reliably on Android 10–14+.
 2. **Tier 2 — Zero-Permission Native Triggers (Always Available):**

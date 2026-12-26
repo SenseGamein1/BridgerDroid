@@ -30,7 +30,10 @@ class ModuleManager(
             "pc_dock" to true,
             "peripherals" to true,
             "mic_only" to true,
-            "screen_mirror" to false
+            "audio_relay" to true,
+            "virtual_camera" to true,
+            "termux_hooks" to false,
+            "screen_mirror" to true
         )
     )
     val states: StateFlow<Map<String, Boolean>> = _states.asStateFlow()
@@ -125,8 +128,8 @@ class ModuleManager(
         ),
         FeatureModuleInfo(
             key = "screen_mirror",
-            title = "Hardware Screen Mirroring",
-            summary = "Low-latency H.264 mirroring request handler (MediaProjection consent prompted on start).",
+            title = "Hardware Screen Mirroring (H.264)",
+            summary = "Low-latency MediaProjection H.264 mirroring with Ultra-Light 540p, Screen-Off AMOLED curtain & audio.",
             availableNow = true,
             enabled = statesMap["screen_mirror"] == true
         )

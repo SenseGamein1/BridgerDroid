@@ -73,7 +73,10 @@ pub struct MicStatusDto {
     pub last_packet_unix: i64,
     pub monitor_enabled: bool,
     pub noise_suppress: bool,
+    pub route_target: String,
     pub virtual_cable_name: Option<String>,
+    pub virtual_mic_input_name: Option<String>,
+    pub waveout_devices: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -131,6 +134,7 @@ struct DockInner {
     mic_last_unix: i64,
     mic_monitor_enabled: bool,
     mic_noise_suppress: bool,
+    mic_route_target: String,
     relay_active: bool,
     relay_sample_rate: u32,
     relay_packets_sent: Arc<std::sync::atomic::AtomicU64>,
@@ -178,6 +182,7 @@ impl DockAndPeripheralsModule {
                 mic_last_unix: 0,
                 mic_monitor_enabled: false,
                 mic_noise_suppress: true,
+                mic_route_target: "auto".to_string(),
                 relay_active: false,
                 relay_sample_rate: 48000,
                 relay_packets_sent: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -194,12 +199,21 @@ impl DockAndPeripheralsModule {
         let mixer = self.platform.get_audio_mixer();
         let virtual_cable_name = mixer.outputs.iter().find_map(|o| {
             let low = o.name.to_lowercase();
-            if low.contains("cable") || low.contains("voicemeeter") || low.contains("virtual") {
+            if low.contains("cable input") || low.contains("vb-audio") || low.contains("voicemeeter") || low.contains("virtual") {
                 Some(o.name.clone())
             } else {
                 None
             }
         });
+        let virtual_mic_input_name = mixer.inputs.iter().find_map(|i| {
+            let low = i.name.to_lowercase();
+            if low.contains("cable output") || low.contains("vb-audio") || low.contains("voicemeeter") || low.contains("virtual") {
+                Some(i.name.clone())
+            } else {
+                None
+            }
+        });
+        let waveout_devices = self.platform.list_waveout_devices();
         let vcam = self.platform.vcam_status();
         let now = chrono::Utc::now().timestamp();
         let g = self.inner.lock().expect("dock lock");
@@ -218,7 +232,10 @@ impl DockAndPeripheralsModule {
                 last_packet_unix: g.mic_last_unix,
                 monitor_enabled: g.mic_monitor_enabled,
                 noise_suppress: g.mic_noise_suppress,
+                route_target: g.mic_route_target.clone(),
                 virtual_cable_name,
+                virtual_mic_input_name,
+                waveout_devices,
             },
             audio_relay: AudioRelayStatusDto {
                 active: g.relay_active,
@@ -340,6 +357,9 @@ impl DockAndPeripheralsModule {
         forward_audio: bool,
     ) -> Result<(), String> {
         self.inner.lock().expect("dock lock").mirroring_active = start;
+        if !start {
+            self.platform.stop_phone_audio_playback();
+        }
         self.session
             .send_payload_blocking(v1::envelope::Payload::MirrorControl(v1::MirrorControl {
                 start,
@@ -370,6 +390,14 @@ impl DockAndPeripheralsModule {
             g.webcam_active = start;
             g.cam_mirror_h = mirror_horizontal;
         }
+        if start {
+            match self.platform.start_vcam_session() {
+                Ok(msg) => self.diag.info("VCam", msg),
+                Err(err) => self.diag.warn("VCam", err),
+            }
+        } else {
+            self.platform.stop_vcam_session();
+        }
         self.session
             .send_payload_blocking(v1::envelope::Payload::CameraControl(v1::CameraControl {
                 start,
@@ -383,6 +411,16 @@ impl DockAndPeripheralsModule {
                 rotation_deg,
                 mirror_horizontal,
             }))
+    }
+
+    pub fn set_mic_route_target(&self, target: String) {
+        let cleaned = if target.trim().is_empty() {
+            "auto".to_string()
+        } else {
+            target.trim().to_string()
+        };
+        self.inner.lock().expect("dock lock").mic_route_target = cleaned.clone();
+        self.diag.info("Mic", format!("Mic output route set to '{cleaned}'"));
     }
 
     pub fn set_mic_noise_suppress(&self, enabled: bool) {
@@ -662,10 +700,18 @@ impl DockAndPeripheralsModule {
                         }
                         Some(v1::envelope::Payload::AudioPacket(pkt)) => {
                             let is_mic = pkt.direction == v1::AudioStreamDirection::AudioPhoneMicToPc as i32;
-                            if is_mic && !pkt.opus_frame.is_empty() {
-                                let (monitor, sr, denoise) = {
+                            let is_phone_sys = pkt.direction == v1::AudioStreamDirection::AudioPhoneSysToPc as i32;
+                            if is_phone_sys && !pkt.opus_frame.is_empty() {
+                                me.platform.play_phone_audio_pcm(48000, &pkt.opus_frame);
+                            } else if is_mic && !pkt.opus_frame.is_empty() {
+                                let (monitor, sr, denoise, route) = {
                                     let g = me.inner.lock().expect("dock lock");
-                                    (g.mic_monitor_enabled, g.mic_sample_rate.max(16000), g.mic_noise_suppress)
+                                    (
+                                        g.mic_monitor_enabled,
+                                        g.mic_sample_rate.max(16000),
+                                        g.mic_noise_suppress,
+                                        g.mic_route_target.clone(),
+                                    )
                                 };
                                 let processed = if denoise {
                                     let mut rn = me.rnnoise.lock().expect("rnnoise lock");
@@ -682,8 +728,28 @@ impl DockAndPeripheralsModule {
                                     g.mic_vu_pct = vu;
                                     g.mic_last_unix = now;
                                 }
-                                if monitor && !processed.is_empty() {
-                                    me.platform.play_mic_pcm(sr, &processed);
+                                if !processed.is_empty() {
+                                    // Always route to VB-Cable ("cable input") when available & route is auto/virtual_cable,
+                                    // and NEVER spill onto default speakers unless Monitor is explicitly ON!
+                                    let target_substr = match route.as_str() {
+                                        "auto" | "virtual_cable" => {
+                                            let devs = me.platform.list_waveout_devices();
+                                            if devs.iter().any(|d| d.to_lowercase().contains("cable input")) {
+                                                Some("cable input".to_string())
+                                            } else if devs.iter().any(|d| d.to_lowercase().contains("vb-audio")) {
+                                                Some("vb-audio".to_string())
+                                            } else if devs.iter().any(|d| d.to_lowercase().contains("voicemeeter")) {
+                                                Some("voicemeeter".to_string())
+                                            } else {
+                                                None
+                                            }
+                                        }
+                                        "speakers" => None,
+                                        custom => Some(custom.to_string()),
+                                    };
+                                    if target_substr.is_some() || monitor {
+                                        me.platform.play_mic_pcm_to(sr, &processed, target_substr.as_deref());
+                                    }
                                 }
                             }
                         }
@@ -695,12 +761,16 @@ impl DockAndPeripheralsModule {
             }
         });
 
-        // Foreground app context-aware Dock auto-switcher + mixer sync
+        // Foreground app context-aware Dock auto-switcher + gentle mixer sync (pauses in Game Mode!)
         let me_ctx = Arc::clone(&self);
         tokio::spawn(async move {
             let mut ticks = 0u64;
             loop {
-                tokio::time::sleep(Duration::from_millis(1200)).await;
+                let in_game = me_ctx.platform.is_fullscreen_game_active();
+                tokio::time::sleep(Duration::from_millis(if in_game { 8000 } else { 3000 })).await;
+                if in_game {
+                    continue;
+                }
                 let proc_name = me_ctx.platform.foreground_process_name();
                 let switch_page = {
                     let mut g = me_ctx.inner.lock().expect("dock lock");
@@ -731,7 +801,7 @@ impl DockAndPeripheralsModule {
                         );
                     }
                     ticks += 1;
-                    if ticks.is_multiple_of(4) {
+                    if ticks.is_multiple_of(5) {
                         me_ctx.push_audio_mixer();
                     }
                 }
@@ -752,6 +822,7 @@ impl DockAndPeripheralsModule {
             "snippet" => self.platform.send_unicode_text(&trig.payload_json),
             "audio_output" => self.platform.set_default_audio_output(&trig.payload_json),
             "command" => self.execute_power_action("command", Some(&trig.payload_json)),
+            "scene" => self.run_workspace_scene(&trig.payload_json),
             "sync_mixer" => {
                 self.push_audio_mixer();
                 Ok(())
@@ -761,6 +832,49 @@ impl DockAndPeripheralsModule {
         if let Err(e) = res {
             self.diag.warn("Dock", e);
         }
+    }
+
+    pub fn run_workspace_scene(&self, scene_json: &str) -> Result<(), String> {
+        // Scene JSON: { "steps": [{ "kind": "audio_output"|"volume"|"hotkey"|"url"|"dnd"|"media", "target": "...", "value": ... }] }
+        let val: serde_json::Value =
+            serde_json::from_str(scene_json).map_err(|e| format!("invalid scene JSON: {e}"))?;
+        let Some(steps) = val.get("steps").and_then(|v| v.as_array()) else {
+            return Err("scene missing 'steps' array".to_string());
+        };
+        for step in steps {
+            let kind = step.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+            let target = step.get("target").and_then(|v| v.as_str()).unwrap_or("");
+            match kind {
+                "audio_output" => {
+                    let mixer = self.platform.get_audio_mixer();
+                    if let Some(ep) = mixer.outputs.iter().find(|o| o.name.to_lowercase().contains(&target.to_lowercase())) {
+                        let _ = self.platform.set_default_audio_output(&ep.endpoint_id);
+                    }
+                }
+                "volume" => {
+                    let vol = step.get("value").and_then(|v| v.as_f64()).map(|f| f as f32);
+                    if target == "__master__" || target.is_empty() {
+                        let _ = self.platform.set_audio_session_volume("__master__", vol, None);
+                    } else {
+                        let mixer = self.platform.get_audio_mixer();
+                        if let Some(sess) = mixer.sessions.iter().find(|s| s.app_name.to_lowercase().contains(&target.to_lowercase())) {
+                            let _ = self.platform.set_audio_session_volume(&sess.session_id, vol, None);
+                        }
+                    }
+                }
+                "hotkey" => { let _ = self.platform.send_hotkey_combo(target); }
+                "url" => { let _ = open_url(target); }
+                "media" => { let _ = self.platform.control_media(target); }
+                "dnd" => {
+                    let enabled = step.get("value").and_then(|v| v.as_bool()).unwrap_or(true);
+                    let _ = self.session.send_payload_blocking(v1::envelope::Payload::DndSync(v1::DndSync { enabled }));
+                }
+                _ => {}
+            }
+        }
+        self.push_audio_mixer();
+        self.diag.info("Scene", format!("Executed workspace scene ({} step(s))", steps.len()));
+        Ok(())
     }
 
     fn handle_input_from_phone(&self, ev: v1::InputEvent) {

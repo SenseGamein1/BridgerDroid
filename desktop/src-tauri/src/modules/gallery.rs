@@ -205,6 +205,24 @@ impl GalleryModule {
         g.staged_files.get(media_id).cloned().filter(|p| PathBuf::from(p).exists())
     }
 
+    pub fn best_local_path_for_ocr(&self, media_id: &str) -> Option<String> {
+        if let Some(p) = self.staged_path(media_id) {
+            return Some(p);
+        }
+        let thumb = self.thumb_path(media_id);
+        if thumb.exists() {
+            return Some(thumb.to_string_lossy().to_string());
+        }
+        None
+    }
+
+    pub fn latest_screenshot_path(&self) -> Option<String> {
+        let g = self.inner.lock().expect("gallery lock");
+        let id = g.latest_screenshot.as_ref()?.item.media_id.clone();
+        drop(g);
+        self.best_local_path_for_ocr(&id)
+    }
+
     pub fn dismiss_screenshot(&self) {
         self.inner.lock().expect("gallery lock").latest_screenshot = None;
     }
@@ -223,6 +241,15 @@ impl GalleryModule {
             .expect("gallery lock")
             .pending_drag_media_ids
             .remove(transfer_id)
+    }
+
+    pub fn trim_memory_cache(&self) {
+        let mut g = self.inner.lock().expect("gallery lock");
+        g.thumbs_b64.clear();
+        g.lru_order.clear();
+        for item in &mut g.items {
+            item.thumb_data_url = None;
+        }
     }
 
     pub fn clear_thumb_cache(&self) -> Result<(), String> {
@@ -324,7 +351,7 @@ impl GalleryModule {
         g.thumbs_b64.insert(res.media_id.clone(), data_url.clone());
         g.lru_order.retain(|x| x != &res.media_id);
         g.lru_order.push_front(res.media_id.clone());
-        while g.lru_order.len() > 400 {
+        while g.lru_order.len() > 80 {
             if let Some(evict) = g.lru_order.pop_back() {
                 g.thumbs_b64.remove(&evict);
             }

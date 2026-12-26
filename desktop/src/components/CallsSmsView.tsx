@@ -1,0 +1,289 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  BatteryCharging,
+  Bell,
+  MessageSquare,
+  PhoneCall,
+  PhoneOff,
+  RefreshCw,
+  Send,
+  Smartphone,
+  Thermometer,
+  Volume2,
+  Wifi,
+} from "lucide-react";
+import type { CommsSnapshotDto } from "../types";
+
+type NotifyFn = (kind: "info" | "warn" | "err", text: string) => void;
+
+export function CallsSmsView({ notify }: { notify: NotifyFn }) {
+  const [comms, setComms] = useState<CommsSnapshotDto | null>(null);
+  const [quickSms, setQuickSms] = useState("On my way — I'll call you back soon.");
+  const [smsTo, setSmsTo] = useState("");
+  const [smsBody, setSmsBody] = useState("");
+  const [revTitle, setRevTitle] = useState("");
+  const [revBody, setRevBody] = useState("");
+
+  const load = () => {
+    invoke<CommsSnapshotDto>("get_comms_snapshot").then(setComms).catch(() => {});
+  };
+
+  useEffect(() => {
+    load();
+    const id = window.setInterval(load, 1600);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const tel = comms?.telemetry;
+  const call = comms?.active_call;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {call && (
+        <div className="m3-otp-banner" style={{ borderLeft: "4px solid var(--md-primary)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <PhoneCall size={22} />
+            <div>
+              <strong>{call.status === "ringing" ? "Incoming Call" : "Active Call"}</strong>
+              <div style={{ fontSize: 13 }}>
+                {call.display_name || "Unknown"} · <span className="m3-num">{call.phone_number}</span>
+              </div>
+            </div>
+          </div>
+          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+            {call.status === "ringing" && (
+              <button
+                className="m3-btn"
+                onClick={() => invoke("call_command", { action: "accept", quickSms: null })}
+              >
+                Accept
+              </button>
+            )}
+            <button
+              className="m3-btn danger"
+              onClick={() =>
+                invoke("call_command", {
+                  action: call.status === "ringing" ? "reject" : "hangup",
+                  quickSms: null,
+                })
+              }
+            >
+              <PhoneOff size={14} /> {call.status === "ringing" ? "Decline" : "Hang Up"}
+            </button>
+            <input
+              className="m3-select"
+              style={{ width: 210 }}
+              value={quickSms}
+              onChange={(e) => setQuickSms(e.target.value)}
+            />
+            <button
+              className="m3-btn tonal"
+              onClick={() =>
+                invoke("call_command", { action: "quick_sms", quickSms }).then(() =>
+                  notify("info", "Sent quick reply SMS")
+                )
+              }
+            >
+              Quick SMS
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="m3-bento">
+        <div className="m3-card">
+          <div className="m3-card-head">
+            <h2 className="m3-title">
+              <Smartphone size={17} /> Phone Status &amp; Find My Phone
+            </h2>
+          </div>
+          <div className="m3-stat-grid">
+            <div className="m3-stat-card">
+              <span className="m3-muted">
+                <BatteryCharging size={12} /> Battery
+              </span>
+              <strong className="m3-num" style={{ fontSize: 20 }}>
+                {tel ? `${tel.battery_pct}%` : "—"}
+              </strong>
+              <span className="m3-muted" style={{ fontSize: 11 }}>
+                {tel?.is_charging ? `Charging${tel.charge_eta_min ? ` · ${tel.charge_eta_min}m left` : ""}` : "On battery"}
+              </span>
+            </div>
+            <div className="m3-stat-card">
+              <span className="m3-muted">
+                <Thermometer size={12} /> Temp
+              </span>
+              <strong className="m3-num" style={{ fontSize: 20 }}>
+                {tel && tel.battery_temp_c > 0 ? `${tel.battery_temp_c.toFixed(1)}°C` : "—"}
+              </strong>
+              <span className="m3-muted" style={{ fontSize: 11 }}>
+                {tel && tel.battery_temp_c >= 42 ? "Warm!" : "Healthy"}
+              </span>
+            </div>
+            <div className="m3-stat-card">
+              <span className="m3-muted">
+                <Wifi size={12} /> Signal
+              </span>
+              <strong className="m3-num" style={{ fontSize: 20 }}>
+                {tel ? `${tel.wifi_rssi_dbm}` : "—"}
+              </strong>
+              <span className="m3-muted" style={{ fontSize: 11 }}>dBm Wi-Fi</span>
+            </div>
+            <div className="m3-stat-card">
+              <span className="m3-muted">
+                <Volume2 size={12} /> Ringer
+              </span>
+              <strong style={{ fontSize: 17, textTransform: "capitalize" }}>
+                {tel?.ringer_mode || "—"}
+              </strong>
+              <span className="m3-muted" style={{ fontSize: 11 }}>
+                {tel && tel.storage_total_bytes > 0
+                  ? `${(tel.storage_free_bytes / 1e9).toFixed(0)} GB free`
+                  : "Storage"}
+              </span>
+            </div>
+          </div>
+
+          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+            <button
+              className="m3-btn"
+              onClick={() =>
+                invoke("find_phone", { ringStart: true, ringerMode: null })
+                  .then(() => notify("info", "Ringing phone at max volume (bypasses silent)"))
+                  .catch((e) => notify("warn", String(e)))
+              }
+            >
+              Ring My Phone
+            </button>
+            <button
+              className="m3-btn outlined"
+              onClick={() => invoke("find_phone", { ringStart: false, ringerMode: null })}
+            >
+              Stop Ringing
+            </button>
+            {(["normal", "vibrate", "silent"] as const).map((mode) => (
+              <button
+                key={mode}
+                className={`m3-swatch ${tel?.ringer_mode === mode ? "active" : ""}`}
+                onClick={() => invoke("find_phone", { ringStart: false, ringerMode: mode }).then(load)}
+                style={{ textTransform: "capitalize" }}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="m3-card">
+          <h2 className="m3-title">
+            <Bell size={17} /> Send Alert to Phone
+          </h2>
+          <span className="m3-muted">
+            Push a custom reminder or notification directly from Windows onto your phone.
+          </span>
+          <div className="m3-field">
+            <label>Title</label>
+            <input value={revTitle} onChange={(e) => setRevTitle(e.target.value)} placeholder="Laundry done" />
+          </div>
+          <div className="m3-field">
+            <label>Message</label>
+            <input value={revBody} onChange={(e) => setRevBody(e.target.value)} placeholder="Head downstairs in 5 min" />
+          </div>
+          <button
+            className="m3-btn tonal"
+            onClick={() =>
+              invoke("send_reverse_alert", { title: revTitle || "BridgerDroid PC", text: revBody })
+                .then(() => {
+                  setRevTitle("");
+                  setRevBody("");
+                  notify("info", "Alert sent to phone");
+                })
+                .catch((e) => notify("warn", String(e)))
+            }
+          >
+            <Send size={14} /> Push to Phone
+          </button>
+        </div>
+      </div>
+
+      <div className="m3-card">
+        <div className="m3-card-head">
+          <h2 className="m3-title">
+            <MessageSquare size={17} /> SMS Messages ({comms?.sms_messages.length ?? 0})
+          </h2>
+          <button
+            className="m3-btn outlined"
+            onClick={() => invoke("request_sms_sync", { limit: 40 }).then(() => notify("info", "Refreshing SMS threads…"))}
+          >
+            <RefreshCw size={14} /> Sync SMS
+          </button>
+        </div>
+
+        <div className="m3-fields-row">
+          <div className="m3-field" style={{ maxWidth: 220 }}>
+            <label>Recipient Phone Number</label>
+            <input value={smsTo} onChange={(e) => setSmsTo(e.target.value)} placeholder="+91 98…" />
+          </div>
+          <div className="m3-field">
+            <label>Message</label>
+            <input
+              value={smsBody}
+              onChange={(e) => setSmsBody(e.target.value)}
+              placeholder="Write SMS…"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && smsTo.trim() && smsBody.trim()) {
+                  invoke("send_sms", { address: smsTo.trim(), body: smsBody.trim() })
+                    .then(() => {
+                      setSmsBody("");
+                      notify("info", "SMS queued for sending");
+                    })
+                    .catch((err) => notify("warn", String(err)));
+                }
+              }}
+            />
+          </div>
+          <button
+            className="m3-btn"
+            style={{ alignSelf: "flex-end" }}
+            disabled={!smsTo.trim() || !smsBody.trim()}
+            onClick={() =>
+              invoke("send_sms", { address: smsTo.trim(), body: smsBody.trim() })
+                .then(() => {
+                  setSmsBody("");
+                  notify("info", "SMS queued for sending");
+                })
+                .catch((err) => notify("warn", String(err)))
+            }
+          >
+            <Send size={14} /> Send
+          </button>
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 380, overflowY: "auto" }}>
+          {(comms?.sms_messages ?? []).length === 0 ? (
+            <div className="m3-muted">No SMS synced yet — grant SMS permission on Android and click Sync SMS.</div>
+          ) : (
+            (comms?.sms_messages ?? []).map((m) => (
+              <div
+                key={m.id}
+                className="m3-card tonal"
+                style={{ padding: "10px 14px", gap: 4, cursor: "pointer" }}
+                onClick={() => setSmsTo(m.address)}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
+                  <strong>{m.contact_name || m.address}</strong>
+                  <span className="m3-muted m3-num">
+                    {m.is_outgoing ? "Sent · " : ""}
+                    {new Date(m.timestamp_ms).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                  </span>
+                </div>
+                <div className="m3-muted" style={{ color: "var(--md-text)" }}>{m.body}</div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -25,7 +25,8 @@ data class DockTileUi(
     val icon: String,
     val color: String,
     val actionKind: String,
-    val payload: String
+    val payload: String,
+    val confirm: Boolean = false
 )
 
 data class DockPageUi(
@@ -221,7 +222,8 @@ class DockModule(private val session: SessionClient) {
                                     icon = t.optString("icon", "zap"),
                                     color = t.optString("color", "#4F5DE8"),
                                     actionKind = t.getString("action_kind"),
-                                    payload = t.getString("payload")
+                                    payload = t.getString("payload"),
+                                    confirm = t.optBoolean("confirm", false)
                                 )
                             )
                         }

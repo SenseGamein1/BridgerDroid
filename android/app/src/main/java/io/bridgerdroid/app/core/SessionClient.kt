@@ -350,6 +350,7 @@ class SessionClient(private val identity: IdentityManager) {
         scope.launch(Dispatchers.IO) {
             readLoop(socket, ack.deviceName, transportLabel)
         }
+        sendPingNow(scope)
     }
 
     private fun readLoop(socket: SSLSocket, peerName: String, transportLabel: String) {

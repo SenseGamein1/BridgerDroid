@@ -49,6 +49,9 @@ fun ClipboardScreen(
     val history by (service?.clipboardModule?.history?.collectAsState() ?: remember {
         mutableStateOf(emptyList())
     })
+    val engineLabel by (service?.clipboardModule?.engineLabel?.collectAsState() ?: remember {
+        mutableStateOf("Ready")
+    })
     var search by remember { mutableStateOf("") }
     var draftText by remember { mutableStateOf("") }
     var markSensitive by remember { mutableStateOf(false) }
@@ -81,9 +84,9 @@ fun ClipboardScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "Push current phone clipboard, send text/links, or use Quick Settings tile & Share Sheet anytime.",
+                        "Engine: $engineLabel · Copies auto-sync to PC when ADB Booster or Accessibility Fallback is active.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {

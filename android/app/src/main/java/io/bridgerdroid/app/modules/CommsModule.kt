@@ -11,6 +11,7 @@ import io.bridgerdroid.app.proto.NotificationOp
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.app.WallpaperManager
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -73,6 +74,7 @@ class CommsModule(
     private var prevAlarmVol: Int = -1
     private var phoneStateReceiver: BroadcastReceiver? = null
     private var lastIncomingNumber: String = ""
+    @Volatile private var lastDisconnectedAtMs: Long = 0L
 
     private val _pcMedia = MutableStateFlow(PcMediaInfo())
     val pcMedia: StateFlow<PcMediaInfo> = _pcMedia.asStateFlow()
@@ -113,16 +115,22 @@ class CommsModule(
             }
         }
 
-        // Send all active notifications ONLY on actual disconnect->connect transitions (never on RTT ping updates!)
+        // Send all active notifications ONLY on real reconnect (>15s offline), NEVER on brief USB<->LAN blips!
         scope.launch(Dispatchers.IO) {
             session.state
                 .map { it.connected }
                 .distinctUntilChanged()
                 .collectLatest { isConnected ->
                     if (isConnected) {
-                        delay(600L)
-                        BridgeNotificationListener.instance?.syncAllActiveNotifications(resetIcons = true)
+                        val wasLongOffline = lastDisconnectedAtMs == 0L ||
+                            (System.currentTimeMillis() - lastDisconnectedAtMs) > 15_000L
+                        delay(700L)
+                        if (wasLongOffline) {
+                            BridgeNotificationListener.instance?.syncAllActiveNotifications(resetIcons = true)
+                        }
                         pushTelemetry(scope)
+                    } else {
+                        lastDisconnectedAtMs = System.currentTimeMillis()
                     }
                 }
         }
@@ -238,6 +246,11 @@ class CommsModule(
         val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         @Suppress("DEPRECATION")
         val rssi = runCatching { wifi?.connectionInfo?.rssi ?: 0 }.getOrDefault(0)
+        val battIntent = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        val tempC = (battIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
+        val wallpaperHex = extractWallpaperSeedHex()
 
         session.sendEnvelope(scope) {
             setTelemetry(
@@ -248,8 +261,20 @@ class CommsModule(
                     .setStorageFreeBytes(freeBytes)
                     .setStorageTotalBytes(totalBytes)
                     .setRingerMode(ringer)
+                    .setWallpaperSeedHex(wallpaperHex)
+                    .setBatteryTempC(tempC)
             )
         }
+    }
+
+    private fun extractWallpaperSeedHex(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return ""
+        return runCatching {
+            val wm = WallpaperManager.getInstance(context)
+            val colors = wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM) ?: return@runCatching ""
+            val primary = colors.primaryColor.toArgb()
+            String.format("#%06X", primary and 0xFFFFFF)
+        }.getOrDefault("")
     }
 
     private fun sendSmsList(scope: CoroutineScope, req: SmsSyncRequest) {

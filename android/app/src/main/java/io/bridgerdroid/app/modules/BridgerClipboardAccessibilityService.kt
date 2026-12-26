@@ -1,0 +1,79 @@
+package io.bridgerdroid.app.modules
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ComponentName
+import android.content.Context
+import android.provider.Settings
+import android.view.accessibility.AccessibilityEvent
+import io.bridgerdroid.app.core.DiagnosticsLog
+
+/**
+ * Optional, opt-in zero-ADB auto-clipboard trigger.
+ * Never reads screen content (canRetrieveWindowContent=false) — only detects copy gestures/toasts
+ * and notifies ClipboardModule to grab the new clipboard item via focus overlay.
+ */
+class BridgerClipboardAccessibilityService : AccessibilityService() {
+    @Volatile private var lastTriggerMs = 0L
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+        serviceInfo = serviceInfo?.apply {
+            flags = flags or AccessibilityServiceInfo.DEFAULT
+        }
+        DiagnosticsLog.info("Clipboard", "Accessibility auto-clipboard fallback connected")
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val ev = event ?: return
+        if (ev.packageName?.toString() == packageName) return
+        val now = System.currentTimeMillis()
+        if (now - lastTriggerMs < 350L) return
+
+        val shouldTrigger = when (ev.eventType) {
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                val txt = buildString {
+                    ev.text.forEach { append(it).append(' ') }
+                    ev.contentDescription?.let { append(it) }
+                }.lowercase()
+                txt.contains("copy") || txt.contains("copied") || txt.contains("cut")
+            }
+            AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
+                val txt = ev.text.joinToString(" ").lowercase()
+                txt.contains("copied") || txt.contains("clipboard")
+            }
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
+                // Only nudge briefly after active selection changes (debounced)
+                (now - lastTriggerMs) > 1200L
+            }
+            else -> false
+        }
+
+        if (shouldTrigger) {
+            lastTriggerMs = now
+            onCopyHint?.invoke()
+        }
+    }
+
+    override fun onInterrupt() {}
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile var instance: BridgerClipboardAccessibilityService? = null
+        @Volatile var onCopyHint: (() -> Unit)? = null
+
+        fun isEnabled(context: Context): Boolean {
+            val enabled = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ).orEmpty()
+            val cn = ComponentName(context, BridgerClipboardAccessibilityService::class.java)
+            return enabled.contains(cn.flattenToString()) || enabled.contains(cn.flattenToShortString())
+        }
+    }
+}

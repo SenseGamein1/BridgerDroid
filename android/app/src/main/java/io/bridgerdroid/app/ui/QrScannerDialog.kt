@@ -101,15 +101,16 @@ fun QrScannerDialog(
                                         try {
                                             val text = decodeQrFromImage(reader, image)
                                             if (text != null &&
-                                                text.startsWith("bridgerdroid://pair") &&
+                                                (text.startsWith("bridgerdroid://pair") || text.startsWith("birdgerdroid://pair")) &&
                                                 handled.compareAndSet(false, true)
                                             ) {
                                                 ContextCompat.getMainExecutor(context).execute {
                                                     onQrScanned(text)
                                                 }
                                             }
+                                        } catch (_: Throwable) {
                                         } finally {
-                                            image.close()
+                                            runCatching { image.close() }
                                         }
                                     }
                                 }

@@ -26,14 +26,18 @@ struct CpuTimesState {
 pub struct WindowsBackend {
     cpu_state: Mutex<CpuTimesState>,
     mic_tx: Mutex<Option<std::sync::mpsc::Sender<MicAudioMsg>>>,
+    phone_audio_tx: Mutex<Option<std::sync::mpsc::Sender<MicAudioMsg>>>,
     loopback_stop: Mutex<Option<Arc<AtomicBool>>>,
     vcam_frames: AtomicU64,
     vcam_dims: Mutex<(u32, u32)>,
     vcam_shm: Mutex<Option<usize>>,
+    vcam_lib: Mutex<Option<usize>>,
+    vcam_session_active: AtomicBool,
+    vcam_session_error: Mutex<Option<String>>,
 }
 
 enum MicAudioMsg {
-    Pcm(u32, Vec<u8>),
+    Pcm(u32, Vec<u8>, Option<String>),
     Stop,
 }
 
@@ -42,10 +46,14 @@ impl WindowsBackend {
         Self {
             cpu_state: Mutex::new(CpuTimesState::default()),
             mic_tx: Mutex::new(None),
+            phone_audio_tx: Mutex::new(None),
             loopback_stop: Mutex::new(None),
             vcam_frames: AtomicU64::new(0),
             vcam_dims: Mutex::new((VCAM_SHM_WIDTH, VCAM_SHM_HEIGHT)),
             vcam_shm: Mutex::new(None),
+            vcam_lib: Mutex::new(None),
+            vcam_session_active: AtomicBool::new(false),
+            vcam_session_error: Mutex::new(None),
         }
     }
 }
@@ -813,24 +821,32 @@ impl PlatformBackend for WindowsBackend {
         let dll = find_vcam_dll_path();
         let dll_built = dll.is_some();
         let dll_registered = is_vcam_com_registered();
+        let session_active = self.vcam_session_active.load(Ordering::Relaxed);
+        let session_error = self.vcam_session_error.lock().expect("vcam err").clone();
         let frames = self.vcam_frames.load(Ordering::Relaxed);
         let (w, h) = *self.vcam_dims.lock().expect("vcam dims");
-        let status_msg = if dll_registered {
-            "Ready — select 'BridgerDroid Camera' in Zoom / Discord / OBS / Windows Camera".to_string()
+        let status_msg = if session_active {
+            "LIVE in Windows 11 (MFCreateVirtualCamera active) — pick 'BridgerDroid Camera' in Zoom/Discord/OBS/Camera".to_string()
+        } else if let Some(err) = &session_error {
+            format!("Virtual Camera session failed: {err}")
+        } else if dll_registered {
+            "COM registered — click Start Virtual Camera to register live device with Windows 11".to_string()
         } else if dll_built {
-            "DLL built — click 'Register Virtual Camera' (one-time) to expose in apps".to_string()
+            "DLL ready — click Start Virtual Camera (auto-registers per-user with zero admin)".to_string()
         } else {
             "Virtual camera DLL not found beside app — rebuild windows-vcam/".to_string()
         };
         VcamStatusDto {
             dll_built,
             dll_registered,
-            active: frames > 0,
+            session_active,
+            active: frames > 0 || session_active,
             frames_written: frames,
             width: w,
             height: h,
             dll_path: dll.map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
             status_msg,
+            session_error,
         }
     }
 
@@ -838,6 +854,11 @@ impl PlatformBackend for WindowsBackend {
         let Some(dll) = find_vcam_dll_path() else {
             return Err("bridgerdroid_vcam.dll not found — compile windows-vcam/ first".to_string());
         };
+        // Per-user DllRegisterServer works with ZERO admin via LoadLibraryW + HKCU\Software\Classes
+        let direct = call_vcam_dll_register(&dll);
+        if direct.is_ok() {
+            return Ok("Registered BridgerDroid Virtual Camera (per-user HKCU)".to_string());
+        }
         let status = Command::new("regsvr32.exe")
             .args(["/s", &dll.to_string_lossy()])
             .creation_flags(CREATE_NO_WINDOW)
@@ -846,8 +867,238 @@ impl PlatformBackend for WindowsBackend {
         if status.success() {
             Ok("Registered BridgerDroid Virtual Camera COM server".to_string())
         } else {
-            Err("regsvr32 requires Administrator rights once — run BridgerDroid or installer as Admin".to_string())
+            Err("Registration failed — run BridgerDroid once as Admin or check antivirus.".to_string())
         }
+    }
+
+    fn start_vcam_session(&self) -> Result<String, String> {
+        let Some(dll) = find_vcam_dll_path() else {
+            let msg = "bridgerdroid_vcam.dll missing beside executable".to_string();
+            *self.vcam_session_error.lock().expect("vcam err") = Some(msg.clone());
+            return Err(msg);
+        };
+        // Ensure shared memory exists BEFORE starting the MF camera source
+        {
+            let mut shm_g = self.vcam_shm.lock().expect("vcam shm");
+            if shm_g.is_none() {
+                *shm_g = open_or_create_vcam_shm();
+            }
+        }
+        let mut lib_g = self.vcam_lib.lock().expect("vcam lib");
+        let hmod = if let Some(raw) = *lib_g {
+            raw
+        } else {
+            let raw = load_library_w(&dll)?;
+            *lib_g = Some(raw);
+            raw
+        };
+        let hr = unsafe { call_vcam_start(hmod)? };
+        if hr >= 0 {
+            self.vcam_session_active.store(true, Ordering::Relaxed);
+            *self.vcam_session_error.lock().expect("vcam err") = None;
+            Ok("Windows 11 Virtual Camera 'BridgerDroid Camera' is now LIVE!".to_string())
+        } else {
+            let msg = format!("MFCreateVirtualCamera failed (HRESULT 0x{:08X})", hr as u32);
+            self.vcam_session_active.store(false, Ordering::Relaxed);
+            *self.vcam_session_error.lock().expect("vcam err") = Some(msg.clone());
+            Err(msg)
+        }
+    }
+
+    fn stop_vcam_session(&self) {
+        if let Some(hmod) = *self.vcam_lib.lock().expect("vcam lib") {
+            unsafe { call_vcam_stop(hmod) };
+        }
+        self.vcam_session_active.store(false, Ordering::Relaxed);
+    }
+
+    fn ocr_image_file(&self, path: &str) -> Result<String, String> {
+        run_winrt_ocr(path)
+    }
+
+    fn find_running_process(&self, names: &[String]) -> Option<String> {
+        if names.is_empty() {
+            return None;
+        }
+        find_matching_running_process(names)
+    }
+
+    fn list_waveout_devices(&self) -> Vec<String> {
+        list_waveout_names()
+    }
+
+    fn start_clipboard_listener(&self, on_change: Arc<dyn Fn() + Send + Sync>) {
+        // Event-driven Win32 WM_CLIPBOARDUPDATE message-only window (0% idle CPU, <1ms latency!)
+        use windows::core::w;
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::System::DataExchange::AddClipboardFormatListener;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
+            TranslateMessage, HWND_MESSAGE, MSG, WM_CLIPBOARDUPDATE, WNDCLASSW,
+        };
+
+        static CLIP_CB: std::sync::OnceLock<Arc<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+        let _ = CLIP_CB.set(on_change);
+
+        unsafe extern "system" fn wnd_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            if msg == WM_CLIPBOARDUPDATE {
+                if let Some(cb) = CLIP_CB.get() {
+                    cb();
+                }
+                return LRESULT(0);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+
+        std::thread::spawn(|| unsafe {
+            let class_name = w!("BridgerDroidClipWatcher");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wnd_proc),
+                lpszClassName: class_name,
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+            let Ok(hwnd) = CreateWindowExW(
+                Default::default(),
+                class_name,
+                w!(""),
+                Default::default(),
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                None,
+                None,
+                None,
+            ) else {
+                return;
+            };
+            let _ = AddClipboardFormatListener(hwnd);
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, hwnd, 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        });
+    }
+
+    fn is_fullscreen_game_active(&self) -> bool {
+        use windows::Win32::UI::Shell::{
+            SHQueryUserNotificationState, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        unsafe {
+            match SHQueryUserNotificationState() {
+                Ok(st) => st == QUNS_RUNNING_D3D_FULL_SCREEN || st == QUNS_BUSY,
+                Err(_) => false,
+            }
+        }
+    }
+
+    fn capture_screenshot_png(&self) -> Result<String, String> {
+        use windows::Win32::Graphics::Gdi::{
+            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+            GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+            DIB_RGB_COLORS, SRCCOPY,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+        };
+
+        let w = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1);
+        let h = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(1);
+        let mut pixels = vec![0u8; (w as usize) * (h as usize) * 4];
+
+        unsafe {
+            let hdc_screen = GetDC(None);
+            let hdc_mem = CreateCompatibleDC(hdc_screen);
+            let hbm = CreateCompatibleBitmap(hdc_screen, w, h);
+            let old = SelectObject(hdc_mem, hbm);
+            let _ = BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, 0, 0, SRCCOPY);
+            SelectObject(hdc_mem, old);
+
+            let mut bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h, // top-down
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let rows = GetDIBits(
+                hdc_mem,
+                hbm,
+                0,
+                h as u32,
+                Some(pixels.as_mut_ptr() as *mut core::ffi::c_void),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+            let _ = DeleteObject(hbm);
+            let _ = DeleteDC(hdc_mem);
+            ReleaseDC(None, hdc_screen);
+            if rows == 0 {
+                return Err("GDI GetDIBits screenshot capture failed".to_string());
+            }
+        }
+
+        // Convert BGRA -> RGBA for PNG encode
+        for chunk in pixels.as_chunks_mut::<4>().0 {
+            chunk.swap(0, 2);
+            chunk[3] = 255;
+        }
+        let img = image::RgbaImage::from_raw(w as u32, h as u32, pixels)
+            .ok_or_else(|| "Invalid screenshot buffer".to_string())?;
+        let dir = std::env::temp_dir().join("BridgerDroid").join("pc_shots");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(format!("pc_shot_{}.png", chrono::Utc::now().timestamp_millis()));
+        img.save(&path).map_err(|e| format!("Save screenshot PNG: {e}"))?;
+        Ok(path.to_string_lossy().to_string())
+    }
+
+    fn trim_working_set(&self) {
+        use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+        use windows::Win32::System::Threading::GetCurrentProcess;
+        unsafe {
+            let _ = K32EmptyWorkingSet(GetCurrentProcess());
+        }
+    }
+
+    fn start_extra_hotkeys(
+        &self,
+        on_screenshot_to_phone: Box<dyn Fn() + Send + Sync>,
+        on_paste_stack: Box<dyn Fn() + Send + Sync>,
+    ) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
+
+        std::thread::spawn(move || unsafe {
+            // ID 3: Ctrl+Alt+S -> Capture PC Screenshot & beam to Phone
+            let _ = RegisterHotKey(None, 3, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x53);
+            // ID 4: Ctrl+Alt+V -> Paste Stack (cycle recent clipboard items)
+            let _ = RegisterHotKey(None, 4, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x56);
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if msg.message == WM_HOTKEY {
+                    match msg.wParam.0 {
+                        3 => on_screenshot_to_phone(),
+                        4 => on_paste_stack(),
+                        _ => {}
+                    }
+                }
+            }
+        });
     }
 
     fn push_vcam_frame_jpeg(&self, jpeg_bytes: &[u8], flip_h: bool) {
@@ -1241,6 +1492,10 @@ impl PlatformBackend for WindowsBackend {
     }
 
     fn play_mic_pcm(&self, sample_rate: u32, pcm_le16: &[u8]) {
+        self.play_mic_pcm_to(sample_rate, pcm_le16, None);
+    }
+
+    fn play_mic_pcm_to(&self, sample_rate: u32, pcm_le16: &[u8], target_substr: Option<&str>) {
         let mut g = self.mic_tx.lock().expect("mic lock");
         if g.is_none() {
             let (tx, rx) = std::sync::mpsc::channel::<MicAudioMsg>();
@@ -1248,7 +1503,11 @@ impl PlatformBackend for WindowsBackend {
             *g = Some(tx);
         }
         if let Some(tx) = g.as_ref() {
-            let _ = tx.send(MicAudioMsg::Pcm(sample_rate, pcm_le16.to_vec()));
+            let _ = tx.send(MicAudioMsg::Pcm(
+                sample_rate,
+                pcm_le16.to_vec(),
+                target_substr.map(|s| s.to_string()),
+            ));
         }
     }
 
@@ -1257,6 +1516,66 @@ impl PlatformBackend for WindowsBackend {
             let _ = tx.send(MicAudioMsg::Stop);
         }
     }
+
+    fn play_phone_audio_pcm(&self, sample_rate: u32, pcm_le16: &[u8]) {
+        let mut g = self.phone_audio_tx.lock().expect("phone audio lock");
+        if g.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel::<MicAudioMsg>();
+            std::thread::spawn(move || run_waveout_player(rx));
+            *g = Some(tx);
+        }
+        if let Some(tx) = g.as_ref() {
+            let _ = tx.send(MicAudioMsg::Pcm(sample_rate, pcm_le16.to_vec(), None));
+        }
+    }
+
+    fn stop_phone_audio_playback(&self) {
+        if let Some(tx) = self.phone_audio_tx.lock().expect("phone audio lock").as_ref() {
+            let _ = tx.send(MicAudioMsg::Stop);
+        }
+    }
+}
+
+fn list_waveout_names() -> Vec<String> {
+    use windows::Win32::Media::Audio::{waveOutGetDevCapsW, waveOutGetNumDevs, WAVEOUTCAPSW};
+    unsafe {
+        let count = waveOutGetNumDevs();
+        let mut out = Vec::with_capacity(count as usize);
+        for idx in 0..count {
+            let mut caps = WAVEOUTCAPSW::default();
+            if waveOutGetDevCapsW(idx as usize, &mut caps, size_of::<WAVEOUTCAPSW>() as u32) == 0 {
+                let sz = std::ptr::addr_of!(caps.szPname).read_unaligned();
+                let end = sz.iter().position(|&c| c == 0).unwrap_or(sz.len());
+                let name = String::from_utf16_lossy(&sz[..end]).trim().to_string();
+                if !name.is_empty() {
+                    out.push(name);
+                }
+            }
+        }
+        out
+    }
+}
+
+fn find_waveout_device_id(substr: Option<&str>) -> u32 {
+    use windows::Win32::Media::Audio::{waveOutGetDevCapsW, waveOutGetNumDevs, WAVEOUTCAPSW, WAVE_MAPPER};
+    let Some(needle) = substr.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()) else {
+        return WAVE_MAPPER;
+    };
+    unsafe {
+        let count = waveOutGetNumDevs();
+        for idx in 0..count {
+            let mut caps = WAVEOUTCAPSW::default();
+            if waveOutGetDevCapsW(idx as usize, &mut caps, size_of::<WAVEOUTCAPSW>() as u32) == 0 {
+                let sz = std::ptr::addr_of!(caps.szPname).read_unaligned();
+                let end = sz.iter().position(|&c| c == 0).unwrap_or(sz.len());
+                let name = String::from_utf16_lossy(&sz[..end]).to_lowercase();
+                if name.contains(&needle) {
+                    return idx;
+                }
+            }
+        }
+    }
+    WAVE_MAPPER
 }
 
 fn run_waveout_player(rx: std::sync::mpsc::Receiver<MicAudioMsg>) {
@@ -1269,6 +1588,7 @@ fn run_waveout_player(rx: std::sync::mpsc::Receiver<MicAudioMsg>) {
 
     let mut handle: Option<HWAVEOUT> = None;
     let mut active_sr: u32 = 0;
+    let mut active_dev_id: u32 = WAVE_MAPPER;
     let mut pending: VecDeque<(Box<WAVEHDR>, Vec<u8>)> = VecDeque::new();
 
     while let Ok(msg) = rx.recv() {
@@ -1282,10 +1602,12 @@ fn run_waveout_player(rx: std::sync::mpsc::Receiver<MicAudioMsg>) {
                     let _ = waveOutClose(h);
                 }
                 active_sr = 0;
+                active_dev_id = WAVE_MAPPER;
             },
-            MicAudioMsg::Pcm(sr, data) => unsafe {
+            MicAudioMsg::Pcm(sr, data, target_substr) => unsafe {
                 let target_sr = sr.clamp(8000, 48000);
-                if handle.is_none() || active_sr != target_sr {
+                let target_dev = find_waveout_device_id(target_substr.as_deref());
+                if handle.is_none() || active_sr != target_sr || active_dev_id != target_dev {
                     if let Some(h) = handle.take() {
                         let _ = waveOutReset(h);
                         while let Some((mut hdr, _buf)) = pending.pop_front() {
@@ -1305,7 +1627,7 @@ fn run_waveout_player(rx: std::sync::mpsc::Receiver<MicAudioMsg>) {
                     let mut h = HWAVEOUT::default();
                     let mmr = waveOutOpen(
                         Some(&mut h),
-                        WAVE_MAPPER,
+                        target_dev,
                         &fmt,
                         0,
                         0,
@@ -1314,12 +1636,12 @@ fn run_waveout_player(rx: std::sync::mpsc::Receiver<MicAudioMsg>) {
                     if mmr == 0 {
                         handle = Some(h);
                         active_sr = target_sr;
+                        active_dev_id = target_dev;
                     } else {
                         continue;
                     }
                 }
                 let Some(h) = handle else { continue };
-                // Reap finished buffers
                 while let Some((hdr, _)) = pending.front() {
                     if (hdr.dwFlags & WHDR_DONE) != 0 {
                         if let Some((mut done_hdr, _)) = pending.pop_front() {
@@ -1330,7 +1652,7 @@ fn run_waveout_player(rx: std::sync::mpsc::Receiver<MicAudioMsg>) {
                     }
                 }
                 if pending.len() > 24 {
-                    continue; // drop to prevent unbounded audio latency
+                    continue;
                 }
                 let mut buf = data;
                 let mut hdr = Box::new(WAVEHDR {
@@ -1477,8 +1799,8 @@ fn xml_escape(s: &str) -> String {
 fn read_core_audio_mixer() -> AudioMixerSnapshot {
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
-        eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
-        ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        eCapture, eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2,
+        IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
     };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
@@ -1512,6 +1834,29 @@ fn read_core_audio_mixer() -> AudioMixerSnapshot {
                     snap.outputs.push(AudioEndpointDto {
                         is_default: eid == default_id,
                         endpoint_id: eid.clone(),
+                        name: friendly,
+                    });
+                }
+            }
+        }
+
+        let default_cap_id = enumerator
+            .GetDefaultAudioEndpoint(eCapture, eMultimedia)
+            .ok()
+            .and_then(|d| d.GetId().ok())
+            .map(|id| id.to_string().unwrap_or_default())
+            .unwrap_or_default();
+
+        if let Ok(cap_col) = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) {
+            let count = cap_col.GetCount().unwrap_or(0);
+            for i in 0..count {
+                if let Ok(dev) = cap_col.Item(i) {
+                    let eid = dev.GetId().map(|s| s.to_string().unwrap_or_default()).unwrap_or_default();
+                    let friendly = read_audio_endpoint_friendly_name(&dev)
+                        .unwrap_or_else(|| format!("Audio Input #{}", i + 1));
+                    snap.inputs.push(AudioEndpointDto {
+                        is_default: eid == default_cap_id,
+                        endpoint_id: eid,
                         name: friendly,
                     });
                 }
@@ -1923,10 +2268,12 @@ fn find_vcam_dll_path() -> Option<std::path::PathBuf> {
 
 fn is_vcam_com_registered() -> bool {
     use windows::core::w;
-    use windows::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CLASSES_ROOT, KEY_READ};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ,
+    };
     unsafe {
         let mut hkey = HKEY::default();
-        let ok = RegOpenKeyExW(
+        let ok_sys = RegOpenKeyExW(
             HKEY_CLASSES_ROOT,
             w!(r"CLSID\{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D55}"),
             0,
@@ -1934,11 +2281,143 @@ fn is_vcam_com_registered() -> bool {
             &mut hkey,
         )
         .is_ok();
-        if ok {
+        if ok_sys {
+            let _ = RegCloseKey(hkey);
+            return true;
+        }
+        let ok_user = RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Classes\CLSID\{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D55}"),
+            0,
+            KEY_READ,
+            &mut hkey,
+        )
+        .is_ok();
+        if ok_user {
             let _ = RegCloseKey(hkey);
         }
-        ok
+        ok_user
     }
+}
+
+fn load_library_w(dll: &std::path::Path) -> Result<usize, String> {
+    use windows::core::HSTRING;
+    use windows::Win32::System::LibraryLoader::LoadLibraryW;
+    let wide = HSTRING::from(dll.to_string_lossy().to_string());
+    let hmod = unsafe { LoadLibraryW(&wide) }
+        .map_err(|e| format!("LoadLibraryW({}): {e}", dll.display()))?;
+    Ok(hmod.0 as usize)
+}
+
+fn call_vcam_dll_register(dll: &std::path::Path) -> Result<(), String> {
+    use windows::core::s;
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::LibraryLoader::GetProcAddress;
+    let raw = load_library_w(dll)?;
+    let hmod = HMODULE(raw as *mut core::ffi::c_void);
+    let proc_opt = unsafe { GetProcAddress(hmod, s!("DllRegisterServer")) };
+    let Some(proc_fn) = proc_opt else {
+        return Err("DllRegisterServer export missing".to_string());
+    };
+    let func: unsafe extern "system" fn() -> i32 = unsafe { std::mem::transmute(proc_fn) };
+    let hr = unsafe { func() };
+    if hr >= 0 {
+        Ok(())
+    } else {
+        Err(format!("DllRegisterServer HRESULT 0x{:08X}", hr as u32))
+    }
+}
+
+unsafe fn call_vcam_start(raw_hmod: usize) -> Result<i32, String> {
+    use windows::core::s;
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::LibraryLoader::GetProcAddress;
+    let hmod = HMODULE(raw_hmod as *mut core::ffi::c_void);
+    let Some(proc_fn) = GetProcAddress(hmod, s!("BridgerVCamStart")) else {
+        return Err("BridgerVCamStart export missing — rebuild bridgerdroid_vcam.dll".to_string());
+    };
+    let func: unsafe extern "system" fn() -> i32 = std::mem::transmute(proc_fn);
+    Ok(func())
+}
+
+unsafe fn call_vcam_stop(raw_hmod: usize) {
+    use windows::core::s;
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::LibraryLoader::GetProcAddress;
+    let hmod = HMODULE(raw_hmod as *mut core::ffi::c_void);
+    if let Some(proc_fn) = GetProcAddress(hmod, s!("BridgerVCamStop")) {
+        let func: unsafe extern "system" fn() = std::mem::transmute(proc_fn);
+        func();
+    }
+}
+
+fn find_matching_running_process(names: &[String]) -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    let wanted: Vec<String> = names.iter().map(|n| n.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
+    if wanted.is_empty() {
+        return None;
+    }
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut hit = None;
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let end = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+                let exe = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
+                if wanted.iter().any(|w| exe == *w || exe.contains(w)) {
+                    hit = Some(String::from_utf16_lossy(&entry.szExeFile[..end]));
+                    break;
+                }
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        hit
+    }
+}
+
+fn run_winrt_ocr(path: &str) -> Result<String, String> {
+    use windows::Graphics::Imaging::BitmapDecoder;
+    use windows::Media::Ocr::OcrEngine;
+    use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+
+    let bytes = std::fs::read(path).map_err(|e| format!("read image for OCR: {e}"))?;
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages()
+        .map_err(|e| format!("Windows OCR unavailable: {e}"))?;
+    let stream = InMemoryRandomAccessStream::new().map_err(|e| format!("stream: {e}"))?;
+    let writer = DataWriter::CreateDataWriter(&stream).map_err(|e| format!("writer: {e}"))?;
+    writer.WriteBytes(&bytes).map_err(|e| format!("write bytes: {e}"))?;
+    writer.StoreAsync().map_err(|e| format!("store: {e}"))?.get().map_err(|e| format!("store wait: {e}"))?;
+    writer.FlushAsync().map_err(|e| format!("flush: {e}"))?.get().map_err(|e| format!("flush wait: {e}"))?;
+    let _ = writer.DetachStream();
+    stream.Seek(0).map_err(|e| format!("seek: {e}"))?;
+
+    let decoder = BitmapDecoder::CreateAsync(&stream)
+        .map_err(|e| format!("decoder: {e}"))?
+        .get()
+        .map_err(|e| format!("decoder wait: {e}"))?;
+    let bitmap = decoder
+        .GetSoftwareBitmapAsync()
+        .map_err(|e| format!("bitmap: {e}"))?
+        .get()
+        .map_err(|e| format!("bitmap wait: {e}"))?;
+    let res = engine
+        .RecognizeAsync(&bitmap)
+        .map_err(|e| format!("ocr: {e}"))?
+        .get()
+        .map_err(|e| format!("ocr wait: {e}"))?;
+    let text = res.Text().map_err(|e| format!("ocr text: {e}"))?.to_string_lossy();
+    Ok(text)
 }
 
 fn open_or_create_vcam_shm() -> Option<usize> {

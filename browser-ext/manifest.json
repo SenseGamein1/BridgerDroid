@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "BridgerDroid Companion",
-  "version": "1.0.0",
-  "description": "1-click tab handoff, context-menu send to phone, and clipboard/OTP helper for BridgerDroid.",
+  "version": "3.0.0",
+  "description": "1-click tab handoff, right-click image/link/text send to phone, and clipboard/OTP helper for BridgerDroid.",
   "permissions": ["activeTab", "contextMenus", "storage", "tabs"],
+  "host_permissions": ["http://127.0.0.1:53320/*"],
   "background": {
     "service_worker": "background.js"
   },

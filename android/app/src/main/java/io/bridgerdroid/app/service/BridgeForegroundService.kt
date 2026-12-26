@@ -16,6 +16,9 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import io.bridgerdroid.app.R
+import io.bridgerdroid.app.core.OfflineQueue
+import io.bridgerdroid.app.core.WakeOnLan
+import io.bridgerdroid.app.proto.PowerAction
 import io.bridgerdroid.app.core.DiagnosticsLog
 import io.bridgerdroid.app.core.DiscoveryManager
 import io.bridgerdroid.app.core.IdentityManager
@@ -28,6 +31,7 @@ import io.bridgerdroid.app.modules.CommsModule
 import io.bridgerdroid.app.modules.DockModule
 import io.bridgerdroid.app.modules.GalleryModule
 import io.bridgerdroid.app.modules.MicModule
+import io.bridgerdroid.app.modules.MirrorModule
 import io.bridgerdroid.app.modules.TermuxBridge
 import io.bridgerdroid.app.modules.TransferModule
 import io.bridgerdroid.app.tiles.ClipboardGrabActivity
@@ -72,6 +76,8 @@ class BridgeForegroundService : Service() {
         private set
     lateinit var cameraStreamModule: CameraStreamModule
         private set
+    lateinit var mirrorModule: MirrorModule
+        private set
     lateinit var termuxBridge: TermuxBridge
         private set
     lateinit var moduleManager: ModuleManager
@@ -100,6 +106,7 @@ class BridgeForegroundService : Service() {
         micModule = MicModule(this, session)
         audioRelayModule = AudioRelayModule(session)
         cameraStreamModule = CameraStreamModule(this, session)
+        mirrorModule = MirrorModule(this, session)
         termuxBridge = TermuxBridge(this, session, clipboardModule)
         val prefs = getSharedPreferences("bridgerdroid_prefs", Context.MODE_PRIVATE)
         _minimizeNotif.value = prefs.getBoolean("minimize_persistent_notif", false)
@@ -114,6 +121,7 @@ class BridgeForegroundService : Service() {
                 "mic_only" -> if (enabled) micModule.startListener(serviceScope) else micModule.stopAll()
                 "audio_relay" -> if (enabled) audioRelayModule.startListener(serviceScope) else audioRelayModule.stopAll()
                 "virtual_camera" -> if (enabled) cameraStreamModule.startListener(serviceScope) else cameraStreamModule.stopAll()
+                "screen_mirror" -> if (enabled) mirrorModule.startListener(serviceScope) else mirrorModule.stopAll()
                 "termux_hooks" -> if (enabled) termuxBridge.start(serviceScope) else termuxBridge.stop()
             }
         }
@@ -140,6 +148,9 @@ class BridgeForegroundService : Service() {
         }
         if (moduleManager.isEnabled("virtual_camera")) {
             cameraStreamModule.startListener(serviceScope)
+        }
+        if (moduleManager.isEnabled("screen_mirror")) {
+            mirrorModule.startListener(serviceScope)
         }
         if (moduleManager.isEnabled("termux_hooks")) {
             termuxBridge.start(serviceScope)
@@ -183,7 +194,10 @@ class BridgeForegroundService : Service() {
                 val prev = lastConnectedState
                 if (prev != st.connected) {
                     lastConnectedState = st.connected
-                    // Fire single Connected / Disconnected alert when user toggled off persistent notification OR alerts are enabled
+                    if (st.connected) {
+                        flushOfflineQueue()
+                    }
+                    // Fire single Connected / Disconnected alert when enabled
                     if (_connectionAlertsEnabled.value && (prev != null || st.connected)) {
                         if (st.connected) {
                             postConnectionEventNotification(
@@ -213,9 +227,38 @@ class BridgeForegroundService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_PUSH_CLIPBOARD -> clipboardModule.pushCurrentClipboard(serviceScope)
+            ACTION_LOCK_PC -> dockModule.sendPower(serviceScope, PowerAction.POWER_LOCK)
+            ACTION_MUTE_PC_MIC -> dockModule.triggerTile(
+                serviceScope,
+                io.bridgerdroid.app.modules.DockTileUi("qs_mute_mic", "Mute Mic", "mic-off", "#DC2626", "hotkey", "Ctrl+Shift+M")
+            )
+            ACTION_WAKE_PC -> {
+                val prefs = getSharedPreferences("bridgerdroid_prefs", Context.MODE_PRIVATE)
+                val mac = prefs.getString("pc_mac_address", "").orEmpty()
+                val bcast = prefs.getString("pc_wol_broadcast", "255.255.255.255").orEmpty()
+                if (mac.isNotBlank()) {
+                    serviceScope.launch(Dispatchers.IO) { WakeOnLan.sendMagicPacket(mac, bcast) }
+                }
+            }
         }
         userStopped = false
         return START_STICKY
+    }
+
+    private fun flushOfflineQueue() {
+        val pending = OfflineQueue.list(this)
+        if (pending.isEmpty()) return
+        OfflineQueue.clear(this)
+        serviceScope.launch(Dispatchers.IO) {
+            pending.forEach { item ->
+                when (item.kind) {
+                    "url" -> dockModule.sendTabUrl(serviceScope, item.value)
+                    "uri" -> runCatching { transferModule.sendContentUri(serviceScope, Uri.parse(item.value)) }
+                    else -> clipboardModule.pushText(serviceScope, item.value)
+                }
+            }
+            DiagnosticsLog.info("OfflineQueue", "Delivered ${pending.size} queued item(s) to PC!")
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -283,6 +326,7 @@ class BridgeForegroundService : Service() {
         BridgeNotificationListener.onOtpDetected = null
         BridgeNotificationListener.onNotificationEvent = null
         termuxBridge.stop()
+        mirrorModule.stopAll()
         cameraStreamModule.stopAll()
         audioRelayModule.stopAll()
         micModule.stopAll()
@@ -394,6 +438,9 @@ class BridgeForegroundService : Service() {
         private const val EVENT_NOTIF_ID = 1002
         const val ACTION_STOP = "io.bridgerdroid.app.STOP_BRIDGE"
         const val ACTION_PUSH_CLIPBOARD = "io.bridgerdroid.app.PUSH_CLIPBOARD"
+        const val ACTION_LOCK_PC = "io.bridgerdroid.app.LOCK_PC"
+        const val ACTION_WAKE_PC = "io.bridgerdroid.app.WAKE_PC"
+        const val ACTION_MUTE_PC_MIC = "io.bridgerdroid.app.MUTE_PC_MIC"
 
         fun start(context: Context) {
             val intent = Intent(context, BridgeForegroundService::class.java)

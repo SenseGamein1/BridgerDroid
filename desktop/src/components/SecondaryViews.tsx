@@ -1,0 +1,994 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  CheckSquare,
+  Copy,
+  Download,
+  FileArchive,
+  FolderOpen,
+  Image as ImageIcon,
+  Layers,
+  Package,
+  Play,
+  RefreshCw,
+  ScanText,
+  Send,
+  Share2,
+  Sliders,
+  Smartphone,
+  Terminal,
+  Trash2,
+  Upload,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import type {
+  DockConfig,
+  GalleryItemDto,
+  GallerySnapshotDto,
+  PeripheralsSnapshotDto,
+  ShareDropStatus,
+  StorageBrowseDto,
+  TransferItemDto,
+} from "../types";
+
+type NotifyFn = (kind: "info" | "warn" | "err", text: string) => void;
+
+const WORKSPACE_SCENES = [
+  {
+    id: "focus",
+    label: "Focus Mode",
+    desc: "Switch audio to Speakers, Master 55%, enable DND",
+    json: JSON.stringify({
+      steps: [
+        { kind: "audio_output", target: "speaker" },
+        { kind: "volume", target: "__master__", value: 0.55 },
+        { kind: "dnd", value: true },
+      ],
+    }),
+  },
+  {
+    id: "gaming",
+    label: "Gaming Mode",
+    desc: "Headphones 90%, Discord 100%, Spotify 30%, DND ON",
+    json: JSON.stringify({
+      steps: [
+        { kind: "audio_output", target: "headphone" },
+        { kind: "volume", target: "__master__", value: 0.9 },
+        { kind: "volume", target: "discord", value: 1.0 },
+        { kind: "volume", target: "spotify", value: 0.3 },
+        { kind: "dnd", value: true },
+      ],
+    }),
+  },
+  {
+    id: "chill",
+    label: "Chill / Break",
+    desc: "Master 60%, toggle media Play/Pause, DND OFF",
+    json: JSON.stringify({
+      steps: [
+        { kind: "volume", target: "__master__", value: 0.6 },
+        { kind: "media", target: "play_pause" },
+        { kind: "dnd", value: false },
+      ],
+    }),
+  },
+];
+
+function monthLabel(sec: number): string {
+  if (!sec) return "Older";
+  const d = new Date(sec * 1000);
+  return d.toLocaleString(undefined, { month: "short", year: "numeric" });
+}
+
+export function GalleryView({ notify }: { notify: NotifyFn }) {
+  const [snap, setSnap] = useState<GallerySnapshotDto | null>(null);
+  const [activeBucket, setActiveBucket] = useState("");
+  const [chip, setChip] = useState<"all" | "screenshots" | "camera" | "videos" | "whatsapp">("all");
+  const [limit, setLimit] = useState(90);
+  const [selected, setSelected] = useState<GalleryItemDto | null>(null);
+  const [multiIds, setMultiIds] = useState<string[]>([]);
+  const [lastClickedIdx, setLastClickedIdx] = useState<number | null>(null);
+  const [ocrText, setOcrText] = useState("");
+  const requestedThumbs = useRef<Set<string>>(new Set());
+
+  const load = () => {
+    invoke<GallerySnapshotDto>("get_gallery_snapshot").then(setSnap).catch(() => {});
+  };
+
+  const refreshList = (bucket = activeBucket, reqLimit = limit) => {
+    invoke("gallery_list", { bucketId: bucket, offset: 0, limit: reqLimit, includeAlbums: true }).catch((e) =>
+      notify("warn", String(e))
+    );
+  };
+
+  useEffect(() => {
+    load();
+    refreshList("", 90);
+    const id = window.setInterval(load, 1500);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const missing = (snap?.items ?? [])
+      .filter((i) => !i.thumb_data_url && !requestedThumbs.current.has(i.media_id))
+      .slice(0, 24)
+      .map((i) => i.media_id);
+    if (missing.length > 0) {
+      missing.forEach((id) => requestedThumbs.current.add(id));
+      invoke("gallery_thumbs", { mediaIds: missing, sizePx: 280 }).catch(() => {});
+    }
+  }, [snap?.items]);
+
+  const filtered = useMemo(() => {
+    const items = snap?.items ?? [];
+    return items.filter((i) => {
+      const b = i.bucket_name.toLowerCase();
+      if (chip === "screenshots") return b.includes("screenshot") || i.filename.toLowerCase().includes("screenshot");
+      if (chip === "camera") return b.includes("camera") || b.includes("dcim");
+      if (chip === "videos") return i.kind === "video";
+      if (chip === "whatsapp") return b.includes("whatsapp");
+      return true;
+    });
+  }, [snap?.items, chip]);
+
+  const months = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const it of filtered) {
+      const m = monthLabel(it.date_modified_sec);
+      if (!map.has(m)) map.set(m, it.media_id);
+    }
+    return Array.from(map.entries());
+  }, [filtered]);
+
+  const handleTileClick = (item: GalleryItemDto, idx: number, shift: boolean) => {
+    if (shift && lastClickedIdx !== null) {
+      const [a, b] = [Math.min(lastClickedIdx, idx), Math.max(lastClickedIdx, idx)];
+      const range = filtered.slice(a, b + 1).map((x) => x.media_id);
+      setMultiIds((prev) => Array.from(new Set([...prev, ...range])));
+      return;
+    }
+    if (multiIds.length > 0) {
+      setMultiIds((prev) =>
+        prev.includes(item.media_id) ? prev.filter((id) => id !== item.media_id) : [...prev, item.media_id]
+      );
+      setLastClickedIdx(idx);
+      return;
+    }
+    setLastClickedIdx(idx);
+    setOcrText("");
+    setSelected(item);
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      {snap?.latest_screenshot && (
+        <div className="m3-otp-banner">
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            {snap.latest_screenshot.preview_data_url && (
+              <img
+                src={snap.latest_screenshot.preview_data_url}
+                alt="Latest screenshot"
+                style={{ width: 58, height: 58, borderRadius: 12, objectFit: "cover" }}
+              />
+            )}
+            <div>
+              <strong>Instant Phone Screenshot</strong>
+              <div className="m3-mono">{snap.latest_screenshot.item.filename}</div>
+            </div>
+          </div>
+          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+            <button
+              className="m3-btn"
+              onClick={() =>
+                invoke("gallery_copy_or_drag", { mediaId: snap.latest_screenshot!.item.media_id })
+                  .then((p) => notify("info", `Ready to paste (uncompressed): ${p}`))
+                  .catch((e) => notify("warn", String(e)))
+              }
+            >
+              <Copy size={13} /> Copy
+            </button>
+            <button
+              className="m3-btn tonal"
+              onClick={() =>
+                invoke<string>("ocr_latest_screenshot")
+                  .then((txt) => {
+                    navigator.clipboard?.writeText(txt);
+                    notify("info", `Extracted ${txt.length} chars via Windows OCR & copied!`);
+                  })
+                  .catch((e) => notify("warn", String(e)))
+              }
+            >
+              <ScanText size={13} /> OCR Text
+            </button>
+            <button className="m3-btn text" onClick={() => invoke("gallery_dismiss_screenshot").then(load)}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="m3-card">
+        <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+          <h2 className="m3-title">
+            <ImageIcon size={17} /> Native Gallery <span className="m3-muted m3-num">({snap?.total_count ?? 0})</span>
+          </h2>
+          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+            <span className="m3-muted m3-num" style={{ fontSize: 12 }}>
+              Cache {((snap?.cache_size_bytes ?? 0) / (1024 * 1024)).toFixed(1)} MB
+            </span>
+            <button
+              className="m3-btn outlined"
+              onClick={() => {
+                requestedThumbs.current.clear();
+                refreshList(activeBucket, limit);
+              }}
+            >
+              <RefreshCw size={14} /> Refresh
+            </button>
+            <button
+              className="m3-btn text"
+              onClick={() => {
+                requestedThumbs.current.clear();
+                invoke("gallery_clear_cache").then(load);
+              }}
+            >
+              Clear Cache
+            </button>
+          </div>
+        </div>
+
+        <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+          {(
+            [
+              ["all", "All"],
+              ["screenshots", "Screenshots"],
+              ["camera", "Camera"],
+              ["videos", "Videos"],
+              ["whatsapp", "WhatsApp"],
+            ] as const
+          ).map(([id, label]) => (
+            <button key={id} className={`m3-swatch ${chip === id ? "active" : ""}`} onClick={() => setChip(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {(snap?.albums ?? []).length > 0 && (
+          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+            <button
+              className={`m3-mini-tag ${activeBucket === "" ? "accent" : ""}`}
+              onClick={() => {
+                setActiveBucket("");
+                requestedThumbs.current.clear();
+                refreshList("", 90);
+              }}
+            >
+              All Albums
+            </button>
+            {(snap?.albums ?? []).slice(0, 12).map((a) => (
+              <button
+                key={a.bucket_id}
+                className={`m3-mini-tag ${activeBucket === a.bucket_id ? "accent" : ""}`}
+                onClick={() => {
+                  setActiveBucket(a.bucket_id);
+                  requestedThumbs.current.clear();
+                  refreshList(a.bucket_id, 90);
+                }}
+              >
+                {a.name} · {a.item_count}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="m3-gallery-wrap">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            {filtered.length === 0 ? (
+              <div className="m3-muted" style={{ padding: 28, textAlign: "center" }}>
+                No items match this view. Grant &quot;Photos &amp; Videos&quot; permission on Android and click Refresh.
+              </div>
+            ) : (
+              <div className="m3-gallery-grid">
+                {filtered.map((item, idx) => {
+                  const checked = multiIds.includes(item.media_id);
+                  return (
+                    <div
+                      key={item.media_id}
+                      id={`gal_${item.media_id}`}
+                      className={`m3-gallery-tile ${checked ? "selected" : ""}`}
+                      onClick={(e) => handleTileClick(item, idx, e.shiftKey)}
+                    >
+                      {item.thumb_data_url ? (
+                        <img src={item.thumb_data_url} alt={item.filename} loading="lazy" />
+                      ) : (
+                        <div style={{ display: "grid", placeItems: "center", height: "100%" }}>
+                          <ImageIcon size={22} style={{ opacity: 0.4 }} />
+                        </div>
+                      )}
+                      <div className="m3-gallery-hover">
+                        <button
+                          title="Copy uncompressed original"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            invoke("gallery_copy_or_drag", { mediaId: item.media_id })
+                              .then(() => notify("info", `Copied ${item.filename}`))
+                              .catch((err) => notify("warn", String(err)));
+                          }}
+                        >
+                          <Copy size={12} />
+                        </button>
+                        <button
+                          title="Extract text (OCR)"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            invoke<string>("ocr_gallery_item", { mediaId: item.media_id })
+                              .then((txt) => {
+                                navigator.clipboard?.writeText(txt);
+                                notify("info", `OCR copied ${txt.length} chars`);
+                              })
+                              .catch((err) => notify("warn", String(err)));
+                          }}
+                        >
+                          <ScanText size={12} />
+                        </button>
+                        <button
+                          title="Save full-res original"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            invoke<string>("save_gallery_original", { mediaId: item.media_id })
+                              .then((p) => notify("info", `Saved -> ${p}`))
+                              .catch((err) => notify("warn", String(err)));
+                          }}
+                        >
+                          <Download size={12} />
+                        </button>
+                      </div>
+                      <div className="m3-gallery-badge">
+                        {item.kind === "video" ? "▶ " : ""}
+                        {item.filename}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {(snap?.items.length ?? 0) < (snap?.total_count ?? 0) && (
+              <div style={{ display: "flex", justifyContent: "center", marginTop: 14 }}>
+                <button
+                  className="m3-btn outlined"
+                  onClick={() => {
+                    const next = limit + 90;
+                    setLimit(next);
+                    refreshList(activeBucket, next);
+                  }}
+                >
+                  Load More ({snap?.items.length} / {snap?.total_count})
+                </button>
+              </div>
+            )}
+          </div>
+
+          {months.length > 1 && (
+            <div className="m3-month-scrubber">
+              {months.slice(0, 14).map(([label, mediaId]) => (
+                <button
+                  key={label}
+                  onClick={() => document.getElementById(`gal_${mediaId}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {multiIds.length > 0 && (
+        <div className="m3-multiselect-bar">
+          <CheckSquare size={15} />
+          <strong className="m3-num">{multiIds.length} selected</strong>
+          <button
+            className="m3-btn"
+            style={{ padding: "6px 14px", fontSize: 12 }}
+            onClick={async () => {
+              let ok = 0;
+              for (const id of multiIds) {
+                try {
+                  await invoke("save_gallery_original", { mediaId: id });
+                  ok += 1;
+                } catch {
+                  // fetch queued
+                }
+              }
+              notify("info", `Saved ${ok}/${multiIds.length} originals (others fetching from phone)`);
+              setMultiIds([]);
+            }}
+          >
+            Save All
+          </button>
+          <button className="m3-btn text" style={{ padding: "6px 10px", fontSize: 12 }} onClick={() => setMultiIds([])}>
+            Clear
+          </button>
+        </div>
+      )}
+
+      {selected && (
+        <div className="m3-lightbox" onClick={() => setSelected(null)}>
+          <div className="m3-lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <div className="m3-card-head">
+              <strong>{selected.filename}</strong>
+              <button className="m3-btn text" onClick={() => setSelected(null)}>Close</button>
+            </div>
+            {selected.thumb_data_url && (
+              <img src={selected.thumb_data_url} alt={selected.filename} style={{ maxHeight: "54vh", objectFit: "contain", borderRadius: 14 }} />
+            )}
+            <div className="m3-muted m3-num">
+              {selected.bucket_name} · {selected.width}×{selected.height} · {(selected.size_bytes / 1024).toFixed(1)} KB
+            </div>
+            {ocrText && <textarea className="m3-textarea" rows={3} value={ocrText} readOnly />}
+            <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+              <button
+                className="m3-btn"
+                onClick={() =>
+                  invoke("gallery_copy_or_drag", { mediaId: selected.media_id })
+                    .then((p) => notify("info", `Uncompressed original copied: ${p}`))
+                    .catch((e) => notify("warn", String(e)))
+                }
+              >
+                <Copy size={14} /> Copy Original
+              </button>
+              <button
+                className="m3-btn tonal"
+                onClick={() =>
+                  invoke<string>("save_gallery_original", { mediaId: selected.media_id })
+                    .then((p) => notify("info", `Saved -> ${p}`))
+                    .catch((e) => notify("warn", String(e)))
+                }
+              >
+                <Download size={14} /> Save to PC
+              </button>
+              <button
+                className="m3-btn outlined"
+                onClick={() =>
+                  invoke<string>("ocr_gallery_item", { mediaId: selected.media_id })
+                    .then((txt) => {
+                      setOcrText(txt);
+                      navigator.clipboard?.writeText(txt);
+                      notify("info", "OCR text extracted & copied");
+                    })
+                    .catch((e) => notify("warn", String(e)))
+                }
+              >
+                <ScanText size={14} /> OCR
+              </button>
+              <button
+                className="m3-btn danger"
+                onClick={() =>
+                  invoke("gallery_action", { mediaId: selected.media_id, action: "delete" })
+                    .then(() => {
+                      notify("info", "Requested delete on phone");
+                      setSelected(null);
+                    })
+                    .catch((e) => notify("warn", String(e)))
+                }
+              >
+                <Trash2 size={14} /> Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function FilesShareDropView({
+  notify,
+  downloadDir,
+  watchedFolder,
+  onSaveWatchedFolder,
+  onChangeDownloadDir,
+}: {
+  notify: NotifyFn;
+  downloadDir: string;
+  watchedFolder: string;
+  onSaveWatchedFolder: (dir: string) => void;
+  onChangeDownloadDir: (dir: string) => void;
+}) {
+  const [sd, setSd] = useState<ShareDropStatus | null>(null);
+  const [transfers, setTransfers] = useState<TransferItemDto[]>([]);
+  const [browse, setBrowse] = useState<StorageBrowseDto | null>(null);
+  const [pathInput, setPathInput] = useState("");
+  const [snippet, setSnippet] = useState("");
+  const [apkPath, setApkPath] = useState("");
+  const [apps, setApps] = useState<string[]>([]);
+  const [appFilter, setAppFilter] = useState("");
+  const [watchDraft, setWatchDraft] = useState(watchedFolder);
+
+  useEffect(() => {
+    setWatchDraft(watchedFolder);
+  }, [watchedFolder]);
+
+  const load = () => {
+    invoke<ShareDropStatus>("get_sharedrop_status").then(setSd).catch(() => {});
+    invoke<TransferItemDto[]>("get_transfers").then(setTransfers).catch(() => {});
+    invoke<StorageBrowseDto>("get_storage_browse").then(setBrowse).catch(() => {});
+  };
+
+  useEffect(() => {
+    load();
+    const id = window.setInterval(load, 1600);
+    return () => window.clearInterval(id);
+  }, []);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div className="m3-bento">
+        <div className="m3-card">
+          <div className="m3-card-head">
+            <h2 className="m3-title">
+              <Share2 size={17} /> Zero-Install Web ShareDrop
+            </h2>
+            <button
+              className={`m3-btn ${sd?.running ? "danger" : ""}`}
+              onClick={() =>
+                (sd?.running ? invoke("stop_sharedrop") : invoke("start_sharedrop", { port: 53318 }))
+                  .then(load)
+                  .catch((e) => notify("warn", String(e)))
+              }
+            >
+              {sd?.running ? "Stop Portal" : "Start Portal"}
+            </button>
+          </div>
+          <span className="m3-muted" style={{ fontSize: 12.5 }}>
+            Scan from any iPhone, iPad, Mac, or guest phone on Wi-Fi — instant AirDrop-style file &amp; text sharing in Safari/Chrome.
+          </span>
+          {sd?.running && sd.qr_svg && (
+            <div className="m3-qr-layout">
+              <div className="m3-qr-frame" dangerouslySetInnerHTML={{ __html: sd.qr_svg }} />
+              <div style={{ flex: 1, minWidth: 160 }}>
+                <div className="m3-mono" style={{ wordBreak: "break-all" }}>{sd.url}</div>
+                <div className="m3-muted m3-num" style={{ marginTop: 4 }}>Received: {sd.received_count} file(s)</div>
+                <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+                  <input className="m3-select" value={snippet} onChange={(e) => setSnippet(e.target.value)} placeholder="Share text snippet…" />
+                  <button
+                    className="m3-btn tonal"
+                    onClick={() => {
+                      if (!snippet.trim()) return;
+                      invoke("sharedrop_add_snippet", { text: snippet }).then(() => {
+                        setSnippet("");
+                        load();
+                      });
+                    }}
+                  >
+                    Share
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="m3-card">
+          <h2 className="m3-title">
+            <FolderOpen size={17} /> Download Folder &amp; Build Watcher
+          </h2>
+          <div className="m3-field">
+            <label>Received Files Directory</label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input value={downloadDir} readOnly />
+              <button
+                className="m3-btn outlined"
+                onClick={() =>
+                  invoke<string | null>("pick_download_folder").then((dir) => {
+                    if (dir) onChangeDownloadDir(dir);
+                  })
+                }
+              >
+                Browse
+              </button>
+              <button className="m3-btn text" onClick={() => invoke("open_local_path", { path: downloadDir })}>
+                Open
+              </button>
+            </div>
+          </div>
+
+          <div className="m3-field">
+            <label>Folder Watcher (&quot;Ping Me When Done&quot;)</label>
+            <span className="m3-muted" style={{ fontSize: 11.5 }}>
+              Pings your phone automatically when a build, render, or download finishes in this folder.
+            </span>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input value={watchDraft} onChange={(e) => setWatchDraft(e.target.value)} placeholder="Leave blank to disable" />
+              <button
+                className="m3-btn outlined"
+                onClick={() =>
+                  invoke<string | null>("pick_download_folder").then((dir) => {
+                    if (dir) {
+                      setWatchDraft(dir);
+                      onSaveWatchedFolder(dir);
+                    }
+                  })
+                }
+              >
+                Pick
+              </button>
+              <button className="m3-btn tonal" onClick={() => onSaveWatchedFolder(watchDraft)}>
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* APK Sideloader & App Backup */}
+      <div className="m3-card">
+        <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+          <h2 className="m3-title">
+            <Package size={17} /> ADB APK Sideloader &amp; Quick App Backup
+          </h2>
+          <button
+            className="m3-btn outlined"
+            onClick={() =>
+              invoke<string[]>("list_phone_apps_adb")
+                .then((list) => {
+                  setApps(list);
+                  notify("info", `Listed ${list.length} user apps`);
+                })
+                .catch((e) => notify("warn", String(e)))
+            }
+          >
+            <Smartphone size={14} /> List Phone Apps
+          </button>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <input className="m3-select" value={apkPath} onChange={(e) => setApkPath(e.target.value)} placeholder="C:\path\to\app.apk" />
+          <button
+            className="m3-btn"
+            disabled={!apkPath.trim()}
+            onClick={() =>
+              invoke<string>("install_apk_adb", { apkPath: apkPath.trim() })
+                .then((msg) => notify("info", msg))
+                .catch((e) => notify("warn", String(e)))
+            }
+          >
+            <Upload size={14} /> Install APK
+          </button>
+        </div>
+        {apps.length > 0 && (
+          <>
+            <input className="m3-select" style={{ maxWidth: 280 }} value={appFilter} onChange={(e) => setAppFilter(e.target.value)} placeholder="Filter package name…" />
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: 160, overflowY: "auto" }}>
+              {apps
+                .filter((p) => !appFilter || p.toLowerCase().includes(appFilter.toLowerCase()))
+                .slice(0, 40)
+                .map((pkg) => (
+                  <button
+                    key={pkg}
+                    className="m3-swatch"
+                    style={{ fontSize: 11.5 }}
+                    onClick={() =>
+                      invoke<string>("backup_app_apk_adb", { package: pkg })
+                        .then((out) => notify("info", `Backed up ${pkg} -> ${out}`))
+                        .catch((e) => notify("warn", String(e)))
+                    }
+                  >
+                    <Download size={11} /> {pkg}
+                  </button>
+                ))}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Transfers & Storage Drawer */}
+      <div className="m3-bento">
+        <div className="m3-card">
+          <h2 className="m3-title">
+            <FileArchive size={17} /> Active &amp; Recent Transfers ({transfers.length})
+          </h2>
+          {transfers.length === 0 ? (
+            <span className="m3-muted">No transfers yet — send from ShareDrop, Gallery, or right-click any file in Explorer.</span>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 280, overflowY: "auto" }}>
+              {transfers.map((t) => (
+                <div key={t.transfer_id} className="m3-card tonal" style={{ padding: 11, gap: 4 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
+                    <strong>{t.filename}</strong>
+                    <span className="m3-mini-tag">{t.state}</span>
+                  </div>
+                  <div className="m3-muted m3-num" style={{ fontSize: 11.5 }}>
+                    {t.direction} · {(t.transferred_bytes / 1024).toFixed(0)} / {(t.total_bytes / 1024).toFixed(0)} KB
+                    {t.speed_kbps > 0 ? ` · ${t.speed_kbps} KB/s` : ""}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="m3-card">
+          <div className="m3-card-head">
+            <h2 className="m3-title">Quick Phone Storage Drawer</h2>
+            <button
+              className="m3-btn outlined"
+              onClick={() => invoke("browse_phone_storage", { path: pathInput }).catch((e) => notify("warn", String(e)))}
+            >
+              Browse
+            </button>
+          </div>
+          <input className="m3-select" value={pathInput} onChange={(e) => setPathInput(e.target.value)} placeholder="/sdcard/Download" />
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 230, overflowY: "auto" }}>
+            {(browse?.entries ?? []).map((e) => (
+              <div key={e.path} className="m3-row" style={{ fontSize: 12.5, padding: "4px 6px" }}>
+                <span style={{ cursor: e.is_dir ? "pointer" : "default", fontWeight: e.is_dir ? 600 : 400 }} onClick={() => {
+                  if (e.is_dir) {
+                    setPathInput(e.path);
+                    invoke("browse_phone_storage", { path: e.path });
+                  }
+                }}>
+                  {e.is_dir ? "📁 " : "📄 "}
+                  {e.name}
+                </span>
+                {!e.is_dir && <span className="m3-muted m3-num">{(e.size_bytes / 1024).toFixed(0)} KB</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function DockAudioView({ notify }: { notify: NotifyFn }) {
+  const [snap, setSnap] = useState<PeripheralsSnapshotDto | null>(null);
+  const [activePageIdx, setActivePageIdx] = useState(0);
+  const [termuxScript, setTermuxScript] = useState("~/.shortcuts/tasks/backup.sh");
+  const [termuxArgs, setTermuxArgs] = useState("");
+
+  const load = () => {
+    invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot").then(setSnap).catch(() => {});
+  };
+
+  useEffect(() => {
+    load();
+    const id = window.setInterval(load, 1800);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const dock: DockConfig | undefined = snap?.dock;
+  const page = dock?.pages[activePageIdx] ?? dock?.pages[0];
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div className="m3-card">
+        <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+          <h2 className="m3-title">
+            <Layers size={17} /> One-Tap Workspace Scenes
+          </h2>
+          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+            <button
+              className="m3-btn outlined"
+              onClick={() =>
+                invoke<string>("export_deck_file", { pageId: null })
+                  .then((p) => notify("info", `Exported .bdeck -> ${p}`))
+                  .catch((e) => notify("warn", String(e)))
+              }
+            >
+              Export .bdeck
+            </button>
+            <button
+              className="m3-btn outlined"
+              onClick={() =>
+                invoke("import_deck_file")
+                  .then(() => {
+                    load();
+                    notify("info", "Imported & synced .bdeck!");
+                  })
+                  .catch((e) => notify("warn", String(e)))
+              }
+            >
+              Import .bdeck
+            </button>
+            <button className="m3-btn tonal" onClick={() => invoke("push_dock_to_phone").then(() => notify("info", "Synced Dock to phone"))}>
+              Push to Phone
+            </button>
+          </div>
+        </div>
+        <div className="m3-bento" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+          {WORKSPACE_SCENES.map((sc) => (
+            <button
+              key={sc.id}
+              className="m3-dock-tile"
+              onClick={() =>
+                invoke("run_workspace_scene", { sceneJson: sc.json })
+                  .then(() => notify("info", `Activated ${sc.label}`))
+                  .catch((e) => notify("warn", String(e)))
+              }
+            >
+              <strong style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <Play size={13} /> {sc.label}
+              </strong>
+              <span className="m3-muted" style={{ fontSize: 11.5 }}>{sc.desc}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="m3-bento">
+        <div className="m3-card">
+          <div className="m3-card-head">
+            <h2 className="m3-title">
+              <Sliders size={17} /> PC Dock Pages
+            </h2>
+            <span className="m3-muted" style={{ fontSize: 12 }}>
+              Focus: {snap?.active_foreground_process || "—"}
+            </span>
+          </div>
+          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+            {(dock?.pages ?? []).map((p, idx) => (
+              <button
+                key={p.id}
+                className={`m3-swatch ${idx === activePageIdx ? "active" : ""}`}
+                onClick={() => setActivePageIdx(idx)}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+          {page && (
+            <div className="m3-dock-grid">
+              {page.tiles.map((t) => (
+                <div key={t.id} className="m3-dock-tile" style={{ borderLeft: `4px solid ${t.color}` }}>
+                  <strong style={{ fontSize: 13 }}>{t.label}</strong>
+                  <span className="m3-muted m3-mono" style={{ fontSize: 11 }}>
+                    {t.action_kind}: {t.payload}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="m3-card">
+          <h2 className="m3-title">
+            <Volume2 size={17} /> Per-App Windows Audio Mixer
+          </h2>
+          <div className="m3-row">
+            <strong>Master</strong>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, width: "62%" }}>
+              <button
+                className="m3-win-btn"
+                onClick={() =>
+                  invoke("set_audio_volume", {
+                    targetId: "__master__",
+                    volume: null,
+                    muted: !(snap?.mixer.master_muted ?? false),
+                    setDefaultOutput: false,
+                  }).then(load)
+                }
+              >
+                {snap?.mixer.master_muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+              </button>
+              <input
+                type="range"
+                className="m3-range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={snap?.mixer.master_volume ?? 0.5}
+                onChange={(e) =>
+                  invoke("set_audio_volume", {
+                    targetId: "__master__",
+                    volume: Number(e.target.value),
+                    muted: null,
+                    setDefaultOutput: false,
+                  }).then(load)
+                }
+              />
+              <span className="m3-muted m3-num" style={{ width: 34, textAlign: "right" }}>
+                {Math.round((snap?.mixer.master_volume ?? 0) * 100)}%
+              </span>
+            </div>
+          </div>
+          {(snap?.mixer.sessions ?? []).map((s) => (
+            <div className="m3-row" key={s.session_id}>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 140 }}>
+                {s.app_name}
+              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, width: "62%" }}>
+                <button
+                  className="m3-win-btn"
+                  onClick={() =>
+                    invoke("set_audio_volume", {
+                      targetId: s.session_id,
+                      volume: null,
+                      muted: !s.muted,
+                      setDefaultOutput: false,
+                    }).then(load)
+                  }
+                >
+                  {s.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                </button>
+                <input
+                  type="range"
+                  className="m3-range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={s.volume}
+                  onChange={(e) =>
+                    invoke("set_audio_volume", {
+                      targetId: s.session_id,
+                      volume: Number(e.target.value),
+                      muted: null,
+                      setDefaultOutput: false,
+                    }).then(load)
+                  }
+                />
+                <span className="m3-muted m3-num" style={{ width: 34, textAlign: "right" }}>
+                  {Math.round(s.volume * 100)}%
+                </span>
+              </div>
+            </div>
+          ))}
+          <div style={{ borderTop: "1px solid color-mix(in srgb, var(--md-outline) 26%, transparent)", paddingTop: 10 }}>
+            <strong style={{ fontSize: 12.5 }}>Output Device</strong>
+            <div className="m3-chips" style={{ flexWrap: "wrap", marginTop: 6 }}>
+              {(snap?.mixer.outputs ?? []).map((o) => (
+                <button
+                  key={o.endpoint_id}
+                  className={`m3-swatch ${o.is_default ? "active" : ""}`}
+                  style={{ fontSize: 11.5 }}
+                  onClick={() =>
+                    invoke("set_audio_volume", {
+                      targetId: o.endpoint_id,
+                      volume: null,
+                      muted: null,
+                      setDefaultOutput: true,
+                    }).then(load)
+                  }
+                >
+                  {o.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="m3-card">
+        <h2 className="m3-title">
+          <Terminal size={17} /> Termux Power-User Hook
+        </h2>
+        <div className="m3-fields-row">
+          <div className="m3-field">
+            <label>Script Path on Android</label>
+            <input value={termuxScript} onChange={(e) => setTermuxScript(e.target.value)} />
+          </div>
+          <div className="m3-field">
+            <label>Arguments</label>
+            <input value={termuxArgs} onChange={(e) => setTermuxArgs(e.target.value)} placeholder="optional" />
+          </div>
+          <button
+            className="m3-btn tonal"
+            style={{ alignSelf: "flex-end" }}
+            onClick={() =>
+              invoke("trigger_termux_command", {
+                scriptPath: termuxScript,
+                arguments: termuxArgs,
+                label: "PC Trigger",
+                background: true,
+              })
+                .then(() => notify("info", "Dispatched Termux script"))
+                .catch((e) => notify("warn", String(e)))
+            }
+          >
+            <Send size={14} /> Run in Termux
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

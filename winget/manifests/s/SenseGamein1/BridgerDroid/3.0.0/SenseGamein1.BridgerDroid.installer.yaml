@@ -1,0 +1,14 @@
+PackageIdentifier: SenseGamein1.BridgerDroid
+PackageVersion: 3.0.0
+InstallerType: nullsoft
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+UpgradeBehavior: install
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.0.0/BridgerDroid_3.0.0_x64-setup.exe
+    InstallerSha256: CF43F9915D05167F4721B9EE337C6CA861BF04F1DED917FEAEFA2C11854FD69A
+ManifestType: installer
+ManifestVersion: 1.6.0

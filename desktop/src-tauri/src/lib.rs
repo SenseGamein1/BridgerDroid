@@ -46,6 +46,7 @@ pub struct DashboardSnapshot {
     pub host_mac_address: String,
     pub app_version: String,
     pub multi_control_active: bool,
+    pub game_mode_active: bool,
     pub auto_lock_countdown_sec: Option<u32>,
     pub settings: AppSettings,
 }
@@ -56,6 +57,8 @@ pub struct UpdateCheckResult {
     pub latest_version: String,
     pub update_available: bool,
     pub release_url: String,
+    pub installer_url: Option<String>,
+    pub checksums_url: Option<String>,
     pub notes: String,
     pub error: Option<String>,
 }
@@ -76,6 +79,7 @@ pub struct AppState {
     pub dock: Arc<DockAndPeripheralsModule>,
     pub cached_firewall: Mutex<FirewallStatus>,
     pub multi_control_active: Arc<std::sync::atomic::AtomicBool>,
+    pub game_mode_active: Arc<std::sync::atomic::AtomicBool>,
     pub auto_lock_deadline: Arc<Mutex<Option<std::time::Instant>>>,
 }
 
@@ -107,6 +111,9 @@ fn get_dashboard_snapshot(state: State<'_, AppState>) -> DashboardSnapshot {
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         multi_control_active: state
             .multi_control_active
+            .load(std::sync::atomic::Ordering::Relaxed),
+        game_mode_active: state
+            .game_mode_active
             .load(std::sync::atomic::Ordering::Relaxed),
         auto_lock_countdown_sec,
         settings,
@@ -256,6 +263,190 @@ fn control_phone_mic(
 #[tauri::command]
 fn set_mic_monitor(state: State<'_, AppState>, enabled: bool) {
     state.dock.set_mic_monitor(enabled);
+}
+
+#[tauri::command]
+fn set_mic_route_target(state: State<'_, AppState>, target: String) {
+    state.dock.set_mic_route_target(target.clone());
+    let mut s = state.settings.lock().expect("settings lock");
+    s.mic_route_target = target;
+    let _ = save_settings_to(&settings_path(), &s);
+}
+
+#[tauri::command]
+fn ocr_gallery_item(state: State<'_, AppState>, media_id: String) -> Result<String, String> {
+    let path = state
+        .gallery
+        .best_local_path_for_ocr(&media_id)
+        .ok_or_else(|| "No local image cached yet — open or fetch it first.".to_string())?;
+    let text = state.platform.ocr_image_file(&path)?;
+    if text.trim().is_empty() {
+        return Err("No readable text detected in this image.".to_string());
+    }
+    state.diag.info("OCR", format!("Extracted {} chars from gallery item", text.len()));
+    Ok(text)
+}
+
+#[tauri::command]
+fn ocr_latest_screenshot(state: State<'_, AppState>) -> Result<String, String> {
+    let path = state
+        .gallery
+        .latest_screenshot_path()
+        .ok_or_else(|| "No screenshot cached yet.".to_string())?;
+    let text = state.platform.ocr_image_file(&path)?;
+    if text.trim().is_empty() {
+        return Err("No readable text found in screenshot.".to_string());
+    }
+    state.diag.info("OCR", format!("Extracted {} chars from latest screenshot", text.len()));
+    Ok(text)
+}
+
+#[tauri::command]
+fn run_workspace_scene(state: State<'_, AppState>, scene_json: String) -> Result<(), String> {
+    state.dock.run_workspace_scene(&scene_json)
+}
+
+#[tauri::command]
+fn install_apk_adb(state: State<'_, AppState>, apk_path: String) -> Result<String, String> {
+    state.adb.install_apk(None, &apk_path)
+}
+
+#[tauri::command]
+fn list_phone_apps_adb(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    state.adb.list_user_packages(None)
+}
+
+#[tauri::command]
+fn backup_app_apk_adb(state: State<'_, AppState>, package: String) -> Result<String, String> {
+    let dest = state.transfer.download_dir().join("APK_Backups");
+    state.adb.pull_app_apk(None, &package, &dest)
+}
+
+#[tauri::command]
+fn show_main_window_cmd(app: AppHandle) {
+    hide_flyout_window(&app);
+    show_or_recreate_main_window(&app);
+}
+
+#[tauri::command]
+fn hide_flyout_cmd(app: AppHandle) {
+    hide_flyout_window(&app);
+}
+
+#[tauri::command]
+fn send_test_notification(state: State<'_, AppState>, style: Option<String>) {
+    state.notifications.send_test_toast(style);
+}
+
+#[tauri::command]
+fn paste_stack_next(state: State<'_, AppState>) -> Result<String, String> {
+    let text = state
+        .clipboard
+        .next_paste_stack_item()
+        .ok_or_else(|| "Clipboard history has no text items to cycle.".to_string())?;
+    state.platform.send_unicode_text(&text)?;
+    state.diag.info("PasteStack", "Typed next Paste Stack item into active field");
+    Ok(text)
+}
+
+#[tauri::command]
+fn capture_and_send_screenshot(state: State<'_, AppState>) -> Result<String, String> {
+    let path = state.platform.capture_screenshot_png()?;
+    let tid = state.transfer.send_file_to_phone(&path)?;
+    state.platform.show_native_toast("Screenshot Sent to Phone", "Saved in your phone's Downloads/BridgerDroid");
+    state.diag.info("ReverseShot", format!("Captured and queued screenshot ({tid})"));
+    Ok(path)
+}
+
+#[tauri::command]
+fn get_game_mode_status(state: State<'_, AppState>) -> bool {
+    state.game_mode_active.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[tauri::command]
+fn download_and_install_update(
+    state: State<'_, AppState>,
+    installer_url: String,
+    checksums_url: Option<String>,
+) -> Result<String, String> {
+    if !installer_url.starts_with("https://github.com/SenseGamein1/BridgerDroid/") {
+        return Err("Refusing to download installer from untrusted URL.".to_string());
+    }
+    let tmp_dir = std::env::temp_dir().join("BridgerDroid").join("updates");
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let fname = installer_url
+        .rsplit('/')
+        .next()
+        .unwrap_or("BridgerDroid_setup.exe");
+    let safe_fname: String = fname
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_' || *c == '-')
+        .collect();
+    let dst = tmp_dir.join(&safe_fname);
+
+    // Download installer via curl.exe (built into Windows 10/11 — zero extra TLS crates)
+    let mut dl = std::process::Command::new("curl.exe");
+    dl.args(["-fsSL", "--max-time", "120", "-o", &dst.to_string_lossy(), &installer_url]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        dl.creation_flags(0x0800_0000);
+    }
+    let status = dl.status().map_err(|e| format!("download failed: {e}"))?;
+    if !status.success() || !dst.exists() {
+        return Err("Installer download failed.".to_string());
+    }
+
+    // Strict SHA-256 verification against release SHA256SUMS.txt
+    if let Some(cs_url) = checksums_url.filter(|u| u.starts_with("https://github.com/SenseGamein1/BridgerDroid/")) {
+        let mut cs_cmd = std::process::Command::new("curl.exe");
+        cs_cmd.args(["-fsSL", "--max-time", "20", &cs_url]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cs_cmd.creation_flags(0x0800_0000);
+        }
+        let cs_out = cs_cmd.output().map_err(|e| format!("checksum fetch failed: {e}"))?;
+        if !cs_out.status.success() {
+            let _ = std::fs::remove_file(&dst);
+            return Err("Could not fetch SHA256SUMS.txt — aborted update for safety.".to_string());
+        }
+        let expected_opt = String::from_utf8_lossy(&cs_out.stdout)
+            .lines()
+            .find_map(|line| {
+                let mut parts = line.split_whitespace();
+                let hash = parts.next()?;
+                let name = parts.next()?;
+                if name.eq_ignore_ascii_case(&safe_fname) {
+                    Some(hash.to_lowercase())
+                } else {
+                    None
+                }
+            });
+        let Some(expected) = expected_opt else {
+            let _ = std::fs::remove_file(&dst);
+            return Err(format!("No SHA-256 entry found for {safe_fname} — aborted update."));
+        };
+        let actual = modules::transfer::file_sha256_hex(&dst)?;
+        if !actual.eq_ignore_ascii_case(&expected) {
+            let _ = std::fs::remove_file(&dst);
+            return Err("SHA-256 verification FAILED — deleted downloaded file!".to_string());
+        }
+        state.diag.info("Updater", format!("Verified SHA-256 for {safe_fname}: {actual}"));
+    } else {
+        let _ = std::fs::remove_file(&dst);
+        return Err("Release missing SHA256SUMS.txt — download manually from GitHub Releases.".to_string());
+    }
+
+    // Launch verified installer cleanly
+    let mut launch = std::process::Command::new(&dst);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        launch.creation_flags(0x0800_0000);
+    }
+    launch.spawn().map_err(|e| format!("launch installer failed: {e}"))?;
+    Ok(format!("Verified SHA-256 and launched {safe_fname}"))
 }
 
 #[tauri::command]
@@ -429,6 +620,8 @@ fn check_for_updates() -> UpdateCheckResult {
                 latest_version: String::new(),
                 update_available: false,
                 release_url: fallback_url,
+                installer_url: None,
+                checksums_url: None,
                 notes: String::new(),
                 error: Some(format!("Update check returned exit code {}", o.status)),
             };
@@ -439,6 +632,8 @@ fn check_for_updates() -> UpdateCheckResult {
                 latest_version: String::new(),
                 update_available: false,
                 release_url: fallback_url,
+                installer_url: None,
+                checksums_url: None,
                 notes: String::new(),
                 error: Some(format!("Could not contact GitHub Releases: {e}")),
             };
@@ -452,6 +647,8 @@ fn check_for_updates() -> UpdateCheckResult {
                 latest_version: String::new(),
                 update_available: false,
                 release_url: fallback_url,
+                installer_url: None,
+                checksums_url: None,
                 notes: String::new(),
                 error: Some(format!("Invalid GitHub response: {e}")),
             };
@@ -468,6 +665,27 @@ fn check_for_updates() -> UpdateCheckResult {
         .and_then(|v| v.as_str())
         .unwrap_or(&fallback_url)
         .to_string();
+    let assets = parsed.get("assets").and_then(|v| v.as_array());
+    let installer_url = assets.and_then(|list| {
+        list.iter().find_map(|a| {
+            let name = a.get("name")?.as_str()?;
+            if name.ends_with("-setup.exe") {
+                a.get("browser_download_url")?.as_str().map(|s| s.to_string())
+            } else {
+                None
+            }
+        })
+    });
+    let checksums_url = assets.and_then(|list| {
+        list.iter().find_map(|a| {
+            let name = a.get("name")?.as_str()?;
+            if name.eq_ignore_ascii_case("SHA256SUMS.txt") {
+                a.get("browser_download_url")?.as_str().map(|s| s.to_string())
+            } else {
+                None
+            }
+        })
+    });
     let notes = parsed
         .get("body")
         .and_then(|v| v.as_str())
@@ -481,6 +699,8 @@ fn check_for_updates() -> UpdateCheckResult {
         latest_version: tag,
         update_available: avail,
         release_url: url,
+        installer_url,
+        checksums_url,
         notes,
         error: None,
     }
@@ -545,17 +765,20 @@ fn window_toggle_maximize(app: AppHandle) {
 #[tauri::command]
 fn window_close_to_tray(app: AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
-        let hibernate = app
-            .state::<AppState>()
+        let st = app.state::<AppState>();
+        let hibernate = st
             .settings
             .lock()
             .map(|s| s.tray_hibernation)
             .unwrap_or(true);
+        st.gallery.trim_memory_cache();
+        st.notifications.trim_memory_caches();
         if hibernate {
             let _ = w.destroy();
         } else {
             let _ = w.hide();
         }
+        st.platform.trim_working_set();
     }
 }
 
@@ -987,9 +1210,109 @@ fn show_or_recreate_main_window(app: &AppHandle) {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
-    } else if let Some(cfg) = app.config().app.windows.first().cloned() {
+    } else if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() {
         let _ = tauri::WebviewWindowBuilder::from_config(app, &cfg).and_then(|b| b.build());
     }
+}
+
+fn hide_flyout_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("flyout") {
+        let _ = win.destroy();
+    }
+}
+
+fn toggle_flyout_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("flyout") {
+        let _ = win.destroy();
+        return;
+    }
+    let builder = tauri::WebviewWindowBuilder::new(
+        app,
+        "flyout",
+        tauri::WebviewUrl::App("index.html?view=flyout".into()),
+    )
+    .title("BridgerDroid Flyout")
+    .inner_size(380.0, 520.0)
+    .resizable(false)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .visible(false);
+
+    let win = match builder.build() {
+        Ok(w) => w,
+        Err(_) => return show_or_recreate_main_window(app),
+    };
+
+    // Position cleanly above the Windows taskbar bottom-right corner
+    if let Ok(Some(mon)) = win.current_monitor() {
+        let scale = mon.scale_factor();
+        let sz = mon.size();
+        let w_px = (380.0 * scale) as i32;
+        let h_px = (520.0 * scale) as i32;
+        let x = (sz.width as i32 - w_px - (14.0 * scale) as i32).max(12);
+        let y = (sz.height as i32 - h_px - (62.0 * scale) as i32).max(12);
+        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
+    }
+    let _ = win.show();
+    let _ = win.set_focus();
+}
+
+fn start_chrome_ext_bridge(
+    session: Arc<SessionManager>,
+    clipboard: Arc<ClipboardModule>,
+    diag: Arc<DiagnosticsStore>,
+) {
+    tauri::async_runtime::spawn(async move {
+        use axum::{extract::State as AxState, http::StatusCode, routing::post, Json, Router};
+
+        #[derive(Clone)]
+        struct BridgeCtx {
+            session: Arc<SessionManager>,
+            clipboard: Arc<ClipboardModule>,
+            diag: Arc<DiagnosticsStore>,
+        }
+        #[derive(serde::Deserialize)]
+        struct ExtReq {
+            kind: String,
+            payload: String,
+            #[serde(default)]
+            title: String,
+        }
+
+        async fn handle_send(
+            AxState(ctx): AxState<BridgeCtx>,
+            Json(req): Json<ExtReq>,
+        ) -> StatusCode {
+            let p = req.payload.trim().to_string();
+            if p.is_empty() {
+                return StatusCode::BAD_REQUEST;
+            }
+            if req.kind == "text" {
+                let _ = ctx.clipboard.push_text_to_phone(p, false);
+                ctx.diag.info("ChromeExt", "Sent selected text to phone");
+                StatusCode::OK
+            } else if p.starts_with("http://") || p.starts_with("https://") {
+                let _ = ctx.session.send_payload_blocking(
+                    proto::v1::envelope::Payload::TabHandoff(proto::v1::TabHandoff {
+                        url: p,
+                        title: req.title,
+                        open_immediately: true,
+                    }),
+                );
+                ctx.diag.info("ChromeExt", "Sent link/image URL to phone");
+                StatusCode::OK
+            } else {
+                StatusCode::BAD_REQUEST
+            }
+        }
+
+        let ctx = BridgeCtx { session, clipboard, diag };
+        let app = Router::new().route("/send", post(handle_send)).with_state(ctx);
+        if let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:53320").await {
+            let _ = axum::serve(listener, app).await;
+        }
+    });
 }
 
 pub fn run() {
@@ -997,7 +1320,12 @@ pub fn run() {
         .with_env_filter("bridgerdroid_desktop=info")
         .try_init();
 
-    let start_minimized = std::env::args().any(|a| a == "--minimized");
+    let args: Vec<String> = std::env::args().collect();
+    let start_minimized = args.iter().any(|a| a == "--minimized");
+    let send_file_arg = args
+        .windows(2)
+        .find(|w| w[0] == "--send-file")
+        .map(|w| w[1].clone());
     let platform: Arc<dyn PlatformBackend> = Arc::from(platform::create_backend());
     let settings = load_settings_from(&settings_path());
     if settings.launch_on_startup {
@@ -1058,8 +1386,15 @@ pub fn run() {
         Arc::clone(&platform),
         Arc::clone(&diag),
     );
+    dock.set_mic_noise_suppress(settings.mic_noise_suppress);
+    dock.set_mic_route_target(settings.mic_route_target.clone());
+    notifications.set_battery_guardian(
+        settings.battery_limit_alert_pct,
+        settings.battery_overheat_alert_c,
+    );
     let cached_firewall = platform.check_firewall(settings.listen_port);
     let multi_control_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let game_mode_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let auto_lock_deadline = Arc::new(Mutex::new(None));
 
     let state = AppState {
@@ -1078,6 +1413,7 @@ pub fn run() {
         dock: Arc::clone(&dock),
         cached_firewall: Mutex::new(cached_firewall),
         multi_control_active: Arc::clone(&multi_control_active),
+        game_mode_active: Arc::clone(&game_mode_active),
         auto_lock_deadline: Arc::clone(&auto_lock_deadline),
     };
 
@@ -1089,7 +1425,10 @@ pub fn run() {
                 .state::<AppState>()
                 .platform
                 .try_acquire_single_instance(Box::new(move || {
-                    show_or_recreate_main_window(&wake_handle);
+                    let h = wake_handle.clone();
+                    let _ = wake_handle.run_on_main_thread(move || {
+                        show_or_recreate_main_window(&h);
+                    });
                 }));
             if !is_primary {
                 std::process::exit(0);
@@ -1132,11 +1471,61 @@ pub fn run() {
                     );
                 }));
 
+            let clip_wake = Arc::clone(&clipboard);
+            app.state::<AppState>()
+                .platform
+                .start_clipboard_listener(Arc::new(move || {
+                    clip_wake.notify_os_clipboard_changed();
+                }));
+
+            let shot_handle = app.handle().clone();
+            let stack_handle = app.handle().clone();
+            app.state::<AppState>().platform.start_extra_hotkeys(
+                Box::new(move || {
+                    let st = shot_handle.state::<AppState>();
+                    let enabled = st
+                        .settings
+                        .lock()
+                        .map(|s| s.reverse_screenshot_enabled)
+                        .unwrap_or(true);
+                    if !enabled || !st.session.snapshot().connected {
+                        return;
+                    }
+                    match st.platform.capture_screenshot_png() {
+                        Ok(path) => {
+                            if let Ok(tid) = st.transfer.send_file_to_phone(&path) {
+                                st.platform.show_native_toast(
+                                    "PC Screenshot Sent",
+                                    "Delivered to your phone via BridgerDroid",
+                                );
+                                st.diag.info("ReverseShot", format!("Sent Ctrl+Alt+S screenshot ({tid})"));
+                            }
+                        }
+                        Err(e) => st.diag.warn("ReverseShot", e),
+                    }
+                }),
+                Box::new(move || {
+                    let st = stack_handle.state::<AppState>();
+                    let enabled = st
+                        .settings
+                        .lock()
+                        .map(|s| s.paste_stack_enabled)
+                        .unwrap_or(true);
+                    if !enabled {
+                        return;
+                    }
+                    if let Some(item) = st.clipboard.next_paste_stack_item() {
+                        let _ = st.platform.send_unicode_text(&item);
+                        st.diag.info("PasteStack", "Typed next item via Ctrl+Alt+V");
+                    }
+                }),
+            );
+
             // Zero-taskbar startup: window starts hidden (`visible: false`); only show if launched interactively
             if start_minimized {
+                let st = app.state::<AppState>();
                 if let Some(win) = app.get_webview_window("main") {
-                    let hibernate = app
-                        .state::<AppState>()
+                    let hibernate = st
                         .settings
                         .lock()
                         .map(|s| s.tray_hibernation)
@@ -1147,13 +1536,16 @@ pub fn run() {
                         let _ = win.hide();
                     }
                 }
+                st.platform.trim_working_set();
             } else {
                 show_or_recreate_main_window(app.handle());
             }
 
             let show_item = MenuItemBuilder::with_id("show", "Open BridgerDroid").build(app)?;
+            let flyout_item = MenuItemBuilder::with_id("flyout", "Quick Flyout").build(app)?;
             let quit_item = MenuItemBuilder::with_id("quit", "Quit BridgerDroid").build(app)?;
             let tray_menu = MenuBuilder::new(app)
+                .item(&flyout_item)
                 .item(&show_item)
                 .separator()
                 .item(&quit_item)
@@ -1164,6 +1556,7 @@ pub fn run() {
                 .menu(&tray_menu)
                 .tooltip("BridgerDroid — Always Ready")
                 .on_menu_event(|app, event| match event.id().as_ref() {
+                    "flyout" => toggle_flyout_window(app),
                     "show" => show_or_recreate_main_window(app),
                     "quit" => app.exit(0),
                     _ => {}
@@ -1174,7 +1567,7 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        show_or_recreate_main_window(tray.app_handle());
+                        toggle_flyout_window(tray.app_handle());
                     }
                 });
             if let Some(ic) = icon {
@@ -1191,6 +1584,33 @@ pub fn run() {
             let link_session = Arc::clone(&session);
             let link_platform = Arc::clone(&platform);
             let link_deadline = Arc::clone(&auto_lock_deadline);
+            let link_notifications = Arc::clone(&notifications);
+            let link_mc_active = Arc::clone(&multi_control_active);
+            let link_game_active = Arc::clone(&game_mode_active);
+            let ext_session = Arc::clone(&session);
+            let ext_clipboard = Arc::clone(&clipboard);
+            let ext_diag = Arc::clone(&diag);
+            let initial_send_file = send_file_arg.clone();
+            let send_transfer = Arc::clone(&transfer);
+            let send_diag = Arc::clone(&diag);
+
+            // Chrome Extension right-click bridge (127.0.0.1:53320)
+            start_chrome_ext_bridge(ext_session, ext_clipboard, ext_diag);
+
+            // Explorer right-click "--send-file <path>" handler
+            if let Some(fpath) = initial_send_file {
+                let s_wait = Arc::clone(&link_session);
+                tauri::async_runtime::spawn(async move {
+                    for _ in 0..20 {
+                        if s_wait.snapshot().connected {
+                            let _ = send_transfer.send_file_to_phone(&fpath);
+                            send_diag.info("Explorer", format!("Queued right-click send: {fpath}"));
+                            break;
+                        }
+                        tokio::time::sleep(tokio::time::Duration::from_millis(750)).await;
+                    }
+                });
+            }
 
             tauri::async_runtime::spawn(async move {
                 Arc::clone(&session).start_listener();
@@ -1206,9 +1626,16 @@ pub fn run() {
                     Arc::clone(&discovery).start(identity, plat_name, listen_port);
                 }
 
-                // Connection alerts & Walk-Away Auto-Lock monitor
+                // Connection alerts, Walk-Away Auto-Lock, Auto-Privacy Shield & Edge-Slide Multi Control
                 let mut ev_rx = link_session.subscribe_link_events();
                 let mut tick = tokio::time::interval(tokio::time::Duration::from_secs(1));
+                let mut last_privacy_app: Option<String> = None;
+                let mut edge_dwell_ticks = 0u32;
+                let mut last_watched_dir = String::new();
+                let mut watched_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut watched_pending: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+                let mut last_game_mode = false;
+                let mut trim_ticks = 0u32;
                 loop {
                     tokio::select! {
                         Ok(ev) = ev_rx.recv() => {
@@ -1258,6 +1685,123 @@ pub fn run() {
                             if should_lock && !link_session.snapshot().connected {
                                 let _ = link_platform.execute_power_action("lock");
                             }
+
+                            // Auto-Privacy Shield, Game Mode, Battery Guardian & Folder Watcher
+                            let (shield_on, shield_apps, edge_on, edge_side, game_auto, bat_lim, bat_temp, watch_dir) = app_link_handle
+                                .state::<AppState>()
+                                .settings
+                                .lock()
+                                .map(|s| {
+                                    (
+                                        s.auto_privacy_shield,
+                                        s.privacy_shield_apps.clone(),
+                                        s.multi_control_edge_handoff,
+                                        s.multi_control_edge_side.clone(),
+                                        s.game_mode_auto,
+                                        s.battery_limit_alert_pct,
+                                        s.battery_overheat_alert_c,
+                                        s.watched_folder.clone(),
+                                    )
+                                })
+                                .unwrap_or((false, Vec::new(), false, "right".to_string(), true, 85, 42.0, String::new()));
+
+                            link_notifications.set_battery_guardian(bat_lim, bat_temp);
+
+                            let game_now = game_auto && link_platform.is_fullscreen_game_active();
+                            if game_now != last_game_mode {
+                                last_game_mode = game_now;
+                                link_game_active.store(game_now, std::sync::atomic::Ordering::Relaxed);
+                                link_notifications.set_game_mode(game_now);
+                            }
+
+                            let hit_app = if shield_on {
+                                link_platform.find_running_process(&shield_apps)
+                            } else {
+                                None
+                            };
+                            if hit_app != last_privacy_app {
+                                last_privacy_app = hit_app.clone();
+                                link_notifications.set_auto_privacy_app(hit_app.clone());
+                            }
+
+                            // Folder / Build Watcher ("Ping Me When Done")
+                            if watch_dir != last_watched_dir {
+                                last_watched_dir = watch_dir.clone();
+                                watched_seen.clear();
+                                watched_pending.clear();
+                                if !watch_dir.is_empty() {
+                                    if let Ok(entries) = std::fs::read_dir(&watch_dir) {
+                                        for e in entries.flatten() {
+                                            watched_seen.insert(e.file_name().to_string_lossy().to_string());
+                                        }
+                                    }
+                                }
+                            } else if !watch_dir.is_empty() && link_session.snapshot().connected {
+                                if let Ok(entries) = std::fs::read_dir(&watch_dir) {
+                                    for e in entries.flatten() {
+                                        let name = e.file_name().to_string_lossy().to_string();
+                                        let low = name.to_lowercase();
+                                        if watched_seen.contains(&name)
+                                            || low.ends_with(".tmp")
+                                            || low.ends_with(".part")
+                                            || low.ends_with(".crdownload")
+                                            || low.ends_with(".bdpart")
+                                        {
+                                            continue;
+                                        }
+                                        if let Ok(meta) = e.metadata() {
+                                            if !meta.is_file() {
+                                                continue;
+                                            }
+                                            let sz = meta.len();
+                                            match watched_pending.get(&name).copied() {
+                                                Some(prev) if prev == sz && sz > 0 => {
+                                                    watched_pending.remove(&name);
+                                                    watched_seen.insert(name.clone());
+                                                    let _ = link_notifications.send_reverse_alert(
+                                                        "Folder Watcher Complete".to_string(),
+                                                        format!("{name} finished ({:.1} MB)", sz as f64 / 1_048_576.0),
+                                                    );
+                                                }
+                                                _ => {
+                                                    watched_pending.insert(name, sz);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            trim_ticks += 1;
+                            if trim_ticks >= 120 {
+                                trim_ticks = 0;
+                                if app_link_handle.get_webview_window("main").is_none() {
+                                    link_platform.trim_working_set();
+                                }
+                            }
+
+                            // Edge-Slide Multi Control check (paused during Game Mode!)
+                            if edge_on && !game_now && link_session.snapshot().connected {
+                                let (cx, cy) = link_platform.cursor_pos();
+                                let sw = link_platform.virtual_screen_width();
+                                let at_edge = match edge_side.as_str() {
+                                    "left" => cx <= 1,
+                                    "bottom" => cy >= 1070,
+                                    _ => cx >= sw - 2,
+                                };
+                                if at_edge {
+                                    edge_dwell_ticks += 1;
+                                    if edge_dwell_ticks == 2 && !link_mc_active.load(std::sync::atomic::Ordering::Relaxed) {
+                                        link_mc_active.store(true, std::sync::atomic::Ordering::Relaxed);
+                                        link_platform.show_native_toast(
+                                            "Edge-Slide Multi Control Active",
+                                            "Ctrl+Alt+P to return control to PC",
+                                        );
+                                    }
+                                } else {
+                                    edge_dwell_ticks = 0;
+                                }
+                            }
                         }
                     }
                 }
@@ -1267,19 +1811,32 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let hibernate = window
-                    .app_handle()
-                    .state::<AppState>()
+                if window.label() == "flyout" {
+                    api.prevent_close();
+                    let _ = window.destroy();
+                    return;
+                }
+                let st = window.app_handle().state::<AppState>();
+                let hibernate = st
                     .settings
                     .lock()
                     .map(|s| s.tray_hibernation)
                     .unwrap_or(true);
+                st.gallery.trim_memory_cache();
+                st.notifications.trim_memory_caches();
                 if hibernate {
                     api.prevent_close();
                     let _ = window.destroy();
                 } else {
                     api.prevent_close();
                     let _ = window.hide();
+                }
+                st.platform.trim_working_set();
+            }
+            if let WindowEvent::Focused(false) = event {
+                if window.label() == "flyout" {
+                    let _ = window.destroy();
+                    window.app_handle().state::<AppState>().platform.trim_working_set();
                 }
             }
         })
@@ -1306,6 +1863,20 @@ pub fn run() {
             control_phone_mic,
             set_mic_monitor,
             set_mic_noise_suppress,
+            set_mic_route_target,
+            ocr_gallery_item,
+            ocr_latest_screenshot,
+            run_workspace_scene,
+            install_apk_adb,
+            list_phone_apps_adb,
+            backup_app_apk_adb,
+            show_main_window_cmd,
+            hide_flyout_cmd,
+            send_test_notification,
+            paste_stack_next,
+            capture_and_send_screenshot,
+            get_game_mode_status,
+            download_and_install_update,
             set_audio_relay,
             get_vcam_status,
             register_vcam_dll,

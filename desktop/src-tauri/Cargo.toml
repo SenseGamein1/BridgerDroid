@@ -1,6 +1,6 @@
 [package]
 name = "bridgerdroid-desktop"
-version = "2.0.0"
+version = "3.0.0"
 description = "BridgerDroid zero-bloat Windows/macOS continuity & control suite"
 authors = ["BridgerDroid Contributors"]
 edition = "2021"
@@ -49,15 +49,19 @@ windows = { version = "0.58", features = [
     "Foundation",
     "Foundation_Collections",
     "Data_Xml_Dom",
+    "Graphics_Imaging",
     "Media_Control",
+    "Media_Ocr",
     "Storage_Streams",
     "UI_Notifications",
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Power",

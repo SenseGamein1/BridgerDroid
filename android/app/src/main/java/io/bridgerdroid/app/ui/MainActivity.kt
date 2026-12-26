@@ -20,10 +20,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,6 +34,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -83,8 +80,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -121,8 +119,9 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
+            val initialTab = intent?.getStringExtra("open_tab")
             BridgerDroidTheme {
-                BridgerDroidApp(service = serviceState)
+                BridgerDroidApp(service = serviceState, initialIntentTab = initialTab)
             }
         }
     }
@@ -151,13 +150,21 @@ private enum class NavTab(val label: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BridgerDroidApp(service: BridgeForegroundService?) {
+private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab: String? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableStateOf(NavTab.CONNECT) }
+    var tab by remember {
+        mutableStateOf(
+            when (initialIntentTab) {
+                "desk_stand" -> NavTab.DOCK
+                "trackpad" -> NavTab.TRACKPAD
+                else -> NavTab.CONNECT
+            }
+        )
+    }
     var moreSubTab by remember { mutableIntStateOf(0) }
     val navHistory = remember { mutableStateListOf<Pair<NavTab, Int>>() }
-    var deskStandActive by remember { mutableStateOf(false) }
+    var deskStandActive by remember { mutableStateOf(initialIntentTab == "desk_stand") }
     var permRefreshSignal by remember { mutableIntStateOf(0) }
     var showQrScanner by remember { mutableStateOf(false) }
     var bannerMessage by remember { mutableStateOf<String?>(null) }
@@ -393,33 +400,40 @@ private fun onBannerHint(tab: NavTab, openScanner: () -> Unit) {
 
 @Composable
 private fun StatusChip(connected: Boolean, label: String, onClick: () -> Unit) {
-    val pulse = rememberInfiniteTransition(label = "pulse")
-    val alpha by pulse.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.35f,
-        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
-        label = "dot_alpha"
-    )
+    // Calm, zero-idle-animation telemetry pill with tabular numerals
+    val isUsb = connected && label.contains("USB", ignoreCase = true)
+    val dotColor = when {
+        isUsb -> Color(0xFF16A34A)
+        connected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     AssistChip(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
         colors = AssistChipDefaults.assistChipColors(
-            containerColor = if (connected) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceContainerHigh
+            containerColor = when {
+                isUsb -> Color(0xFFDCFCE7)
+                connected -> MaterialTheme.colorScheme.primaryContainer
+                else -> MaterialTheme.colorScheme.surfaceContainerHigh
+            }
         ),
         leadingIcon = {
             Box(
                 modifier = Modifier
                     .size(8.dp)
-                    .graphicsLayer { this.alpha = if (connected) 1f else alpha }
                     .clip(CircleShape)
-                    .background(
-                        if (connected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    .background(dotColor)
             )
         },
-        label = { Text(label) }
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.merge(
+                    TextStyle(fontFeatureSettings = "tnum")
+                ),
+                color = if (isUsb) Color(0xFF14532D) else MaterialTheme.colorScheme.onSurface
+            )
+        }
     )
 }
 
@@ -437,11 +451,21 @@ private fun ConnectScreen(
     val discoveredHosts by (service?.discovery?.hosts?.collectAsState() ?: remember {
         mutableStateOf(emptyList())
     })
+    val cpuRam by (service?.commsModule?.pcCpuRam?.collectAsState() ?: remember {
+        mutableStateOf(0f to 0f)
+    })
+    val pcMedia by (service?.commsModule?.pcMedia?.collectAsState() ?: remember {
+        mutableStateOf(io.bridgerdroid.app.modules.PcMediaInfo())
+    })
+    val mixer by (service?.dockModule?.mixer?.collectAsState() ?: remember {
+        mutableStateOf(io.bridgerdroid.app.modules.MixerStateUi())
+    })
     var manualIp by remember { mutableStateOf("127.0.0.1") }
     var manualPort by remember { mutableStateOf("53317") }
     var manualPin by remember { mutableStateOf("") }
     var pinDialogHost by remember { mutableStateOf<DiscoveredHost?>(null) }
     var dialogPin by remember { mutableStateOf("") }
+    var showPairOthers by remember { mutableStateOf(false) }
 
     pinDialogHost?.let { host ->
         AlertDialog(
@@ -503,14 +527,28 @@ private fun ConnectScreen(
                     )
                     if (sessionState.connected) {
                         Text(
-                            "Transport: ${sessionState.transport} · RTT: ${sessionState.rttMs ?: "--"} ms · All features ready",
-                            style = MaterialTheme.typography.bodySmall,
+                            "${sessionState.transport} · ${sessionState.rttMs?.let { "${it} ms" } ?: "measuring…"} · Live sync active",
+                            style = MaterialTheme.typography.bodySmall.merge(TextStyle(fontFeatureSettings = "tnum")),
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onOpenDock) { Text("PC Dock") }
-                            OutlinedButton(onClick = onOpenTrackpad) { Text("Trackpad") }
-                            OutlinedButton(onClick = onOpenFeatures) { Text("Features") }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    service?.dockModule?.sendPower(scope, io.bridgerdroid.app.proto.PowerAction.POWER_LOCK)
+                                    onBanner("Locked PC")
+                                }
+                            ) { Text("Lock PC", maxLines = 1) }
+                            OutlinedButton(
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    service?.clipboardModule?.pushCurrentClipboard(scope)
+                                    onBanner("Synced clipboard to PC")
+                                }
+                            ) { Text("Push Clip", maxLines = 1) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { service?.commsModule?.stopRinging() }) { Text("Stop Ring") }
@@ -525,91 +563,153 @@ private fun ConnectScreen(
                         Button(onClick = onScanQr) {
                             Icon(Icons.Default.QrCodeScanner, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Scan Desktop QR Code")
+                            Text("Scan Desktop QR Code", maxLines = 1)
                         }
                     }
                 }
             }
         }
 
-        item(key = "discovered") {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Discovered PCs (LAN)", style = MaterialTheme.typography.titleMedium)
-                    if (discoveredHosts.isEmpty()) {
+        if (sessionState.connected) {
+            item(key = "pc_vitals") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("PC Live Vitals", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "CPU ${cpuRam.first.toInt()}%",
+                                    style = MaterialTheme.typography.labelLarge.merge(TextStyle(fontFeatureSettings = "tnum"))
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { (cpuRam.first / 100f).coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp))
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "RAM ${cpuRam.second.toInt()}%",
+                                    style = MaterialTheme.typography.labelLarge.merge(TextStyle(fontFeatureSettings = "tnum"))
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { (cpuRam.second / 100f).coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp))
+                                )
+                            }
+                        }
                         Text(
-                            "Listening via mDNS & UDP broadcast...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            if (pcMedia.title.isNotBlank()) "Playing: ${pcMedia.title}${if (pcMedia.artist.isNotBlank()) " · ${pcMedia.artist}" else ""}"
+                            else "No PC media playing · Master vol ${(mixer.masterVolume * 100).toInt()}%",
+                            style = MaterialTheme.typography.bodySmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
-                    } else {
-                        discoveredHosts.forEach { host ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(host.deviceName, style = MaterialTheme.typography.bodyLarge)
-                                    Text("${host.ip}:${host.port}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
+            item(key = "pair_toggle") {
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { showPairOthers = !showPairOthers }
+                ) {
+                    Text(if (showPairOthers) "Hide Pairing Options" else "Pair Another PC / Manual IP")
+                }
+            }
+        }
+
+        if (!sessionState.connected || showPairOthers) {
+            item(key = "discovered") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Discovered PCs (LAN)", style = MaterialTheme.typography.titleMedium)
+                        if (discoveredHosts.isEmpty()) {
+                            Text(
+                                "Listening via mDNS & UDP broadcast...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            discoveredHosts.forEach { host ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(host.deviceName, style = MaterialTheme.typography.bodyLarge)
+                                        Text("${host.ip}:${host.port}", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Button(onClick = {
+                                        dialogPin = ""
+                                        pinDialogHost = host
+                                    }) { Text("Pair") }
                                 }
-                                Button(onClick = {
-                                    dialogPin = ""
-                                    pinDialogHost = host
-                                }) { Text("Pair") }
                             }
                         }
                     }
                 }
             }
-        }
 
-        item(key = "manual") {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Direct USB / Manual IP Pair", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
-                        value = manualIp,
-                        onValueChange = { manualIp = it },
-                        label = { Text("Host IP (127.0.0.1 for USB)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "manual") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Direct USB / Manual IP Pair", style = MaterialTheme.typography.titleMedium)
                         OutlinedTextField(
-                            value = manualPort,
-                            onValueChange = { manualPort = it },
-                            label = { Text("Port") },
+                            value = manualIp,
+                            onValueChange = { manualIp = it },
+                            label = { Text("Host IP (127.0.0.1 for USB)") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        OutlinedTextField(
-                            value = manualPin,
-                            onValueChange = { manualPin = it },
-                            label = { Text("6-Digit PIN") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Button(onClick = {
-                        service?.session?.pairWithPin(
-                            scope, manualIp.trim(), manualPort.toIntOrNull() ?: 53317, manualPin.trim(), null
-                        ) { res ->
-                            scope.launch {
-                                onBanner(res.fold({ it }, { "Connect failed: ${it.message}" }))
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = manualPort,
+                                onValueChange = { manualPort = it },
+                                label = { Text("Port") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = manualPin,
+                                onValueChange = { manualPin = it },
+                                label = { Text("6-Digit PIN") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                    }) { Text("Connect") }
+                        Button(onClick = {
+                            service?.session?.pairWithPin(
+                                scope, manualIp.trim(), manualPort.toIntOrNull() ?: 53317, manualPin.trim(), null
+                            ) { res ->
+                                scope.launch {
+                                    onBanner(res.fold({ it }, { "Connect failed: ${it.message}" }))
+                                }
+                            }
+                        }) { Text("Connect") }
+                    }
                 }
             }
         }
     }
+    // Keep callback params referenced cleanly without cluttering Home with redundant bottom-bar buttons
+    @Suppress("UNUSED_EXPRESSION")
+    listOf(onOpenDock, onOpenTrackpad, onOpenFeatures)
 }

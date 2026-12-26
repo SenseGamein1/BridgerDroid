@@ -52,12 +52,15 @@ struct ClipboardInner {
     history_retention_sec: u32,
     sensitive_expiry_sec: u32,
     otp_auto_copy: bool,
+    paste_stack_cursor: usize,
 }
 
 pub struct ClipboardModule {
     device_id: String,
     session: Arc<SessionManager>,
     diag: Arc<DiagnosticsStore>,
+    wake_tx: std::sync::mpsc::SyncSender<()>,
+    wake_rx: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     inner: Arc<Mutex<ClipboardInner>>,
 }
 
@@ -68,10 +71,13 @@ impl ClipboardModule {
         diag: Arc<DiagnosticsStore>,
         settings: &AppSettings,
     ) -> Arc<Self> {
+        let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(4);
         Arc::new(Self {
             device_id,
             session,
             diag,
+            wake_tx,
+            wake_rx: Mutex::new(Some(wake_rx)),
             inner: Arc::new(Mutex::new(ClipboardInner {
                 history: VecDeque::with_capacity(MAX_HISTORY_ITEMS),
                 latest_otp: None,
@@ -81,8 +87,30 @@ impl ClipboardModule {
                 history_retention_sec: settings.clipboard_history_retention_sec,
                 sensitive_expiry_sec: settings.clipboard_sensitive_expiry_sec,
                 otp_auto_copy: settings.otp_auto_copy,
+                paste_stack_cursor: 0,
             })),
         })
+    }
+
+    pub fn notify_os_clipboard_changed(&self) {
+        let _ = self.wake_tx.try_send(());
+    }
+
+    pub fn next_paste_stack_item(&self) -> Option<String> {
+        let mut g = self.inner.lock().expect("clipboard lock");
+        let text_items: Vec<String> = g
+            .history
+            .iter()
+            .filter(|i| i.kind == "text" && !i.text.is_empty())
+            .take(5)
+            .map(|i| i.text.clone())
+            .collect();
+        if text_items.is_empty() {
+            return None;
+        }
+        let idx = g.paste_stack_cursor % text_items.len();
+        g.paste_stack_cursor = (idx + 1) % text_items.len();
+        Some(text_items[idx].clone())
     }
 
     pub fn update_preferences(&self, settings: &AppSettings) {
@@ -234,8 +262,9 @@ impl ClipboardModule {
             }
         });
 
-        // 2. Local PC Clipboard watcher (PC -> Phone)
+        // 2. Event-driven Local PC Clipboard watcher (woken by WM_CLIPBOARDUPDATE — 0% idle CPU!)
         let mod_watch = Arc::clone(&self);
+        let rx_opt = self.wake_rx.lock().expect("clip rx lock").take();
         std::thread::spawn(move || {
             let mut cb = match Clipboard::new() {
                 Ok(c) => c,
@@ -246,17 +275,26 @@ impl ClipboardModule {
                     return;
                 }
             };
-            // Initialize last_local_hash without syncing stale pre-launch clipboard
             if let Ok(text) = cb.get_text() {
                 let mut g = mod_watch.inner.lock().expect("clipboard lock");
                 g.last_local_hash = sha256_hex(text.as_bytes());
             }
 
             loop {
-                std::thread::sleep(Duration::from_millis(500));
+                // Sleep cleanly until WM_CLIPBOARDUPDATE fires (or 10s expiry check timeout)
+                let woken_by_change = match &rx_opt {
+                    Some(rx) => rx.recv_timeout(Duration::from_secs(10)).is_ok(),
+                    None => {
+                        std::thread::sleep(Duration::from_secs(2));
+                        true
+                    }
+                };
 
-                // Expire sensitive history items & Windows clipboard if hash matches
                 mod_watch.purge_expired(&mut cb);
+
+                if !woken_by_change {
+                    continue;
+                }
 
                 let (enabled, connected, expiry_sec) = {
                     let g = mod_watch.inner.lock().expect("clipboard lock");
@@ -270,7 +308,7 @@ impl ClipboardModule {
                     continue;
                 }
 
-                // Prefer text first; fall back to image
+                // Prefer text first; only fetch image bytes when OS actually signals a clipboard change!
                 if let Ok(text) = cb.get_text() {
                     if !text.is_empty() {
                         let hash = sha256_hex(text.as_bytes());
