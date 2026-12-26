@@ -8,6 +8,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Binder
 import android.os.Build
@@ -92,6 +95,7 @@ class BridgeForegroundService : Service() {
     @Volatile private var userStopped = false
     @Volatile private var lastConnectedState: Boolean? = null
     @Volatile private var lastPeerName: String = "PC"
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -215,6 +219,20 @@ class BridgeForegroundService : Service() {
             }
         }
         DiagnosticsLog.info("Service", "BridgeForegroundService started (all enabled modules live)")
+        registerNetworkWake()
+    }
+
+    private fun registerNetworkWake() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                session.nudgeReconnect()
+            }
+        }
+        networkCallback = cb
+        runCatching {
+            cm.registerNetworkCallback(NetworkRequest.Builder().build(), cb)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -323,6 +341,11 @@ class BridgeForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
+        networkCallback?.let { cb ->
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            runCatching { cm?.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
         BridgeNotificationListener.onOtpDetected = null
         BridgeNotificationListener.onNotificationEvent = null
         termuxBridge.stop()

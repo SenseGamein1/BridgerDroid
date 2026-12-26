@@ -4,7 +4,13 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.ImageFormat
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.YuvImage
 import android.hardware.camera2.CameraCaptureSession
@@ -44,6 +50,18 @@ class CameraStreamModule(
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
+    private val _zoomRatio = MutableStateFlow(1.0f)
+    val zoomRatio: StateFlow<Float> = _zoomRatio.asStateFlow()
+
+    private val _filter = MutableStateFlow("none")
+    val filter: StateFlow<String> = _filter.asStateFlow()
+
+    private var sensorActiveArray: Rect? = null
+    private var activeSurface: android.view.Surface? = null
+    private var activeFacing: Int = CameraCharacteristics.LENS_FACING_FRONT
+    private var activeTorch: Boolean = false
+    private var maxZoomRatio: Float = 4.0f
+
     private val lock = Any()
     private var inboundJob: Job? = null
     private var bgThread: HandlerThread? = null
@@ -64,6 +82,8 @@ class CameraStreamModule(
                     if (c.start) {
                         val fps = c.fps.coerceIn(5, 30)
                         targetIntervalMs = (1000L / fps)
+                        _zoomRatio.value = if (c.zoomRatio >= 1.0f) c.zoomRatio.coerceIn(1.0f, 5.0f) else 1.0f
+                        _filter.value = c.filter.ifBlank { "none" }.lowercase()
                         startStreaming(
                             scope = scope,
                             lens = c.lens.ifBlank { "front" },
@@ -134,9 +154,13 @@ class CameraStreamModule(
             return
         }
 
+        val chars = runCatching { mgr.getCameraCharacteristics(camId) }.getOrNull()
+        sensorActiveArray = chars?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        maxZoomRatio = (chars?.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 4.0f).coerceIn(1.0f, 8.0f)
+        activeFacing = wantedFacing
+        activeTorch = torch
         val chosenSize = runCatching {
-            val map = mgr.getCameraCharacteristics(camId)
-                .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            val map = chars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             pickBestYuvSize(map, width, height)
         }.getOrNull() ?: Size(640, 480)
 
@@ -216,14 +240,8 @@ class CameraStreamModule(
                                     captureSession = sessionCam
                                 }
                                 runCatching {
-                                    val req = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                        addTarget(surface)
-                                        set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                                        if (torch && wantedFacing == CameraCharacteristics.LENS_FACING_BACK) {
-                                            set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
-                                        }
-                                    }.build()
-                                    sessionCam.setRepeatingRequest(req, null, handler)
+                                    activeSurface = surface
+                                    applyRepeatingRequest(device, sessionCam, surface, handler)
                                     _active.value = true
                                     DiagnosticsLog.info(
                                         "VCam",
@@ -271,6 +289,48 @@ class CameraStreamModule(
             DiagnosticsLog.warn("VCam", msg)
             stopStreaming()
         }
+    }
+
+    fun setZoom(zoom: Float) {
+        val clamped = zoom.coerceIn(1.0f, maxZoomRatio.coerceAtMost(5.0f))
+        _zoomRatio.value = clamped
+        val dev = cameraDevice ?: return
+        val sess = captureSession ?: return
+        val surf = activeSurface ?: return
+        val h = bgHandler ?: return
+        runCatching { applyRepeatingRequest(dev, sess, surf, h) }
+    }
+
+    fun setFilter(name: String) {
+        _filter.value = name.lowercase().ifBlank { "none" }
+    }
+
+    private fun applyRepeatingRequest(
+        device: CameraDevice,
+        sessionCam: CameraCaptureSession,
+        surface: android.view.Surface,
+        handler: Handler
+    ) {
+        val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            addTarget(surface)
+            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+            if (activeTorch && activeFacing == CameraCharacteristics.LENS_FACING_BACK) {
+                set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+            }
+            val z = _zoomRatio.value.coerceIn(1.0f, maxZoomRatio)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                set(CaptureRequest.CONTROL_ZOOM_RATIO, z)
+            } else {
+                sensorActiveArray?.let { active ->
+                    val cropW = (active.width() / z).toInt().coerceAtLeast(1)
+                    val cropH = (active.height() / z).toInt().coerceAtLeast(1)
+                    val left = active.left + (active.width() - cropW) / 2
+                    val top = active.top + (active.height() - cropH) / 2
+                    set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + cropW, top + cropH))
+                }
+            }
+        }
+        sessionCam.setRepeatingRequest(builder.build(), null, handler)
     }
 
     fun stopStreaming() {
@@ -374,6 +434,51 @@ class CameraStreamModule(
         val out = ByteArrayOutputStream(w * h / 4)
         YuvImage(nv21, ImageFormat.NV21, w, h, null)
             .compressToJpeg(Rect(0, 0, w, h), quality.coerceIn(30, 92), out)
-        out.toByteArray()
+        val rawJpeg = out.toByteArray()
+        val f = _filter.value
+        if (f == "none" || f.isBlank()) rawJpeg else applyColorFilter(rawJpeg, f, quality)
     }.getOrNull()
+
+    private fun applyColorFilter(jpeg: ByteArray, filter: String, quality: Int): ByteArray {
+        val cm = ColorMatrix()
+        when (filter) {
+            "bw" -> cm.setSaturation(0f)
+            "vivid" -> cm.setSaturation(1.55f)
+            "warm" -> cm.set(
+                floatArrayOf(
+                    1.12f, 0f, 0f, 0f, 8f,
+                    0f, 1.02f, 0f, 0f, 0f,
+                    0f, 0f, 0.88f, 0f, -6f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            "cool" -> cm.set(
+                floatArrayOf(
+                    0.90f, 0f, 0f, 0f, -4f,
+                    0f, 1.02f, 0f, 0f, 0f,
+                    0f, 0f, 1.15f, 0f, 8f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            "cinema" -> cm.set(
+                floatArrayOf(
+                    1.08f, 0.04f, 0f, 0f, -6f,
+                    0f, 1.0f, 0.02f, 0f, -4f,
+                    0f, 0.04f, 1.06f, 0f, 2f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            else -> return jpeg
+        }
+        val src = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return jpeg
+        val dst = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(dst)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(cm) }
+        cv.drawBitmap(src, 0f, 0f, paint)
+        src.recycle()
+        val out = ByteArrayOutputStream(jpeg.size)
+        dst.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(35, 92), out)
+        dst.recycle()
+        return out.toByteArray()
+    }
 }

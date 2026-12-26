@@ -74,13 +74,19 @@ fun TrackpadScreen(
     var liveKeyboard by remember { mutableStateOf(true) }
     var lastLiveText by remember { mutableStateOf("") }
     var presentationMode by remember { mutableStateOf(false) }
+    val prefs = remember { context.getSharedPreferences("bridgerdroid_prefs", android.content.Context.MODE_PRIVATE) }
+    var padSize by remember { mutableStateOf(prefs.getString("trackpad_size", "normal") ?: "normal") }
+    var camLens by remember { mutableStateOf("front") }
+    var camTorch by remember { mutableStateOf(false) }
 
     val camActive by (service?.cameraStreamModule?.active?.collectAsState() ?: remember { mutableStateOf(false) })
     val camErr by (service?.cameraStreamModule?.lastError?.collectAsState() ?: remember { mutableStateOf<String?>(null) })
+    val camZoom by (service?.cameraStreamModule?.zoomRatio?.collectAsState() ?: remember { mutableFloatStateOf(1.0f) })
+    val camFilter by (service?.cameraStreamModule?.filter?.collectAsState() ?: remember { mutableStateOf("none") })
     val camPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) service?.cameraStreamModule?.startStreaming(scope, lens = "front")
+        if (granted) service?.cameraStreamModule?.startStreaming(scope, lens = camLens, torch = camTorch)
         else onBanner("Camera permission is needed to Use as Camera.")
     }
 
@@ -169,10 +175,33 @@ fun TrackpadScreen(
         }
 
         item(key = "pad") {
-            Row(
-                modifier = Modifier.fillMaxWidth().height(230.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            val padHeight = when (padSize) {
+                "large" -> 360.dp
+                "huge" -> 500.dp
+                else -> 230.dp
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Pad Size", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    listOf("normal" to "Compact", "large" to "Large", "huge" to "Max").forEach { (id, lbl) ->
+                        FilterChip(
+                            selected = padSize == id,
+                            onClick = {
+                                padSize = id
+                                prefs.edit().putString("trackpad_size", id).apply()
+                            },
+                            label = { Text(lbl, maxLines = 1) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(padHeight),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -232,6 +261,7 @@ fun TrackpadScreen(
                 ) {
                     Text("⇅", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
             }
         }
 
@@ -477,29 +507,84 @@ fun TrackpadScreen(
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Use as PC Camera", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            camErr ?: if (camActive) "Streaming live to Windows Virtual Camera" else "Safe stride-aware Camera2 stream (front/rear)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (camErr != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Button(onClick = {
-                        if (camActive) {
-                            service?.cameraStreamModule?.stopStreaming()
-                        } else {
-                            val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                            if (ok) service?.cameraStreamModule?.startStreaming(scope, lens = "front")
-                            else camPermLauncher.launch(Manifest.permission.CAMERA)
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Use as PC Camera", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                camErr ?: if (camActive) "Streaming live ($camLens · ${"%.1f".format(camZoom)}× · $camFilter)" else "Front/Rear/Ultrawide + Zoom & Filters",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (camErr != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                    }) {
-                        Text(if (camActive) "Stop" else "Start")
+                        Button(onClick = {
+                            if (camActive) {
+                                service?.cameraStreamModule?.stopStreaming()
+                            } else {
+                                val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                if (ok) service?.cameraStreamModule?.startStreaming(scope, lens = camLens, torch = camTorch)
+                                else camPermLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        }) {
+                            Text(if (camActive) "Stop" else "Start")
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("front" to "Front", "back" to "Rear", "ultrawide" to "Wide").forEach { (id, lbl) ->
+                            FilterChip(
+                                selected = camLens == id,
+                                onClick = {
+                                    camLens = id
+                                    if (camActive) service?.cameraStreamModule?.startStreaming(scope, lens = id, torch = camTorch)
+                                },
+                                label = { Text(lbl, maxLines = 1) }
+                            )
+                        }
+                        if (camLens != "front") {
+                            FilterChip(
+                                selected = camTorch,
+                                onClick = {
+                                    camTorch = !camTorch
+                                    if (camActive) service?.cameraStreamModule?.startStreaming(scope, lens = camLens, torch = camTorch)
+                                },
+                                label = { Text("Torch", maxLines = 1) }
+                            )
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Zoom", style = MaterialTheme.typography.labelLarge)
+                        Slider(
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            value = camZoom,
+                            onValueChange = { service?.cameraStreamModule?.setZoom(it) },
+                            valueRange = 1.0f..5.0f
+                        )
+                        Text("${"%.1f".format(camZoom)}×", style = MaterialTheme.typography.labelSmall)
+                    }
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val filters = listOf(
+                            "none" to "Natural",
+                            "warm" to "Warm",
+                            "cool" to "Cool",
+                            "bw" to "B&W",
+                            "vivid" to "Vivid",
+                            "cinema" to "Cinema"
+                        )
+                        items(filters.size) { i ->
+                            val (fid, flbl) = filters[i]
+                            FilterChip(
+                                selected = camFilter == fid,
+                                onClick = { service?.cameraStreamModule?.setFilter(fid) },
+                                label = { Text(flbl, maxLines = 1) }
+                            )
+                        }
                     }
                 }
             }

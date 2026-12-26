@@ -203,19 +203,54 @@ fun DockScreen(
                     selected = false,
                     onClick = { onDeskStandChanged(true) },
                     leadingIcon = { Icon(Icons.Default.OpenInFull, contentDescription = null) },
-                    label = { Text("Desk Stand 2.0") }
+                    label = { Text("Desk Stand", maxLines = 1) }
                 )
             }
         }
 
         item(key = "page_chips") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(pages, key = { it.id }) { p ->
-                    FilterChip(
-                        selected = p.id == activePage?.id,
-                        onClick = { service?.dockModule?.selectPage(p.id) },
-                        label = { Text(p.name) }
-                    )
+            if (pages.size <= 4) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    pages.forEach { p ->
+                        val shortLabel = when {
+                            p.name.equals("Windows Essentials", ignoreCase = true) -> "Essentials"
+                            p.name.equals("Presentation", ignoreCase = true) -> "Present"
+                            else -> p.name.split(" ").first()
+                        }
+                        val selected = p.id == activePage?.id
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            onClick = { service?.dockModule?.selectPage(p.id) }
+                        ) {
+                            Text(
+                                shortLabel,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(pages, key = { it.id }) { p ->
+                        FilterChip(
+                            selected = p.id == activePage?.id,
+                            onClick = { service?.dockModule?.selectPage(p.id) },
+                            label = { Text(p.name, maxLines = 1, softWrap = false) }
+                        )
+                    }
                 }
             }
         }
@@ -336,8 +371,8 @@ fun DockScreen(
 }
 
 /**
- * Horizontal AMOLED Desk Stand 2.0 — 3 calm modes (ZERO breathing animations!):
- * 0: Pro Clock & PC HUD  |  1: Physical Vertical Audio Mixer  |  2: Stateful PC Dock Grid
+ * Horizontal AMOLED Desk Stand — 3 calm modes (ZERO breathing animations!):
+ * 0: Clock & PC HUD  |  1: Vertical Audio Mixer  |  2: PC Dock Grid
  * Uses subtle 2px pixel-shift every 60s to protect OLED panels.
  */
 @Composable
@@ -361,6 +396,23 @@ private fun DeskStand2Display(
     var batteryPct by remember { mutableIntStateOf(0) }
     var tempC by remember { mutableStateOf(0f) }
     var shiftIdx by remember { mutableIntStateOf(0) }
+    var dimmedMode by remember { mutableStateOf(false) }
+
+    DisposableEffect(dimmedMode) {
+        val win = (context as? Activity)?.window
+        val lp = win?.attributes
+        val orig = lp?.screenBrightness ?: -1f
+        if (win != null && lp != null) {
+            lp.screenBrightness = if (dimmedMode) 0.08f else -1f
+            win.attributes = lp
+        }
+        onDispose {
+            if (win != null && lp != null) {
+                lp.screenBrightness = orig
+                win.attributes = lp
+            }
+        }
+    }
 
     val shiftOffsets = remember { listOf(0 to 0, 2 to 0, 2 to 2, 0 to 2, -2 to 0, -2 to -2) }
     val (sx, sy) = shiftOffsets[shiftIdx % shiftOffsets.size]
@@ -404,9 +456,14 @@ private fun DeskStand2Display(
                             mode = idx
                             if (idx == 1) onRefreshMixer()
                         },
-                        label = { Text(label) }
+                        label = { Text(label, maxLines = 1, softWrap = false) }
                     )
                 }
+                FilterChip(
+                    selected = dimmedMode,
+                    onClick = { dimmedMode = !dimmedMode },
+                    label = { Text(if (dimmedMode) "Dim ON" else "Dim", maxLines = 1, softWrap = false) }
+                )
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(

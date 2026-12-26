@@ -29,23 +29,22 @@ class BridgerClipboardAccessibilityService : AccessibilityService() {
         val ev = event ?: return
         if (ev.packageName?.toString() == packageName) return
         val now = System.currentTimeMillis()
-        if (now - lastTriggerMs < 350L) return
+        if (now - lastTriggerMs < 1500L) return
 
+        // NEVER listen to TYPE_VIEW_TEXT_SELECTION_CHANGED or keystrokes!
+        // Only trigger on explicit copy/cut buttons or "copied to clipboard" system announcements.
         val shouldTrigger = when (ev.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 val txt = buildString {
                     ev.text.forEach { append(it).append(' ') }
                     ev.contentDescription?.let { append(it) }
-                }.lowercase()
-                txt.contains("copy") || txt.contains("copied") || txt.contains("cut")
+                }.trim().lowercase()
+                txt == "copy" || txt == "cut" || txt.contains("copy link") || txt.contains("copy text") || txt.contains("copy image") || txt.contains("copied")
             }
-            AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
+            AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED,
+            AccessibilityEvent.TYPE_ANNOUNCEMENT -> {
                 val txt = ev.text.joinToString(" ").lowercase()
-                txt.contains("copied") || txt.contains("clipboard")
-            }
-            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
-                // Only nudge briefly after active selection changes (debounced)
-                (now - lastTriggerMs) > 1200L
+                txt.contains("copied to clipboard") || txt.contains("saved to clipboard") || txt == "copied"
             }
             else -> false
         }

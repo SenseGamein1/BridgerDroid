@@ -18,7 +18,9 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,6 +54,9 @@ fun ClipboardScreen(
     val engineLabel by (service?.clipboardModule?.engineLabel?.collectAsState() ?: remember {
         mutableStateOf("Ready")
     })
+    val autoSyncOn by (service?.clipboardModule?.autoSyncEnabled?.collectAsState() ?: remember { mutableStateOf(true) })
+    val syncImagesOn by (service?.clipboardModule?.syncImagesEnabled?.collectAsState() ?: remember { mutableStateOf(true) })
+    val maxImgMb by (service?.clipboardModule?.maxImageMb?.collectAsState() ?: remember { mutableStateOf(4) })
     var search by remember { mutableStateOf("") }
     var draftText by remember { mutableStateOf("") }
     var markSensitive by remember { mutableStateOf(false) }
@@ -84,10 +89,37 @@ fun ClipboardScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "Engine: $engineLabel · Copies auto-sync to PC when ADB Booster or Accessibility Fallback is active.",
+                        "Engine: $engineLabel · Copies only (never fires on keystrokes). 100% local LAN/USB.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Auto-sync on copy", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = autoSyncOn, onCheckedChange = { service?.clipboardModule?.setAutoSyncEnabled(it) })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Sync copied images (downscales >1600px)", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = syncImagesOn, onCheckedChange = { service?.clipboardModule?.setSyncImagesEnabled(it) })
+                    }
+                    if (syncImagesOn) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(2, 4, 8).forEach { mb ->
+                                FilterChip(
+                                    selected = maxImgMb == mb,
+                                    onClick = { service?.clipboardModule?.setMaxImageMb(mb) },
+                                    label = { Text("Max ${mb} MB", maxLines = 1) }
+                                )
+                            }
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
                             val ok = service?.clipboardModule?.pushCurrentClipboard(scope) == true

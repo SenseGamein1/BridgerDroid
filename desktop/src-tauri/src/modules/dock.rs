@@ -138,6 +138,11 @@ struct DockInner {
     relay_active: bool,
     relay_sample_rate: u32,
     relay_packets_sent: Arc<std::sync::atomic::AtomicU64>,
+    cached_mixer: AudioMixerSnapshot,
+    cached_waveout: Vec<String>,
+    cached_vcam: VcamStatusDto,
+    cached_cpu_ram: (f32, f32),
+    last_hw_poll: Option<std::time::Instant>,
 }
 
 pub struct DockAndPeripheralsModule {
@@ -186,6 +191,11 @@ impl DockAndPeripheralsModule {
                 relay_active: false,
                 relay_sample_rate: 48000,
                 relay_packets_sent: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                cached_mixer: AudioMixerSnapshot::default(),
+                cached_waveout: Vec::new(),
+                cached_vcam: VcamStatusDto::default(),
+                cached_cpu_ram: (0.0, 0.0),
+                last_hw_poll: None,
             })),
             rnnoise: Arc::new(Mutex::new(MicRnnoiseState {
                 denoiser: nnnoiseless::DenoiseState::new(),
@@ -195,8 +205,28 @@ impl DockAndPeripheralsModule {
     }
 
     pub fn snapshot(&self) -> PeripheralsSnapshotDto {
-        let (cpu, ram) = self.platform.system_cpu_ram_pct();
-        let mixer = self.platform.get_audio_mixer();
+        // Cache heavy Windows COM/CoreAudio/waveOut/VCam probes for 2s so 200ms video polling stays <0.3% CPU!
+        let need_poll = {
+            let g = self.inner.lock().expect("dock lock");
+            g.last_hw_poll
+                .map(|t| t.elapsed() >= Duration::from_secs(2))
+                .unwrap_or(true)
+        };
+        if need_poll {
+            let (cpu, ram) = self.platform.system_cpu_ram_pct();
+            let mixer = self.platform.get_audio_mixer();
+            let waveout_devices = self.platform.list_waveout_devices();
+            let vcam = self.platform.vcam_status();
+            let mut g = self.inner.lock().expect("dock lock");
+            g.cached_cpu_ram = (cpu, ram);
+            g.cached_mixer = mixer;
+            g.cached_waveout = waveout_devices;
+            g.cached_vcam = vcam;
+            g.last_hw_poll = Some(std::time::Instant::now());
+        }
+        let now = chrono::Utc::now().timestamp();
+        let g = self.inner.lock().expect("dock lock");
+        let mixer = g.cached_mixer.clone();
         let virtual_cable_name = mixer.outputs.iter().find_map(|o| {
             let low = o.name.to_lowercase();
             if low.contains("cable input") || low.contains("vb-audio") || low.contains("voicemeeter") || low.contains("virtual") {
@@ -213,10 +243,9 @@ impl DockAndPeripheralsModule {
                 None
             }
         });
-        let waveout_devices = self.platform.list_waveout_devices();
-        let vcam = self.platform.vcam_status();
-        let now = chrono::Utc::now().timestamp();
-        let g = self.inner.lock().expect("dock lock");
+        let waveout_devices = g.cached_waveout.clone();
+        let vcam = g.cached_vcam.clone();
+        let (cpu, ram) = g.cached_cpu_ram;
         let mic_active = g.mic_last_unix > 0 && now - g.mic_last_unix <= 3;
         PeripheralsSnapshotDto {
             dock: g.config.clone(),
@@ -384,11 +413,14 @@ impl DockAndPeripheralsModule {
         torch: bool,
         rotation_deg: u32,
         mirror_horizontal: bool,
+        zoom_ratio: f32,
+        filter: String,
     ) -> Result<(), String> {
         {
             let mut g = self.inner.lock().expect("dock lock");
             g.webcam_active = start;
             g.cam_mirror_h = mirror_horizontal;
+            g.last_hw_poll = None;
         }
         if start {
             match self.platform.start_vcam_session() {
@@ -410,6 +442,8 @@ impl DockAndPeripheralsModule {
                 exposure_comp: 0,
                 rotation_deg,
                 mirror_horizontal,
+                zoom_ratio: zoom_ratio.clamp(1.0, 5.0),
+                filter,
             }))
     }
 

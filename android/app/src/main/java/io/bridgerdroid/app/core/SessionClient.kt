@@ -60,6 +60,11 @@ class SessionClient(private val identity: IdentityManager) {
     @Volatile private var activeSocket: SSLSocket? = null
     @Volatile private var activeTransport: TransportKind = TransportKind.TRANSPORT_UNKNOWN
     @Volatile private var userDisconnected = false
+    @Volatile private var wakeFlag = false
+
+    fun nudgeReconnect() {
+        wakeFlag = true
+    }
 
     private var autoLoopJob: Job? = null
     private var usbProbeJob: Job? = null
@@ -106,41 +111,52 @@ class SessionClient(private val identity: IdentityManager) {
 
                 val trusted = identity.listTrustedPeers()
                 if (trusted.isNotEmpty()) {
-                    val peer = trusted.first()
-                    // Priority 1: USB ADB reverse tunnel
-                    val usbOk = isTcpReachable("127.0.0.1", peer.port, 350)
-                    val targetHost = if (usbOk) {
-                        "127.0.0.1"
-                    } else {
-                        discovery.hosts.value.firstOrNull { it.deviceId == peer.deviceId }?.ip
-                            ?: peer.lastIp
-                    }
-                    val transport = if (usbOk) {
-                        TransportKind.TRANSPORT_USB_ADB
-                    } else {
-                        TransportKind.TRANSPORT_LAN
-                    }
+                    var connectedNow = false
+                    for (peer in trusted) {
+                        // Priority 1: USB ADB reverse tunnel (<5 ms)
+                        val usbOk = isTcpReachable("127.0.0.1", peer.port, 300)
+                        val candidates = buildList {
+                            if (usbOk) add("127.0.0.1" to TransportKind.TRANSPORT_USB_ADB)
+                            discovery.hosts.value.firstOrNull { it.deviceId == peer.deviceId }?.ip?.let {
+                                if (it.isNotBlank()) add(it to TransportKind.TRANSPORT_LAN)
+                            }
+                            if (peer.lastIp.isNotBlank() && peer.lastIp != "127.0.0.1") {
+                                add(peer.lastIp to TransportKind.TRANSPORT_LAN)
+                            }
+                        }.distinctBy { "${it.first}:${it.second}" }
 
-                    if (targetHost.isNotBlank()) {
-                        val res = runCatching {
-                            connectSync(
-                                host = targetHost,
-                                port = peer.port,
-                                expectedFp = peer.spkiSha256,
-                                pairSecret = "",
-                                transport = transport,
-                                scope = scope
-                            )
+                        for ((targetHost, transport) in candidates) {
+                            val res = runCatching {
+                                connectSync(
+                                    host = targetHost,
+                                    port = peer.port,
+                                    expectedFp = peer.spkiSha256,
+                                    pairSecret = "",
+                                    transport = transport,
+                                    scope = scope
+                                )
+                            }
+                            if (res.isSuccess) {
+                                connectedNow = true
+                                break
+                            }
                         }
-                        if (res.isSuccess) {
-                            backoffMs = 400L
-                            continue
-                        }
+                        if (connectedNow) break
+                    }
+                    if (connectedNow) {
+                        backoffMs = 300L
+                        continue
                     }
                 }
 
-                delay(backoffMs)
-                backoffMs = (backoffMs * 2).coerceAtMost(5000L)
+                // Ruthless fast reconnect: max 2.5s delay, interrupted immediately by network/USB nudge!
+                var waited = 0L
+                while (waited < backoffMs && !wakeFlag && !userDisconnected && !_state.value.connected) {
+                    delay(200L)
+                    waited += 200L
+                }
+                wakeFlag = false
+                backoffMs = (backoffMs * 2).coerceAtMost(2500L)
             }
         }
     }

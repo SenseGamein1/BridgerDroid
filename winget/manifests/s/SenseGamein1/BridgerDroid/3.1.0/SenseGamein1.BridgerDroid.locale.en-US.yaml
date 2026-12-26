@@ -1,0 +1,26 @@
+PackageIdentifier: SenseGamein1.BridgerDroid
+PackageVersion: 3.1.0
+PackageLocale: en-US
+Publisher: Shreyansh Mishra
+PublisherUrl: https://github.com/SenseGamein1
+PublisherSupportUrl: https://github.com/SenseGamein1/BridgerDroid/issues
+Author: Shreyansh Mishra
+PackageName: BridgerDroid
+PackageUrl: https://github.com/SenseGamein1/BridgerDroid
+License: MIT
+LicenseUrl: https://github.com/SenseGamein1/BridgerDroid/blob/main/LICENSE
+ShortDescription: Zero-bloat Windows 11 <-> Android continuity & control suite (Tauri + Rust + Jetpack Compose).
+Description: BridgerDroid v3.1 links Windows 11 and Android with 29 MB idle tray RAM (8.6 MB private, <0.2% CPU, zero idle WebView2 procs), 5-7 ms USB ADB tunneling, unified Material 3 UI with phone wallpaper accent sync, lazy tray flyout, Command Palette (Ctrl+K), copy-only two-way clipboard (text + images), single-alert Android/System/Termux notifications, lossless MediaStore Gallery w/ OCR, H.264 WebCodecs mirroring, crash-free MFCreateVirtualCamera (zoom + 6 filters), RNNoise Virtual Mic w/ 1-click in-app VB-Cable download, Desk Stand w/ Dim toggle, Compact/Large/Max Touchpad, and zero-install ShareDrop.
+Tags:
+  - android
+  - phone-link
+  - windows11
+  - continuity
+  - clipboard
+  - notifications
+  - macro-deck
+  - virtual-camera
+  - screen-mirroring
+ReleaseNotesUrl: https://github.com/SenseGamein1/BridgerDroid/releases/tag/v3.1.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

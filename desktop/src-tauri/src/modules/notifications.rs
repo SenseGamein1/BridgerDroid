@@ -616,13 +616,13 @@ impl NotificationsModule {
             }
         });
 
-        // Push PC SMTC MediaState + PC CPU/RAM telemetry every 2.5s while connected
+        // Push PC SMTC MediaState + PC CPU/RAM telemetry every 4s while connected (calm CPU!)
         let me_poll = Arc::clone(&self);
         tokio::spawn(async move {
             let mut last_title = String::new();
             let mut last_playing = false;
             loop {
-                tokio::time::sleep(Duration::from_millis(2500)).await;
+                tokio::time::sleep(Duration::from_millis(4000)).await;
                 if !me_poll.session.snapshot().connected {
                     continue;
                 }

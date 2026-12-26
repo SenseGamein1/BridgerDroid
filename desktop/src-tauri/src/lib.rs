@@ -1138,6 +1138,66 @@ fn control_screen_mirror(
 }
 
 #[tauri::command]
+fn install_vbcable_one_click(state: State<'_, AppState>) -> Result<String, String> {
+    let tmp = std::env::temp_dir().join("BridgerDroid").join("vbcable");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| format!("create temp dir: {e}"))?;
+    let zip_path = tmp.join("VBCABLE_Driver_Pack.zip");
+
+    let url = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip";
+    let mut dl = std::process::Command::new("curl.exe");
+    dl.args(["-fsSL", "--max-time", "90", "-o", &zip_path.to_string_lossy(), url]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        dl.creation_flags(0x0800_0000);
+    }
+    let status = dl.status().map_err(|e| format!("curl download failed: {e}"))?;
+    if !status.success() || !zip_path.exists() {
+        return Err("Failed to download official VB-Cable package — check internet connection.".to_string());
+    }
+
+    let ps_extract = format!(
+        "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
+        zip_path.to_string_lossy().replace('\'', "''"),
+        tmp.to_string_lossy().replace('\'', "''")
+    );
+    let mut ex = std::process::Command::new("powershell");
+    ex.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_extract]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        ex.creation_flags(0x0800_0000);
+    }
+    let ex_status = ex.status().map_err(|e| format!("extract failed: {e}"))?;
+    if !ex_status.success() {
+        return Err("Could not extract VB-Cable archive.".to_string());
+    }
+
+    let setup_exe = tmp.join("VBCABLE_Setup_x64.exe");
+    if !setup_exe.exists() {
+        return Err("VBCABLE_Setup_x64.exe missing in downloaded archive.".to_string());
+    }
+
+    // Launch official signed installer with standard Windows UAC prompt (no browser needed!)
+    let ps_launch = format!(
+        "Start-Process -FilePath '{}' -WorkingDirectory '{}' -Verb RunAs",
+        setup_exe.to_string_lossy().replace('\'', "''"),
+        tmp.to_string_lossy().replace('\'', "''")
+    );
+    let mut run_cmd = std::process::Command::new("powershell");
+    run_cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_launch]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        run_cmd.creation_flags(0x0800_0000);
+    }
+    run_cmd.spawn().map_err(|e| format!("launch installer failed: {e}"))?;
+    state.diag.info("Mic", "Downloaded and launched official VB-Cable installer");
+    Ok("Downloaded official VB-Cable! Accept the Windows prompt, click 'Install Driver', then BridgerDroid auto-detects CABLE Input.".to_string())
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 fn control_virtual_camera(
     state: State<'_, AppState>,
@@ -1149,8 +1209,21 @@ fn control_virtual_camera(
     torch: bool,
     rotation_deg: u32,
     mirror_horizontal: bool,
+    zoom_ratio: Option<f32>,
+    filter: Option<String>,
 ) -> Result<(), String> {
-    state.dock.control_camera(start, lens, width, height, fps, torch, rotation_deg, mirror_horizontal)
+    state.dock.control_camera(
+        start,
+        lens,
+        width,
+        height,
+        fps,
+        torch,
+        rotation_deg,
+        mirror_horizontal,
+        zoom_ratio.unwrap_or(1.0),
+        filter.unwrap_or_else(|| "none".to_string()),
+    )
 }
 
 #[tauri::command]
@@ -1217,8 +1290,21 @@ fn show_or_recreate_main_window(app: &AppHandle) {
 
 fn hide_flyout_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("flyout") {
-        let _ = win.destroy();
+        let _ = win.hide();
     }
+    let h = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let h2 = h.clone();
+        let _ = h.run_on_main_thread(move || {
+            if let Some(win) = h2.get_webview_window("flyout") {
+                if !win.is_visible().unwrap_or(false) {
+                    let _ = win.destroy();
+                    h2.state::<AppState>().platform.trim_working_set();
+                }
+            }
+        });
+    });
 }
 
 fn toggle_flyout_window(app: &AppHandle) {
@@ -1705,26 +1791,34 @@ pub fn run() {
                                 })
                                 .unwrap_or((false, Vec::new(), false, "right".to_string(), true, 85, 42.0, String::new()));
 
+                            // Throttle heavy Win32 probes aggressively to keep idle CPU <0.3% and prevent shell stalls!
+                            trim_ticks += 1;
                             link_notifications.set_battery_guardian(bat_lim, bat_temp);
 
-                            let game_now = game_auto && link_platform.is_fullscreen_game_active();
-                            if game_now != last_game_mode {
-                                last_game_mode = game_now;
-                                link_game_active.store(game_now, std::sync::atomic::Ordering::Relaxed);
-                                link_notifications.set_game_mode(game_now);
-                            }
-
-                            let hit_app = if shield_on {
-                                link_platform.find_running_process(&shield_apps)
+                            let game_now = if game_auto && trim_ticks % 5 == 1 {
+                                let g = link_platform.is_fullscreen_game_active();
+                                if g != last_game_mode {
+                                    last_game_mode = g;
+                                    link_game_active.store(g, std::sync::atomic::Ordering::Relaxed);
+                                    link_notifications.set_game_mode(g);
+                                }
+                                g
                             } else {
-                                None
+                                last_game_mode
                             };
-                            if hit_app != last_privacy_app {
-                                last_privacy_app = hit_app.clone();
-                                link_notifications.set_auto_privacy_app(hit_app.clone());
+
+                            if shield_on && trim_ticks % 10 == 1 {
+                                let hit_app = link_platform.find_running_process(&shield_apps);
+                                if hit_app != last_privacy_app {
+                                    last_privacy_app = hit_app.clone();
+                                    link_notifications.set_auto_privacy_app(hit_app.clone());
+                                }
+                            } else if !shield_on && last_privacy_app.is_some() {
+                                last_privacy_app = None;
+                                link_notifications.set_auto_privacy_app(None);
                             }
 
-                            // Folder / Build Watcher ("Ping Me When Done")
+                            // Folder / Build Watcher ("Ping Me When Done") — checked every 4s
                             if watch_dir != last_watched_dir {
                                 last_watched_dir = watch_dir.clone();
                                 watched_seen.clear();
@@ -1736,7 +1830,7 @@ pub fn run() {
                                         }
                                     }
                                 }
-                            } else if !watch_dir.is_empty() && link_session.snapshot().connected {
+                            } else if !watch_dir.is_empty() && trim_ticks.is_multiple_of(4) && link_session.snapshot().connected {
                                 if let Ok(entries) = std::fs::read_dir(&watch_dir) {
                                     for e in entries.flatten() {
                                         let name = e.file_name().to_string_lossy().to_string();
@@ -1772,7 +1866,6 @@ pub fn run() {
                                 }
                             }
 
-                            trim_ticks += 1;
                             if trim_ticks >= 120 {
                                 trim_ticks = 0;
                                 if app_link_handle.get_webview_window("main").is_none() {
@@ -1810,10 +1903,12 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // NEVER call win.destroy() synchronously inside CloseRequested or Focused(false) —
+            // destroying WebView2 inside its own WndProc can deadlock the Win32 message pump!
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "flyout" {
                     api.prevent_close();
-                    let _ = window.destroy();
+                    hide_flyout_window(window.app_handle());
                     return;
                 }
                 let st = window.app_handle().state::<AppState>();
@@ -1824,19 +1919,29 @@ pub fn run() {
                     .unwrap_or(true);
                 st.gallery.trim_memory_cache();
                 st.notifications.trim_memory_caches();
+                api.prevent_close();
+                let _ = window.hide();
                 if hibernate {
-                    api.prevent_close();
-                    let _ = window.destroy();
+                    let h = window.app_handle().clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(160));
+                        let h2 = h.clone();
+                        let _ = h.run_on_main_thread(move || {
+                            if let Some(w) = h2.get_webview_window("main") {
+                                if !w.is_visible().unwrap_or(false) {
+                                    let _ = w.destroy();
+                                    h2.state::<AppState>().platform.trim_working_set();
+                                }
+                            }
+                        });
+                    });
                 } else {
-                    api.prevent_close();
-                    let _ = window.hide();
+                    st.platform.trim_working_set();
                 }
-                st.platform.trim_working_set();
             }
             if let WindowEvent::Focused(false) = event {
                 if window.label() == "flyout" {
-                    let _ = window.destroy();
-                    window.app_handle().state::<AppState>().platform.trim_working_set();
+                    hide_flyout_window(window.app_handle());
                 }
             }
         })
@@ -1938,6 +2043,7 @@ pub fn run() {
             execute_power_action,
             control_screen_mirror,
             control_virtual_camera,
+            install_vbcable_one_click,
             send_input_to_phone,
             update_settings,
             export_settings_json,

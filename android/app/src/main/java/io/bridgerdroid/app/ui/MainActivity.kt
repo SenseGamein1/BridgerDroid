@@ -447,6 +447,7 @@ private fun ConnectScreen(
     onScanQr: () -> Unit,
     onBanner: (String) -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val discoveredHosts by (service?.discovery?.hosts?.collectAsState() ?: remember {
         mutableStateOf(emptyList())
@@ -460,6 +461,21 @@ private fun ConnectScreen(
     val mixer by (service?.dockModule?.mixer?.collectAsState() ?: remember {
         mutableStateOf(io.bridgerdroid.app.modules.MixerStateUi())
     })
+    val clipEngine by (service?.clipboardModule?.engineLabel?.collectAsState() ?: remember {
+        mutableStateOf("Ready")
+    })
+    val trustedPeers = remember(sessionState.connected, sessionState.peerDeviceId) {
+        service?.identity?.listTrustedPeers().orEmpty()
+    }
+    val notifsMuted = remember(sessionState.connected) {
+        !androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+    val activeModuleCount = remember(service) {
+        service?.moduleManager?.states?.value?.values?.count { it } ?: 0
+    }
+    val totalModuleCount = remember(service) {
+        service?.moduleManager?.states?.value?.size ?: 0
+    }
     var manualIp by remember { mutableStateOf("127.0.0.1") }
     var manualPort by remember { mutableStateOf("53317") }
     var manualPin by remember { mutableStateOf("") }
@@ -570,6 +586,41 @@ private fun ConnectScreen(
             }
         }
 
+        if (notifsMuted) {
+            item(key = "notif_warn") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                "Phone Alerts Disabled",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "Enable BridgerDroid notifications so you receive Connected & Disconnected alerts.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        Button(onClick = {
+                            val i = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            runCatching { context.startActivity(i) }
+                        }) { Text("Enable", maxLines = 1) }
+                    }
+                }
+            }
+        }
+
         if (sessionState.connected) {
             item(key = "pc_vitals") {
                 Card(
@@ -606,13 +657,52 @@ private fun ConnectScreen(
                                 )
                             }
                         }
-                        Text(
-                            if (pcMedia.title.isNotBlank()) "Playing: ${pcMedia.title}${if (pcMedia.artist.isNotBlank()) " · ${pcMedia.artist}" else ""}"
-                            else "No PC media playing · Master vol ${(mixer.masterVolume * 100).toInt()}%",
-                            style = MaterialTheme.typography.bodySmall.merge(TextStyle(fontFeatureSettings = "tnum")),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    if (pcMedia.title.isNotBlank()) pcMedia.title else "No PC media playing",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    if (pcMedia.artist.isNotBlank()) pcMedia.artist else "Master volume ${(mixer.masterVolume * 100).toInt()}%",
+                                    style = MaterialTheme.typography.bodySmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                            Row {
+                                androidx.compose.material3.TextButton(onClick = {
+                                    service?.commsModule?.sendMediaCommand(scope, io.bridgerdroid.app.proto.MediaAction.MEDIA_PREV)
+                                }) { Text("⏮") }
+                                androidx.compose.material3.TextButton(onClick = {
+                                    service?.commsModule?.sendMediaCommand(scope, io.bridgerdroid.app.proto.MediaAction.MEDIA_PLAY_PAUSE)
+                                }) { Text(if (pcMedia.isPlaying) "⏸" else "▶") }
+                                androidx.compose.material3.TextButton(onClick = {
+                                    service?.commsModule?.sendMediaCommand(scope, io.bridgerdroid.app.proto.MediaAction.MEDIA_NEXT)
+                                }) { Text("⏭") }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "Clipboard: $clipEngine",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                if (totalModuleCount > 0) "$activeModuleCount/$totalModuleCount modules active" else "Active",
+                                style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -643,22 +733,40 @@ private fun ConnectScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
-                            discoveredHosts.forEach { host ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(host.deviceName, style = MaterialTheme.typography.bodyLarge)
-                                        Text("${host.ip}:${host.port}", style = MaterialTheme.typography.bodySmall)
+                                discoveredHosts.forEach { host ->
+                                    val isCurrent = sessionState.connected && sessionState.peerDeviceId == host.deviceId
+                                    val isTrusted = trustedPeers.any { it.deviceId == host.deviceId }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(host.deviceName, style = MaterialTheme.typography.bodyLarge)
+                                            Text("${host.ip}:${host.port}", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        when {
+                                            isCurrent -> Text(
+                                                "Connected",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            isTrusted -> OutlinedButton(onClick = {
+                                                service?.session?.pairWithPin(
+                                                    scope, host.ip, host.port, "", host.spkiSha256
+                                                ) { res ->
+                                                    scope.launch {
+                                                        onBanner(res.fold({ it }, { "Connect failed: ${it.message}" }))
+                                                    }
+                                                }
+                                            }) { Text("Reconnect", maxLines = 1) }
+                                            else -> Button(onClick = {
+                                                dialogPin = ""
+                                                pinDialogHost = host
+                                            }) { Text("Pair", maxLines = 1) }
+                                        }
                                     }
-                                    Button(onClick = {
-                                        dialogPin = ""
-                                        pinDialogHost = host
-                                    }) { Text("Pair") }
                                 }
-                            }
                         }
                     }
                 }

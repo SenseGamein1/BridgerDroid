@@ -33,7 +33,7 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 
 ## Screenshots
 
-### Android (Material 3 · Desk Stand 2.0 · Zero Idle Animations)
+### Android (Material 3 · Desk Stand · Zero Idle Animations)
 
 <p align="center">
   <img src="docs/screenshots/android-home.png" width="19%" alt="Live Connected Dashboard" />
@@ -44,7 +44,7 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/android-deskstand.png" width="76%" alt="Horizontal AMOLED Desk Stand 2.0 — Clock, Battery Temp, PC CPU/RAM & Media" />
+  <img src="docs/screenshots/android-deskstand.png" width="76%" alt="Horizontal AMOLED Desk Stand — Clock, Battery Temp, PC CPU/RAM & Media" />
 </p>
 
 ### Desktop (Windows 11 · Unified Material 3 · Phone Wallpaper Dynamic Theme)
@@ -71,7 +71,7 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 
 ## Why BridgerDroid?
 
-| Capability | BridgerDroid v3.0 | Microsoft Phone Link |
+| Capability | BridgerDroid v3.1 | Microsoft Phone Link |
 | :--- | :---: | :---: |
 | **Desktop Idle Tray RAM** | **28.2 MB WS / 7.5 MB private** (`0` idle WebView2 procs!) | 180–350+ MB |
 | **Idle CPU** | **< 0.2%** (event-driven `WM_CLIPBOARDUPDATE`, zero polling) | Elevated background |
@@ -85,7 +85,7 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 | **Virtual Camera (`MFCreateVirtualCamera`) & RNNoise Mic** | **Yes** — `bridgerdroid_vcam.dll` + pure-Rust `nnnoiseless` + VB-Cable router | No |
 | **Hardware Screen Mirroring (WebCodecs H.264)** | **Yes** — `MediaProjection` + Ultra-Light 540p + Screen-Off saver | No |
 | **PC Audio → Phone Headphones (AudioRelay)** | **Yes** — reverse WASAPI Loopback streaming | No |
-| **AMOLED Desk Stand 2.0 & Quick Sign Pad** | **Yes** — 3 swipeable modes w/ pixel-shift + transparent PNG signature pad | No |
+| **AMOLED Desk Stand & Quick Sign Pad** | **Yes** — 3 swipeable modes w/ Dim & pixel-shift + transparent PNG signature pad | No |
 | **Wake-on-LAN, Game Mode & Auto-Privacy Shield** | **Yes** — auto-hides toasts in OBS/Zoom & pauses polling in fullscreen games | No |
 | **Universal Web ShareDrop (iOS / Mac / Linux)** | **Yes** — zero-install LAN web portal + QR | No |
 | **Heavy Blur / Liquid-Glass Overhead** | **Zero** — calm Material 3 tonal surfaces & `tabular-nums` | Heavy Mica/effects |
@@ -95,7 +95,7 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 
 ## Features
 
-### Tier 1 — Native Windows 11 & Android (`v3.0.0`, Live Hardware Verified)
+### Tier 1 — Native Windows 11 & Android (`v3.1.0`, Live Hardware Verified)
 
 - **Unified Material 3 Studio (Desktop ↔ Android)**
   - **Phone Wallpaper → PC Dynamic Accent Sync** (pulls live `WallpaperManager` seed color from Android), plus Windows Accent, Light, Dark, and **Pure AMOLED Black** modes.
@@ -112,10 +112,10 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 - **Native `MediaStore` Gallery, ShareDrop, Folder Watcher & APK Tools**
   - Filter chips (`All · Screenshots · Camera · Videos · WhatsApp`), sticky **Month/Year scrubber**, hover quick-actions (`Copy / OCR / Save`), **Windows OCR text extraction**, Shift-click multi-select floating bar, **100% uncompressed originals**, and **Explorer right-click *"Send to Phone"***.
   - **Zero-Install LAN Web ShareDrop** (`:53318`) with QR code for iPhone/iPad/Mac/Linux, **Folder / Build Watcher (*"Ping Me When Done"*)**, **ADB APK Sideloader & App Backup**, and quick storage drawer.
-- **Custom PC Dock, Desk Stand 2.0, Virtual Cam/Mic & Screen Mirroring**
-  - **Horizontal AMOLED Desk Stand 2.0** (3 modes: *Pro Clock & PC HUD w/ battery temp & 2px/60s pixel-shift*, *Physical Vertical Audio Mixer*, *Stateful 4-column PC Dock*), **One-Tap Workspace Scenes**, `.bdeck` import/export, **`BiometricPrompt` step-up approval** for sensitive commands, and **Termux `RUN_COMMAND` hooks**.
-  - **Crash-Free Virtual Camera** (`bridgerdroid_vcam.dll` with zero-admin `HKCU` `MFCreateVirtualCamera` session start/stop + live Desktop preview), **Virtual Mic** (pure-Rust **`nnnoiseless`** RNNoise checkbox, VB-Cable detector, live VU meter), **AudioRelay** (PC WASAPI Loopback → Phone headphones), and **Hardware Screen Mirroring** (`MediaProjection` H.264 → **WebCodecs `VideoDecoder`** `<canvas>`, Ultra-Light 540p & Screen-Off saver).
-  - **Pro Trackpad & Live PC Keyboard** (modifier bar, right-edge scroll strip, Presentation Mode), **Quick Sign / Sketch Pad** (transparent PNG → Windows clipboard), **Reverse PC Screenshot (`Ctrl+Alt+S` → Phone)**, **Multi Control (`Ctrl+Alt+P` + Edge-Slide)**, **Auto-Privacy Shield** (OBS/Zoom/Teams), **Auto Game Mode**, **Wake-on-LAN**, **Walk-Away Auto-Lock**, and **SHA-256 Verified Auto-Updater**.
+- **Custom PC Dock, Desk Stand, Virtual Cam/Mic & Screen Mirroring**
+  - **Horizontal AMOLED Desk Stand** (3 modes: *Clock & PC HUD w/ Dim toggle, battery temp, PC CPU/RAM & 2px/60s pixel-shift*, *Vertical Audio Mixer*, *PC Dock*), equal-width tab strip (zero scrolling needed for 4 decks), **One-Tap Workspace Scenes**, `.bdeck` import/export, **`BiometricPrompt` step-up approval** for sensitive commands, and **Termux `RUN_COMMAND` hooks**.
+  - **Crash-Free Virtual Camera** (`bridgerdroid_vcam.dll` with zero-admin `HKCU` `MFCreateVirtualCamera`, **1×–5× zoom**, **6 live filters**: Natural/Warm/Cool/B&W/Vivid/Cinema + torch & lens switch), **Virtual Mic** (pure-Rust **`nnnoiseless`** RNNoise checkbox, **1-click in-app VB-Cable download & installer**, live VU meter), **AudioRelay** (PC WASAPI Loopback → Phone headphones), and **Hardware Screen Mirroring** (`MediaProjection` H.264 → **WebCodecs `VideoDecoder`** `<canvas>`, Ultra-Light 540p & Screen-Off saver).
+  - **Pro Trackpad & Live PC Keyboard** (**Compact / Large / Max touchpad sizes**, modifier bar, right-edge scroll strip, Presentation Mode), **Quick Sign / Sketch Pad** (transparent PNG → Windows clipboard), **Reverse PC Screenshot (`Ctrl+Alt+S` → Phone)**, **Multi Control (`Ctrl+Alt+P` + Edge-Slide)**, **Auto-Privacy Shield** (OBS/Zoom/Teams), **Auto Game Mode**, **Wake-on-LAN**, **Walk-Away Auto-Lock**, and **SHA-256 Verified Auto-Updater**.
 
 ### Tier 2 — Cross-Platform Ready
 
@@ -123,15 +123,15 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 | :--- | :---: | :--- |
 | **macOS Desktop (`platform/macos.rs`)** | CI Checked / Preview | Shared Tauri/Rust core; automated macOS `.dmg` workflow in `.github/workflows/release.yml` |
 | **iOS Companion (`/ios` SwiftUI)** | Community Preview | SwiftUI protocol scaffold (requires Xcode); iPhone/iPad works day-1 via **Web ShareDrop** |
-| **Chrome Extension (`browser-ext/`)** | Packaged (`v3.0.0`) | Manifest V3 `.zip` with right-click send link/image/text to phone + tab handoff |
+| **Chrome Extension (`browser-ext/`)** | Packaged (`v3.1.0`) | Manifest V3 `.zip` with right-click send link/image/text to phone + tab handoff |
 
 ---
 
 ## 3-Step Setup
 
 1. **Download from [Releases](https://github.com/SenseGamein1/BridgerDroid/releases/latest):**
-   - Windows: `BridgerDroid_3.0.0_x64-setup.exe` (configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll`).
-   - `winget` manifest: `winget/manifests/s/SenseGamein1/BridgerDroid/3.0.0/`.
+   - Windows: `BridgerDroid_3.1.0_x64-setup.exe` (configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll`).
+   - `winget` manifest: `winget/manifests/s/SenseGamein1/BridgerDroid/3.1.0/`.
    - Android: `app-release.apk` (signed, R8-minified, Android 8.0+ / API 26–35).
    - Optional: `BridgerDroid-ChromeExt.zip` (load unpacked in `chrome://extensions`).
 2. **Install & Launch Both Apps:**
@@ -147,7 +147,7 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 - **Samsung One UI kills background sync:** Open **Settings → Apps → BridgerDroid → Battery → Unrestricted** and remove from *Sleeping apps*.
 - **Zero-button clipboard on Android 10–15 without ADB:** Open **More → Auto-Clipboard Engine → Enable Accessibility Fallback** (lightweight, `canRetrieveWindowContent="false"`).
 - **Windows SmartScreen warning on unsigned indie installer:** Click **More info → Run anyway**, or verify SHA-256 against `SHA256SUMS.txt` / build from source below.
-- **Virtual Mic routing in Discord/Zoom:** Install free [VB-Cable](https://vb-audio.com/Cable/) — BridgerDroid auto-detects `CABLE Input` and prevents mic audio from spilling into your speakers.
+- **Virtual Mic routing in Discord/Zoom:** Click **1-Click Download & Install VB-Cable** right inside **Mirror & Cam** (no browser needed!) — accept the Windows UAC prompt, click *Install Driver*, and BridgerDroid auto-detects `CABLE Input` and prevents mic audio from spilling into your speakers.
 
 ---
 

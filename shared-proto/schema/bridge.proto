@@ -554,6 +554,8 @@ message CameraControl {
   int32 exposure_comp = 8;
   uint32 rotation_deg = 9;
   bool mirror_horizontal = 10;
+  float zoom_ratio = 11;
+  string filter = 12;
 }
 
 message CameraVideoFrame {

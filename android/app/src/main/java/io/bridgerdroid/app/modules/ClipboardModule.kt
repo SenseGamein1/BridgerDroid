@@ -83,18 +83,46 @@ class ClipboardModule(
     @Volatile private var suppressHash: String? = null
     @Volatile private var suppressUntilMs: Long = 0L
     @Volatile private var lastLocalHash: String = ""
+    @Volatile private var lastSentHash: String = ""
     @Volatile private var lastLocalWriteMs: Long = 0L
     @Volatile private var lastOverlayAttemptMs: Long = 0L
+    @Volatile private var overlayInFlight: Boolean = false
     private var inboundJob: Job? = null
     private var expiryJob: Job? = null
     private var logWatcherJob: Job? = null
     private var logProc: java.lang.Process? = null
     private var activeScope: CoroutineScope? = null
 
+    private val prefs = context.getSharedPreferences("bridgerdroid_prefs", Context.MODE_PRIVATE)
+    private val _autoSyncEnabled = MutableStateFlow(prefs.getBoolean("clip_auto_sync", true))
+    val autoSyncEnabled: StateFlow<Boolean> = _autoSyncEnabled.asStateFlow()
+    private val _syncImagesEnabled = MutableStateFlow(prefs.getBoolean("clip_sync_images", true))
+    val syncImagesEnabled: StateFlow<Boolean> = _syncImagesEnabled.asStateFlow()
+    private val _maxImageMb = MutableStateFlow(prefs.getInt("clip_max_img_mb", 4))
+    val maxImageMb: StateFlow<Int> = _maxImageMb.asStateFlow()
+
+    fun setAutoSyncEnabled(enabled: Boolean) {
+        _autoSyncEnabled.value = enabled
+        prefs.edit().putBoolean("clip_auto_sync", enabled).apply()
+        val s = activeScope ?: return
+        if (enabled) refreshEngineAndWatchers(s) else stopLogcatWatcher()
+    }
+
+    fun setSyncImagesEnabled(enabled: Boolean) {
+        _syncImagesEnabled.value = enabled
+        prefs.edit().putBoolean("clip_sync_images", enabled).apply()
+    }
+
+    fun setMaxImageMb(mb: Int) {
+        val clamped = mb.coerceIn(1, 8)
+        _maxImageMb.value = clamped
+        prefs.edit().putInt("clip_max_img_mb", clamped).apply()
+    }
+
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         val scope = activeScope ?: return@OnPrimaryClipChangedListener
-        // Suppress echo triggered immediately after we wrote PC clipboard to Android
-        if (System.currentTimeMillis() - lastLocalWriteMs < 900L) return@OnPrimaryClipChangedListener
+        if (!_autoSyncEnabled.value) return@OnPrimaryClipChangedListener
+        if (System.currentTimeMillis() - lastLocalWriteMs < 1200L) return@OnPrimaryClipChangedListener
         if (!pushCurrentClipboard(scope, silentIfEmpty = true)) {
             readClipboardViaOverlayFocus(scope)
         }
@@ -105,7 +133,7 @@ class ClipboardModule(
         activeScope = scope
         runCatching { clipboard.addPrimaryClipChangedListener(clipListener) }
         BridgerClipboardAccessibilityService.onCopyHint = {
-            if (System.currentTimeMillis() - lastLocalWriteMs >= 900L) {
+            if (_autoSyncEnabled.value && System.currentTimeMillis() - lastLocalWriteMs >= 1200L) {
                 if (!pushCurrentClipboard(scope, silentIfEmpty = true)) {
                     readClipboardViaOverlayFocus(scope)
                 }
@@ -132,9 +160,9 @@ class ClipboardModule(
         val st = boosterStatus()
         _engineLabel.value = st.activeEngine
         val s = scope ?: return
-        if (st.readLogsGranted && st.overlayAllowed && logWatcherJob == null) {
+        if (_autoSyncEnabled.value && st.readLogsGranted && st.overlayAllowed && logWatcherJob == null) {
             startLogcatClipboardWatcher(s)
-        } else if ((!st.readLogsGranted || !st.overlayAllowed) && logWatcherJob != null) {
+        } else if ((!_autoSyncEnabled.value || !st.readLogsGranted || !st.overlayAllowed) && logWatcherJob != null) {
             stopLogcatWatcher()
         }
     }
@@ -159,14 +187,15 @@ class ClipboardModule(
                         while (isActive) {
                             val line = reader.readLine() ?: break
                             val now = System.currentTimeMillis()
-                            // Ignore events caused by our own setPrimaryClip write
-                            if (now - lastLocalWriteMs < 1100L) continue
-                            if (now - lastOverlayAttemptMs < 600L) continue
+                            if (!_autoSyncEnabled.value) continue
+                            if (now - lastLocalWriteMs < 1500L) continue
+                            if (now - lastOverlayAttemptMs < 2000L) continue
+                            // Strict copy-only triggers — never fires on keystrokes or Samsung suggestion bar refresh!
                             val isCopyTrigger =
                                 line.contains("Denying clipboard access to ${context.packageName}") ||
-                                    line.contains("SemClipboardToastController") ||
-                                    line.contains("loadClipItemConsumers") ||
-                                    line.contains("handleClipboardChanged")
+                                    (line.contains("SemClipboardToastController") &&
+                                        (line.contains("show", ignoreCase = true) || line.contains("copied", ignoreCase = true))) ||
+                                    line.contains("setPrimaryClip")
                             if (isCopyTrigger) {
                                 lastOverlayAttemptMs = now
                                 readClipboardViaOverlayFocus(scope)
@@ -192,13 +221,17 @@ class ClipboardModule(
     }
 
     private fun readClipboardViaOverlayFocus(scope: CoroutineScope) {
+        if (!_autoSyncEnabled.value || overlayInFlight) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         if (!Settings.canDrawOverlays(context)) return
+        overlayInFlight = true
         val handler = Handler(Looper.getMainLooper())
         handler.post {
-            val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@post
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: run {
+                overlayInFlight = false
+                return@post
+            }
             val view = View(context)
-            // Focusable 1x1 invisible overlay lets Android 10-15 grant brief clipboard window focus
             val params = WindowManager.LayoutParams(
                 1,
                 1,
@@ -217,10 +250,14 @@ class ClipboardModule(
                 wm.addView(view, params)
                 true
             }.getOrDefault(false)
-            if (!added) return@post
+            if (!added) {
+                overlayInFlight = false
+                return@post
+            }
             handler.postDelayed({
                 runCatching { pushCurrentClipboard(scope, silentIfEmpty = true) }
                 runCatching { wm.removeViewImmediate(view) }
+                overlayInFlight = false
             }, 60L)
         }
     }
@@ -247,13 +284,12 @@ class ClipboardModule(
         }
         // 2) Try image URI on clipboard (e.g., Copy Image in Chrome/Gallery)
         val uri = item?.uri
-        if (uri != null) {
+        if (uri != null && _syncImagesEnabled.value) {
             val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
             if (mime.startsWith("image/")) {
-                val bytes = runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                }.getOrNull()
-                if (bytes != null && bytes.isNotEmpty() && bytes.size <= 6 * 1024 * 1024) {
+                val maxBytes = _maxImageMb.value * 1024 * 1024
+                val bytes = readCompressedImageSafe(uri, maxBytes)
+                if (bytes != null && bytes.isNotEmpty()) {
                     return pushImagePng(scope, bytes, "Copied Image")
                 }
             }
@@ -264,13 +300,32 @@ class ClipboardModule(
         return false
     }
 
+    private fun readCompressedImageSafe(uri: android.net.Uri, maxBytes: Int): ByteArray? = runCatching {
+        val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
+        if (raw.size <= maxBytes && raw.size <= 1_500_000) return@runCatching raw
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) {
+            sample *= 2
+        }
+        val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        val bmp = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, opts) ?: return@runCatching null
+        val out = java.io.ByteArrayOutputStream()
+        bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, out)
+        bmp.recycle()
+        val encoded = out.toByteArray()
+        if (encoded.size <= maxBytes) encoded else null
+    }.getOrNull()
+
     fun pushImagePng(scope: CoroutineScope, bytes: ByteArray, label: String = "Image"): Boolean {
         if (bytes.isEmpty()) return false
         val hash = sha256Hex(bytes)
         val now = System.currentTimeMillis()
         if (suppressHash == hash && now < suppressUntilMs) return false
-        if (lastLocalHash == hash && now - suppressUntilMs < 1000L) return false
+        if (hash == lastSentHash) return false
         lastLocalHash = hash
+        lastSentHash = hash
         recordItem("[$label (${bytes.size / 1024} KB)]", "phone", hash, false, 0)
         if (!session.state.value.connected) return false
         return session.sendEnvelope(scope) {
@@ -293,8 +348,9 @@ class ClipboardModule(
         val hash = sha256Hex(safeText.toByteArray(Charsets.UTF_8))
         val now = System.currentTimeMillis()
         if (suppressHash == hash && now < suppressUntilMs) return false
-        if (lastLocalHash == hash && now - lastLocalWriteMs < 1500L) return false
+        if (hash == lastSentHash) return false
         lastLocalHash = hash
+        lastSentHash = hash
 
         val expirySec = if (sensitive) 60 else 0
         recordItem(safeText, "phone", hash, sensitive, expirySec)

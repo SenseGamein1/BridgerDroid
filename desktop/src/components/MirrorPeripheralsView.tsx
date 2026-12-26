@@ -183,6 +183,9 @@ export function MirrorPeripheralsView({
   const [camFps, setCamFps] = useState(30);
   const [camTorch, setCamTorch] = useState(false);
   const [camMirror, setCamMirror] = useState(true);
+  const [camZoom, setCamZoom] = useState(1.0);
+  const [camFilter, setCamFilter] = useState("none");
+  const [installingCable, setInstallingCable] = useState(false);
 
   const [micSr, setMicSr] = useState(48000);
   const [micGain, setMicGain] = useState(1.2);
@@ -196,7 +199,8 @@ export function MirrorPeripheralsView({
 
   useEffect(() => {
     load();
-    const id = window.setInterval(load, 200);
+    // 550ms keeps preview smooth while DockModule's 2s hardware cache keeps idle CPU <0.3%!
+    const id = window.setInterval(load, 550);
     return () => window.clearInterval(id);
   }, []);
 
@@ -258,6 +262,32 @@ export function MirrorPeripheralsView({
             </div>
           </div>
 
+          <div className="m3-fields-row" style={{ alignItems: "center" }}>
+            <div className="m3-field">
+              <label>Zoom ({camZoom.toFixed(1)}×)</label>
+              <input
+                type="range"
+                className="m3-range"
+                min={1}
+                max={5}
+                step={0.1}
+                value={camZoom}
+                onChange={(e) => setCamZoom(Number(e.target.value))}
+              />
+            </div>
+            <div className="m3-field" style={{ maxWidth: 140 }}>
+              <label>Filter</label>
+              <select className="m3-select" value={camFilter} onChange={(e) => setCamFilter(e.target.value)}>
+                <option value="none">Natural</option>
+                <option value="warm">Warm</option>
+                <option value="cool">Cool</option>
+                <option value="bw">B&amp;W</option>
+                <option value="vivid">Vivid</option>
+                <option value="cinema">Cinema</option>
+              </select>
+            </div>
+          </div>
+
           <div className="m3-chips" style={{ flexWrap: "wrap" }}>
             <label className="m3-checkbox-row">
               <input type="checkbox" checked={camTorch} onChange={(e) => setCamTorch(e.target.checked)} />
@@ -291,6 +321,8 @@ export function MirrorPeripheralsView({
                   torch: camTorch,
                   rotationDeg: 0,
                   mirrorHorizontal: camMirror,
+                  zoomRatio: camZoom,
+                  filter: camFilter,
                 })
                   .then(() => notify("info", snap?.webcam_active ? "Stopped camera" : "Started phone virtual camera!"))
                   .catch((e) => notify("warn", String(e)))
@@ -331,13 +363,29 @@ export function MirrorPeripheralsView({
               </span>
             </div>
             {!snap?.mic.virtual_cable_name && (
-              <button
-                className="m3-btn text"
-                style={{ alignSelf: "flex-start", padding: "4px 8px", fontSize: 12 }}
-                onClick={() => invoke("open_external_url", { url: "https://vb-audio.com/Cable/" })}
-              >
-                Get VB-Cable (official vb-audio.com)
-              </button>
+              <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                <button
+                  className="m3-btn tonal"
+                  style={{ padding: "6px 14px", fontSize: 12 }}
+                  disabled={installingCable}
+                  onClick={() => {
+                    setInstallingCable(true);
+                    invoke<string>("install_vbcable_one_click")
+                      .then((msg) => notify("info", msg))
+                      .catch((e) => notify("err", String(e)))
+                      .finally(() => setInstallingCable(false));
+                  }}
+                >
+                  {installingCable ? "Downloading VB-Cable…" : "1-Click Download & Install VB-Cable"}
+                </button>
+                <button
+                  className="m3-btn text"
+                  style={{ padding: "4px 8px", fontSize: 11.5 }}
+                  onClick={() => invoke("open_external_url", { url: "https://vb-audio.com/Cable/" })}
+                >
+                  Official Site
+                </button>
+              </div>
             )}
           </div>
 
