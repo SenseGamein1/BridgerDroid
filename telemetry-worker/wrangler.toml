@@ -1,0 +1,17 @@
+name = "bridgerbase"
+main = "src/index.ts"
+compatibility_date = "2025-02-01"
+
+[vars]
+SITE_NAME = "BridgerBase"
+GITHUB_REPO = "SenseGamein1/BridgerDroid"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bridgerdroid-hub"
+database_id = "2da8b303-a36b-43e3-b484-976a4480d624"
+migrations_dir = "migrations"
+
+[triggers]
+# Daily 03:00 UTC automatic retention cleanup (keeps D1 Free Tier tiny forever!)
+crons = ["0 3 * * *"]

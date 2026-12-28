@@ -586,8 +586,74 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
     val scope = rememberCoroutineScope()
     val clipMgr = LocalClipboardManager.current
     val trusted = remember(service) { service?.identity?.listTrustedPeers().orEmpty() }
+    val prefs = remember(context) { context.getSharedPreferences("bridgerdroid_prefs", Context.MODE_PRIVATE) }
+    var autoUpdateOn by remember { mutableStateOf(prefs.getBoolean("auto_update_check", true)) }
+    var telemetryOn by remember { mutableStateOf(prefs.getBoolean("telemetry_checkin_enabled", true)) }
+    var showPreviewUrl by remember { mutableStateOf(false) }
+    var showFeedbackDialog by remember { mutableStateOf(false) }
+    var fbCat by remember { mutableStateOf("bug") }
+    var fbMsg by remember { mutableStateOf("") }
+    var fbContact by remember { mutableStateOf("") }
+    var fbSending by remember { mutableStateOf(false) }
     var updateInfo by remember { mutableStateOf<AndroidUpdateInfo?>(null) }
     var checking by remember { mutableStateOf(false) }
+
+    if (showFeedbackDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!fbSending) showFeedbackDialog = false },
+            title = { Text("Quick Feedback (BridgerBase)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("bug", "crash", "feature", "praise").forEach { c ->
+                            FilterChip(
+                                selected = fbCat == c,
+                                onClick = { fbCat = c },
+                                label = { Text(c.replaceFirstChar { it.uppercase() }) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = fbMsg,
+                        onValueChange = { fbMsg = it.take(4000) },
+                        label = { Text("What happened or idea?") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = fbContact,
+                        onValueChange = { fbContact = it.take(120) },
+                        label = { Text("Optional reply contact") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !fbSending && fbMsg.isNotBlank(),
+                    onClick = {
+                        fbSending = true
+                        scope.launch {
+                            val res = UpdateChecker.submitFeedback(context, fbCat, fbMsg, fbContact)
+                            fbSending = false
+                            res.fold(
+                                onSuccess = { id ->
+                                    showFeedbackDialog = false
+                                    fbMsg = ""
+                                    onBanner("Sent #$id to BridgerBase — thank you!")
+                                },
+                                onFailure = { e -> onBanner("Failed: ${e.message}") }
+                            )
+                        }
+                    }
+                ) { Text(if (fbSending) "Sending..." else "Send") }
+            },
+            dismissButton = {
+                TextButton(enabled = !fbSending, onClick = { showFeedbackDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -620,13 +686,21 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
                             runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateChecker.COMMUNITY_HUB_URL)))
+                            }
+                        }) { Text("BridgerBase", maxLines = 1) }
+                        OutlinedButton(onClick = { showFeedbackDialog = true }) { Text("Quick Feedback", maxLines = 1) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            runCatching {
                                 context.startActivity(
                                     Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:sensegamein@gmail.com"))
                                         .putExtra(Intent.EXTRA_SUBJECT, "BridgerDroid v${BuildConfig.VERSION_NAME} Feedback")
                                 )
                             }.onFailure { onBanner("No email app found — copied email instead.") }
                         }) { Text("Email Creator") }
-                        OutlinedButton(onClick = {
+                        TextButton(onClick = {
                             clipMgr.setText(AnnotatedString("sensegamein@gmail.com"))
                             onBanner("Copied sensegamein@gmail.com")
                         }) { Text("Copy Email") }
@@ -641,7 +715,53 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Updates & GitHub", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("Updates & Zero-PII Check-In", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Automatic update check", style = MaterialTheme.typography.bodySmall)
+                        Switch(
+                            checked = autoUpdateOn,
+                            onCheckedChange = {
+                                autoUpdateOn = it
+                                prefs.edit().putBoolean("auto_update_check", it).apply()
+                            }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Anonymous daily count", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "Zero IP, zero ID, zero cookies. OFF = 0 bytes sent to BridgerBase.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = telemetryOn,
+                            onCheckedChange = {
+                                telemetryOn = it
+                                prefs.edit().putBoolean("telemetry_checkin_enabled", it).apply()
+                            }
+                        )
+                    }
+                    TextButton(onClick = { showPreviewUrl = !showPreviewUrl }) {
+                        Text(if (showPreviewUrl) "Hide Exact Request" else "Inspect Exact Request")
+                    }
+                    if (showPreviewUrl) {
+                        Text(
+                            "GET ${UpdateChecker.previewCheckUrl(context)}",
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     updateInfo?.let { info ->
                         Text(
                             when {
@@ -658,7 +778,7 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
                             onClick = {
                                 checking = true
                                 scope.launch {
-                                    updateInfo = UpdateChecker.checkLatest()
+                                    updateInfo = UpdateChecker.checkLatest(context, force = true)
                                     checking = false
                                 }
                             }

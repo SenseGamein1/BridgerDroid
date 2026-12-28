@@ -1,0 +1,17 @@
+name: Device Compatibility Report
+description: Share how BridgerDroid works on your phone/OEM skin (Samsung, Pixel, OnePlus, Xiaomi, etc.).
+labels: ["compatibility"]
+body:
+  - type: input
+    id: phone
+    attributes:
+      label: Phone Model & Android Version / Skin
+      placeholder: "e.g. Pixel 8, Android 15"
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Working / Broken Notes (Clipboard, Mirroring, Virtual Cam, Battery)
+    validations:
+      required: true

@@ -1,0 +1,121 @@
+name: Metrics Snapshot
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect real binary downloads & traffic
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: SenseGamein1/BridgerDroid
+          WEBHOOK_URL: ${{ secrets.METRICS_WEBHOOK_URL }}
+          WEBHOOK_SECRET: ${{ secrets.METRICS_WEBHOOK_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, urllib.request, urllib.error
+
+          repo = os.environ["REPO"]
+          token = os.environ["GH_TOKEN"]
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "BridgerDroid-MetricsSnapshot",
+          }
+
+          def gh_get(path):
+              req = urllib.request.Request(f"https://api.github.com/repos/{repo}{path}", headers=headers)
+              with urllib.request.urlopen(req, timeout=20) as r:
+                  return json.loads(r.read().decode("utf-8"))
+
+          meta = gh_get("")
+          stars = meta.get("stargazers_count", 0)
+          releases = gh_get("/releases?per_page=50")
+
+          exe = apk = dmg = zcount = 0
+          per_ver = {}
+          for rel in releases:
+              tag = rel.get("tag_name", "unknown")
+              ver_tot = {"exe": 0, "apk": 0, "dmg": 0, "zip": 0}
+              for a in rel.get("assets", []):
+                  name = a.get("name", "").lower()
+                  cnt = int(a.get("download_count", 0))
+                  # Exclude SHA256SUMS.txt / latest.json / auto-update noise
+                  if name.endswith((".exe", ".msi")):
+                      exe += cnt; ver_tot["exe"] += cnt
+                  elif name.endswith(".apk"):
+                      apk += cnt; ver_tot["apk"] += cnt
+                  elif name.endswith(".dmg"):
+                      dmg += cnt; ver_tot["dmg"] += cnt
+                  elif name.endswith(".zip"):
+                      zcount += cnt; ver_tot["zip"] += cnt
+              per_ver[tag] = ver_tot
+
+          views_14d = clones_14d = 0
+          try:
+              views_14d = int(gh_get("/traffic/views").get("uniques", 0))
+              clones_14d = int(gh_get("/traffic/clones").get("uniques", 0))
+          except Exception as e:
+              print("Traffic API unavailable (fine for default token):", e)
+
+          today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+          payload = {
+              "date": today,
+              "exe_downloads": exe,
+              "apk_downloads": apk,
+              "dmg_downloads": dmg,
+              "zip_downloads": zcount,
+              "stars": stars,
+              "views_14d": views_14d,
+              "clones_14d": clones_14d,
+              "per_version": per_ver,
+          }
+          os.makedirs("snapshot_out", exist_ok=True)
+          with open(f"snapshot_out/{today}.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, indent=2)
+          print("Snapshot:", json.dumps(payload))
+
+          wh_url = os.environ.get("WEBHOOK_URL", "").strip()
+          wh_sec = os.environ.get("WEBHOOK_SECRET", "").strip()
+          if wh_url and wh_sec:
+              req = urllib.request.Request(
+                  wh_url,
+                  data=json.dumps(payload).encode("utf-8"),
+                  headers={
+                      "Content-Type": "application/json",
+                      "X-Metrics-Secret": wh_sec,
+                      "User-Agent": "BridgerDroid-MetricsSnapshot",
+                  },
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  print("Webhook pushed:", resp.status, resp.read().decode("utf-8"))
+          else:
+              print("Webhook secret/URL not configured yet — archived locally only.")
+          PY
+
+      - name: Archive snapshot to orphan metrics-data branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin metrics-data >/dev/null 2>&1; then
+            git fetch origin metrics-data
+            git checkout -B metrics-data origin/metrics-data
+          else
+            git checkout --orphan metrics-data
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          mkdir -p history
+          cp snapshot_out/*.json history/
+          git add history/
+          git diff --cached --quiet || (git commit -m "chore: daily metrics snapshot" && git push origin metrics-data)

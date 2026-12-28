@@ -1,0 +1,10 @@
+name: Feature Request
+description: Suggest an improvement or new module for BridgerDroid.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What would you like BridgerDroid to do?
+    validations:
+      required: true

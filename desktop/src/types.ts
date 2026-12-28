@@ -99,6 +99,9 @@ export interface AppSettings {
   remote_mode_enabled: boolean;
   remote_peer_ip: string;
   auto_update_check: boolean;
+  telemetry_checkin_enabled: boolean;
+  last_checkin_day: string;
+  first_checkin_done: boolean;
   termux_hooks_enabled: boolean;
   convert_heic_webp: boolean;
   gallery_ask_save_path: boolean;

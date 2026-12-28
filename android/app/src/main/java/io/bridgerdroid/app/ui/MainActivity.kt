@@ -269,7 +269,7 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
         ) {
             notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        val info = UpdateChecker.checkLatest()
+        val info = UpdateChecker.checkLatest(context)
         if (info.updateAvailable) {
             bannerMessage = "BridgerDroid v${info.latestVersion} available! Open More → About to update."
         }
@@ -419,9 +419,27 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = {
+                                        scope.launch {
+                                            val res = UpdateChecker.submitFeedback(
+                                                context = context,
+                                                category = "crash",
+                                                message = "Auto-sent crash log from Android app banner",
+                                                crashLog = crashTxt
+                                            )
+                                            res.fold(
+                                                onSuccess = { id ->
+                                                    runCatching { File(context.filesDir, "last_crash.txt").delete() }
+                                                    lastCrashReport = null
+                                                    bannerMessage = "Crash report #$id sent to BridgerBase!"
+                                                },
+                                                onFailure = { e -> bannerMessage = "Send failed: ${e.message}" }
+                                            )
+                                        }
+                                    }) { Text("Send Report", maxLines = 1) }
+                                    OutlinedButton(onClick = {
                                         clipboardManager.setText(AnnotatedString(crashTxt))
                                         bannerMessage = "Crash report copied to clipboard"
-                                    }) { Text("Copy Report", maxLines = 1) }
+                                    }) { Text("Copy", maxLines = 1) }
                                     TextButton(onClick = {
                                         runCatching { File(context.filesDir, "last_crash.txt").delete() }
                                         lastCrashReport = null
@@ -609,6 +627,19 @@ private fun ConnectScreen(
     var pinDialogHost by remember { mutableStateOf<DiscoveredHost?>(null) }
     var dialogPin by remember { mutableStateOf("") }
     var showPairOthers by remember { mutableStateOf(false) }
+    val appPrefs = remember(context) { context.getSharedPreferences("bridgerdroid_prefs", android.content.Context.MODE_PRIVATE) }
+    val showMilestoneNudge = remember {
+        val now = System.currentTimeMillis()
+        val first = appPrefs.getLong("first_launch_ms", 0L)
+        if (first == 0L) {
+            appPrefs.edit().putLong("first_launch_ms", now).apply()
+            false
+        } else {
+            val dismissed = appPrefs.getBoolean("milestone_7d_dismissed", false)
+            !dismissed && (now - first) >= 7L * 86_400_000L
+        }
+    }
+    var nudgeVisible by remember { mutableStateOf(showMilestoneNudge) }
 
     pinDialogHost?.let { host ->
         AlertDialog(
@@ -706,6 +737,48 @@ private fun ConnectScreen(
                             Icon(Icons.Default.QrCodeScanner, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Scan Desktop QR Code", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (nudgeVisible) {
+            item(key = "milestone_nudge") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Enjoying BridgerDroid for a week?",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            "Drop a feature idea or quick rating on BridgerBase — one tap, zero accounts.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                appPrefs.edit().putBoolean("milestone_7d_dismissed", true).apply()
+                                nudgeVisible = false
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse(UpdateChecker.COMMUNITY_HUB_URL + "/feedback")
+                                        )
+                                    )
+                                }
+                            }) { Text("Share Feedback", maxLines = 1) }
+                            TextButton(onClick = {
+                                appPrefs.edit().putBoolean("milestone_7d_dismissed", true).apply()
+                                nudgeVisible = false
+                            }) { Text("Dismiss") }
                         }
                     }
                 }

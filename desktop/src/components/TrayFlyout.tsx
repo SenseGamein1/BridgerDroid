@@ -300,6 +300,23 @@ export function TrayFlyout() {
         </div>
       </div>
 
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, paddingTop: 4, borderTop: "1px solid color-mix(in srgb, var(--md-outline) 18%, transparent)" }}>
+        <button
+          className="m3-btn text"
+          style={{ padding: "2px 6px", fontSize: 11 }}
+          onClick={() => invoke("open_external_url", { url: "https://bridgerbase.mishravishu2009.workers.dev" })}
+        >
+          BridgerBase Community
+        </button>
+        <button
+          className="m3-btn text"
+          style={{ padding: "2px 6px", fontSize: 11 }}
+          onClick={() => invoke("open_external_url", { url: "https://bridgerbase.mishravishu2009.workers.dev/feedback" })}
+        >
+          Feedback
+        </button>
+      </div>
+
       {toast && <div className="m3-flyout-toast">{toast}</div>}
     </div>
   );

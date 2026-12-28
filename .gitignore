@@ -8,6 +8,10 @@ keystore.properties
 local.properties
 .env
 .env.*
+.dev.vars
+.dev.vars.*
+.wrangler/
+.admin-note.txt
 *.pem
 *.key
 *.crt

@@ -925,38 +925,210 @@ fn cancel_auto_lock(state: State<'_, AppState>) {
     state.diag.info("AutoLock", "Walk-away auto-lock cancelled by user");
 }
 
-#[tauri::command]
-fn check_for_updates() -> UpdateCheckResult {
-    let current = env!("CARGO_PKG_VERSION").to_string();
-    let fallback_url = "https://github.com/SenseGamein1/BridgerDroid/releases/latest".to_string();
+const COMMUNITY_HUB_URL: &str = "https://bridgerbase.mishravishu2009.workers.dev";
+const GITHUB_LATEST_API: &str = "https://api.github.com/repos/SenseGamein1/BridgerDroid/releases/latest";
+
+fn hub_preview_url(settings: &AppSettings) -> String {
+    if !settings.auto_update_check {
+        return "Disabled — 0 bytes sent".to_string();
+    }
+    if !settings.telemetry_checkin_enabled {
+        return GITHUB_LATEST_API.to_string();
+    }
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let ping = if settings.last_checkin_day != today { 1 } else { 0 };
+    let first = if ping == 1 && !settings.first_checkin_done { 1 } else { 0 };
+    format!(
+        "{COMMUNITY_HUB_URL}/v1/check?platform=win11&v={}&ping={ping}&first={first}",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+fn fetch_json_via_curl(url: &str) -> Result<String, String> {
     let mut cmd = std::process::Command::new("curl.exe");
     cmd.args([
         "-fsSL",
         "--max-time",
         "8",
         "-H",
-        "User-Agent: BridgerDroid-Updater",
-        "https://api.github.com/repos/SenseGamein1/BridgerDroid/releases/latest",
+        &format!("User-Agent: BridgerDroid-Desktop/{}", env!("CARGO_PKG_VERSION")),
+        url,
     ]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let out = match cmd.output() {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
-        Ok(o) => {
-            return UpdateCheckResult {
-                current_version: current,
-                latest_version: String::new(),
-                update_available: false,
-                release_url: fallback_url,
-                installer_url: None,
-                checksums_url: None,
-                notes: String::new(),
-                error: Some(format!("Update check returned exit code {}", o.status)),
-            };
+    let o = cmd.output().map_err(|e| format!("Could not invoke curl: {e}"))?;
+    if !o.status.success() {
+        return Err(format!("HTTP check exited {}", o.status));
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).to_string())
+}
+
+fn redact_diag_text(raw: &str) -> String {
+    let ip_re = regex::Regex::new(r"\b\d{1,3}(?:\.\d{1,3}){3}\b").ok();
+    let mac_re = regex::Regex::new(r"(?i)(?:[0-9a-f]{2}:){5}[0-9a-f]{2}").ok();
+    let mut s = raw.to_string();
+    if let Some(re) = ip_re {
+        s = re.replace_all(&s, "[redacted-ip]").to_string();
+    }
+    if let Some(re) = mac_re {
+        s = re.replace_all(&s, "[redacted-mac]").to_string();
+    }
+    s
+}
+
+#[tauri::command]
+fn get_update_check_preview_url(state: State<'_, AppState>) -> String {
+    let s = state.settings.lock().expect("settings lock").clone();
+    hub_preview_url(&s)
+}
+
+#[tauri::command]
+fn submit_feedback_to_hub(
+    state: State<'_, AppState>,
+    category: String,
+    message: String,
+    contact: Option<String>,
+    include_diag: bool,
+) -> Result<i64, String> {
+    let cat = match category.trim().to_ascii_lowercase().as_str() {
+        "crash" | "bug" | "feature" | "help" | "praise" => category.trim().to_ascii_lowercase(),
+        _ => "bug".to_string(),
+    };
+    let msg = message.trim();
+    if msg.is_empty() {
+        return Err("Please enter a short description.".to_string());
+    }
+    let tok_path = core::config::app_data_dir().join("hub_token.txt");
+    let tok = std::fs::read_to_string(&tok_path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let t = uuid::Uuid::new_v4().to_string();
+            let _ = std::fs::write(&tok_path, &t);
+            t
+        });
+    let crash_log = if include_diag {
+        let conn = state.session.snapshot();
+        let fw = state.cached_firewall.lock().expect("firewall lock").clone();
+        let raw = format!(
+            "BridgerDroid v{} | OS: {} | RAM: {:.1} MB | Transport: {} | Connected: {} | Firewall: {}",
+            env!("CARGO_PKG_VERSION"),
+            state.platform.platform_name(),
+            state.platform.process_ram_mb(),
+            conn.transport,
+            conn.connected,
+            fw.private_rule_present
+        );
+        redact_diag_text(&raw)
+    } else {
+        String::new()
+    };
+    let payload = serde_json::json!({
+        "category": cat,
+        "message": msg.chars().take(4000).collect::<String>(),
+        "device_model": "",
+        "android_ver": "",
+        "windows_ver": format!("{} ({})", state.platform.platform_name(), env!("CARGO_PKG_VERSION")),
+        "contact": contact.unwrap_or_default().trim().chars().take(120).collect::<String>(),
+        "crash_log": crash_log,
+        "source": "win11"
+    });
+    let json_bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+    let mut cmd = std::process::Command::new("curl.exe");
+    cmd.args([
+        "-sS",
+        "--max-time",
+        "10",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+        "-H",
+        &format!("X-Session-Token: {tok}"),
+        "-H",
+        &format!("User-Agent: BridgerDroid-Desktop/{}", env!("CARGO_PKG_VERSION")),
+        "--data-binary",
+        "@-",
+        "-w",
+        "\n%{http_code}",
+        &format!("{COMMUNITY_HUB_URL}/v1/feedback"),
+    ]);
+    cmd.stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("Failed to launch curl: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        let _ = stdin.write_all(&json_bytes);
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let (body, code_str) = text.rsplit_once('\n').unwrap_or((&text, "0"));
+    let code: u16 = code_str.trim().parse().unwrap_or(0);
+    if !(200..300).contains(&code) {
+        let err_msg = serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(|s| s.to_string()))
+            .unwrap_or_else(|| format!("Submission failed (HTTP {code})"));
+        return Err(err_msg);
+    }
+    let id = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("id").and_then(|n| n.as_i64()))
+        .unwrap_or(0);
+    Ok(id)
+}
+
+#[tauri::command]
+fn check_for_updates(state: State<'_, AppState>, force: Option<bool>) -> UpdateCheckResult {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let fallback_url = "https://github.com/SenseGamein1/BridgerDroid/releases/latest".to_string();
+    let snap = state.settings.lock().expect("settings lock").clone();
+    if !force.unwrap_or(false) && !snap.auto_update_check {
+        return UpdateCheckResult {
+            current_version: current,
+            latest_version: String::new(),
+            update_available: false,
+            release_url: fallback_url,
+            installer_url: None,
+            checksums_url: None,
+            notes: String::new(),
+            error: None,
+        };
+    }
+
+    let mut raw_opt: Option<String> = None;
+    if snap.telemetry_checkin_enabled {
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        let should_ping = snap.last_checkin_day != today;
+        let ping = if should_ping { 1 } else { 0 };
+        let first = if should_ping && !snap.first_checkin_done { 1 } else { 0 };
+        let hub_url = format!(
+            "{COMMUNITY_HUB_URL}/v1/check?platform=win11&v={current}&ping={ping}&first={first}"
+        );
+        if let Ok(resp) = fetch_json_via_curl(&hub_url) {
+            if should_ping {
+                let mut g = state.settings.lock().expect("settings lock");
+                g.last_checkin_day = today;
+                g.first_checkin_done = true;
+                let _ = save_settings_to(&settings_path(), &g);
+            }
+            raw_opt = Some(resp);
         }
+    }
+
+    // Self-healing fallback (or direct mode when anonymous daily count is OFF): GitHub API directly
+    let out = match raw_opt.ok_or_else(|| "hub_skip".to_string()).or_else(|_| fetch_json_via_curl(GITHUB_LATEST_API)) {
+        Ok(s) => s,
         Err(e) => {
             return UpdateCheckResult {
                 current_version: current,
@@ -966,7 +1138,7 @@ fn check_for_updates() -> UpdateCheckResult {
                 installer_url: None,
                 checksums_url: None,
                 notes: String::new(),
-                error: Some(format!("Could not contact GitHub Releases: {e}")),
+                error: Some(format!("Could not check updates: {e}")),
             };
         }
     };
@@ -981,7 +1153,7 @@ fn check_for_updates() -> UpdateCheckResult {
                 installer_url: None,
                 checksums_url: None,
                 notes: String::new(),
-                error: Some(format!("Invalid GitHub response: {e}")),
+                error: Some(format!("Invalid release response: {e}")),
             };
         }
     };
@@ -997,26 +1169,38 @@ fn check_for_updates() -> UpdateCheckResult {
         .unwrap_or(&fallback_url)
         .to_string();
     let assets = parsed.get("assets").and_then(|v| v.as_array());
-    let installer_url = assets.and_then(|list| {
-        list.iter().find_map(|a| {
-            let name = a.get("name")?.as_str()?;
-            if name.ends_with("-setup.exe") {
-                a.get("browser_download_url")?.as_str().map(|s| s.to_string())
-            } else {
-                None
-            }
-        })
-    });
-    let checksums_url = assets.and_then(|list| {
-        list.iter().find_map(|a| {
-            let name = a.get("name")?.as_str()?;
-            if name.eq_ignore_ascii_case("SHA256SUMS.txt") {
-                a.get("browser_download_url")?.as_str().map(|s| s.to_string())
-            } else {
-                None
-            }
-        })
-    });
+    let installer_url = parsed
+        .get("exe_url")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            assets.and_then(|list| {
+                list.iter().find_map(|a| {
+                    let name = a.get("name")?.as_str()?;
+                    if name.ends_with("-setup.exe") {
+                        a.get("browser_download_url")?.as_str().map(|s| s.to_string())
+                    } else {
+                        None
+                    }
+                })
+            })
+        });
+    let checksums_url = parsed
+        .get("checksums_url")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            assets.and_then(|list| {
+                list.iter().find_map(|a| {
+                    let name = a.get("name")?.as_str()?;
+                    if name.eq_ignore_ascii_case("SHA256SUMS.txt") {
+                        a.get("browser_download_url")?.as_str().map(|s| s.to_string())
+                    } else {
+                        None
+                    }
+                })
+            })
+        });
     let notes = parsed
         .get("body")
         .and_then(|v| v.as_str())
@@ -2375,6 +2559,8 @@ pub fn run() {
             multi_control_adb_input,
             cancel_auto_lock,
             check_for_updates,
+            get_update_check_preview_url,
+            submit_feedback_to_hub,
             open_external_url,
             window_minimize,
             window_toggle_maximize,

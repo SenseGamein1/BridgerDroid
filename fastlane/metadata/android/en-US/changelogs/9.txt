@@ -1,0 +1,6 @@
+BridgerDroid v3.4.0:
+- BridgerBase community hub & chat (zero-account rooms, feedback & crash reporter, roadmap)
+- Optional zero-PII daily update check with Inspect Exact Request URL preview (OFF = 0 bytes)
+- 1-click Send Crash Report from Android crash banner + Quick Feedback dialog in About
+- One-time dismissible 7-day feedback nudge on Home (zero tracking, zero nag)
+- Self-healing fallback directly to GitHub Releases if BridgerBase is unreachable

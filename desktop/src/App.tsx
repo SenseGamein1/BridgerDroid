@@ -127,6 +127,13 @@ export default function App() {
   const [remoteIpDraft, setRemoteIpDraft] = useState("");
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [fbCat, setFbCat] = useState<"bug" | "crash" | "feature" | "help" | "praise">("bug");
+  const [fbMsg, setFbMsg] = useState("");
+  const [fbContact, setFbContact] = useState("");
+  const [fbDiag, setFbDiag] = useState(true);
+  const [fbSending, setFbSending] = useState(false);
   const [banner, setBanner] = useState<{ kind: "info" | "warn" | "err"; text: string } | null>(null);
   const [undoToast, setUndoToast] = useState<{ text: string; undo: () => void } | null>(null);
   const autoUpdateRan = useRef(false);
@@ -314,6 +321,18 @@ export default function App() {
           invoke("start_sharedrop", { port: 53318 });
           setTab("files");
         },
+      },
+      {
+        id: "act_hub",
+        label: "Open BridgerBase Community & Help",
+        category: "Community",
+        run: () => invoke("open_external_url", { url: "https://bridgerbase.mishravishu2009.workers.dev" }),
+      },
+      {
+        id: "act_fb",
+        label: "Send Quick Feedback / Bug Report",
+        category: "Community",
+        run: () => setFeedbackOpen(true),
       }
     );
     for (const ep of periph?.mixer.outputs ?? []) {
@@ -398,7 +417,7 @@ export default function App() {
           <BridgerDroidLogo size={20} />
           <span>BridgerDroid</span>
           <span className="m3-muted m3-num" style={{ fontWeight: 400, fontSize: 11 }}>
-            v{dash?.app_version || "3.3.0"}
+            v{dash?.app_version || "3.4.0"}
           </span>
         </div>
         <div className="m3-titlebar-controls">
@@ -1276,6 +1295,24 @@ export default function App() {
                           Copy Redacted Report
                         </button>
                       )}
+                      <button
+                        className="m3-btn tonal"
+                        onClick={() => {
+                          setFbCat("bug");
+                          setFbDiag(true);
+                          setFeedbackOpen(true);
+                        }}
+                      >
+                        <Send size={13} /> Send Report to BridgerBase
+                      </button>
+                      <button
+                        className="m3-btn outlined"
+                        onClick={() =>
+                          invoke("open_external_url", { url: "https://bridgerbase.mishravishu2009.workers.dev" })
+                        }
+                      >
+                        <Globe size={13} /> Community &amp; Help
+                      </button>
                     </div>
                   </div>
                   {selfTest && (
@@ -1402,7 +1439,7 @@ export default function App() {
                         disabled={checkingUpdate}
                         onClick={() => {
                           setCheckingUpdate(true);
-                          invoke<UpdateCheckResult>("check_for_updates")
+                          invoke<UpdateCheckResult>("check_for_updates", { force: true })
                             .then((res) => {
                               setUpdateInfo(res);
                               notify(
@@ -1418,6 +1455,17 @@ export default function App() {
                         }}
                       >
                         <RefreshCw size={14} /> Check Updates
+                      </button>
+                      <button
+                        className="m3-btn tonal"
+                        onClick={() =>
+                          invoke("open_external_url", { url: "https://bridgerbase.mishravishu2009.workers.dev" })
+                        }
+                      >
+                        <Globe size={14} /> BridgerBase
+                      </button>
+                      <button className="m3-btn outlined" onClick={() => setFeedbackOpen(true)}>
+                        <Send size={14} /> Quick Feedback
                       </button>
                       <button
                         className="m3-btn outlined"
@@ -1459,17 +1507,48 @@ export default function App() {
                       ["paste_stack_enabled", "Paste Stack hotkey (Ctrl+Alt+V)"],
                       ["multi_control_edge_handoff", "Edge-Slide Multi Control handoff"],
                       ["auto_lock_enabled", "Walk-Away Auto-Lock on disconnect"],
-                      ["auto_update_check", "Check GitHub Releases automatically"],
+                      ["auto_update_check", "Automatic update check"],
+                      ["telemetry_checkin_enabled", "Anonymous daily count (zero IP/PII)"],
                     ] as const
                   ).map(([k, label]) => (
                     <div className="m3-row" key={k} style={{ padding: "3px 0" }}>
                       <span style={{ fontSize: 12.5 }}>{label}</span>
                       <M3Switch
                         checked={Boolean(dash.settings[k])}
-                        onChange={(v) => saveSettings({ [k]: v })}
+                        onChange={(v) => {
+                          saveSettings({ [k]: v });
+                          setPreviewUrl(null);
+                        }}
                       />
                     </div>
                   ))}
+                  <div className="m3-chips" style={{ flexWrap: "wrap", marginTop: 4 }}>
+                    <button
+                      className="m3-btn text"
+                      onClick={() =>
+                        previewUrl
+                          ? setPreviewUrl(null)
+                          : invoke<string>("get_update_check_preview_url").then(setPreviewUrl)
+                      }
+                    >
+                      {previewUrl ? "Hide Exact Request" : "Inspect Exact Request"}
+                    </button>
+                    <button
+                      className="m3-btn text"
+                      onClick={() =>
+                        invoke("open_external_url", {
+                          url: "https://github.com/SenseGamein1/BridgerDroid/blob/main/PRIVACY.md",
+                        })
+                      }
+                    >
+                      PRIVACY.md
+                    </button>
+                  </div>
+                  {previewUrl && (
+                    <div className="m3-mono" style={{ fontSize: 11, padding: "8px 10px", borderRadius: 10, background: "var(--md-surface-high)", wordBreak: "break-all" }}>
+                      GET {previewUrl}
+                    </div>
+                  )}
                   <div className="m3-fields-row" style={{ marginTop: 6 }}>
                     <div className="m3-field">
                       <label>Battery Guardian Limit</label>
@@ -1699,6 +1778,78 @@ export default function App() {
           }}
           notify={notify}
         />
+      )}
+
+      {feedbackOpen && (
+        <div className="m3-drawer-backdrop" onClick={() => setFeedbackOpen(false)}>
+          <div className="m3-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="m3-card-head">
+              <div>
+                <h2 className="m3-title"><Send size={16} /> Quick Feedback</h2>
+                <span className="m3-muted" style={{ fontSize: 12 }}>Sent privately to BridgerBase — zero tracking cookies or IPs.</span>
+              </div>
+              <button className="m3-win-btn" onClick={() => setFeedbackOpen(false)}><X size={16} /></button>
+            </div>
+            <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+              {(["bug", "crash", "feature", "help", "praise"] as const).map((c) => (
+                <button
+                  key={c}
+                  className={`m3-swatch ${fbCat === c ? "active" : ""}`}
+                  style={{ textTransform: "capitalize" }}
+                  onClick={() => setFbCat(c)}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+            <textarea
+              className="m3-textarea"
+              rows={5}
+              maxLength={4000}
+              value={fbMsg}
+              placeholder="What happened or what would make BridgerDroid better?"
+              onChange={(e) => setFbMsg(e.target.value)}
+            />
+            <div className="m3-field">
+              <label>Optional reply contact (GitHub / Reddit / email)</label>
+              <input
+                className="m3-select"
+                maxLength={120}
+                value={fbContact}
+                placeholder="Optional"
+                onChange={(e) => setFbContact(e.target.value)}
+              />
+            </div>
+            <div className="m3-row" style={{ padding: "2px 0" }}>
+              <span style={{ fontSize: 12.5 }}>Attach redacted system summary (no IP/MAC/chats)</span>
+              <M3Switch checked={fbDiag} onChange={setFbDiag} />
+            </div>
+            <div className="m3-chips" style={{ justifyContent: "flex-end" }}>
+              <button
+                className="m3-btn"
+                disabled={fbSending || !fbMsg.trim()}
+                onClick={() => {
+                  setFbSending(true);
+                  invoke<number>("submit_feedback_to_hub", {
+                    category: fbCat,
+                    message: fbMsg,
+                    contact: fbContact || null,
+                    includeDiag: fbDiag,
+                  })
+                    .then((id) => {
+                      notify("info", `Thanks! Submitted #${id} to BridgerBase.`);
+                      setFbMsg("");
+                      setFeedbackOpen(false);
+                    })
+                    .catch((e) => notify("warn", String(e)))
+                    .finally(() => setFbSending(false));
+                }}
+              >
+                <Send size={13} /> {fbSending ? "Sending…" : "Send Feedback"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={paletteActions} />
