@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-28",
+  "exe_downloads": 13,
+  "apk_downloads": 26,
+  "dmg_downloads": 0,
+  "zip_downloads": 7,
+  "stars": 3,
+  "views_14d": 0,
+  "clones_14d": 0,
+  "per_version": {
+    "v3.4.0": {
+      "exe": 0,
+      "apk": 0,
+      "dmg": 0,
+      "zip": 0
+    },
+    "v3.3.1": {
+      "exe": 0,
+      "apk": 0,
+      "dmg": 0,
+      "zip": 0
+    },
+    "v3.3.0": {
+      "exe": 1,
+      "apk": 2,
+      "dmg": 0,
+      "zip": 1
+    },
+    "v3.2.0": {
+      "exe": 1,
+      "apk": 2,
+      "dmg": 0,
+      "zip": 1
+    },
+    "v3.1.0": {
+      "exe": 2,
+      "apk": 5,
+      "dmg": 0,
+      "zip": 1
+    },
+    "v3.0.0": {
+      "exe": 1,
+      "apk": 4,
+      "dmg": 0,
+      "zip": 1
+    },
+    "v2.0.0": {
+      "exe": 1,
+      "apk": 4,
+      "dmg": 0,
+      "zip": 1
+    },
+    "v1.2.0": {
+      "exe": 2,
+      "apk": 3,
+      "dmg": 0,
+      "zip": 1
+    },
+    "v1.1.0": {
+      "exe": 3,
+      "apk": 3,
+      "dmg": 0,
+      "zip": 0
+    },
+    "v1.0.0": {
+      "exe": 2,
+      "apk": 3,
+      "dmg": 0,
+      "zip": 1
+    }
+  }
+}
