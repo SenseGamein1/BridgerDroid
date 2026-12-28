@@ -1029,11 +1029,11 @@ fn submit_feedback_to_hub(
     };
     let payload = serde_json::json!({
         "category": cat,
-        "message": msg.chars().take(4000).collect::<String>(),
+        "message": msg.chars().take(12000).collect::<String>(),
         "device_model": "",
         "android_ver": "",
         "windows_ver": format!("{} ({})", state.platform.platform_name(), env!("CARGO_PKG_VERSION")),
-        "contact": contact.unwrap_or_default().trim().chars().take(120).collect::<String>(),
+        "contact": contact.unwrap_or_default().trim().chars().take(200).collect::<String>(),
         "crash_log": crash_log,
         "source": "win11"
     });

@@ -251,9 +251,9 @@ export default {
         const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
         if (clampStr(b.hp, 10)) return jsonRes({ ok: true }, 200, hdrs); // Honeypot trap
         const room = clampStr(b.room, 24);
-        const nickname = clampStr(b.nickname, 24);
-        const deviceTag = clampStr(b.device_tag, 32);
-        const body = clampStr(b.body, 500);
+        const nickname = clampStr(b.nickname, 36);
+        const deviceTag = clampStr(b.device_tag, 48);
+        const body = clampStr(b.body, 2000);
         const replyNum = Number(b.reply_to_id);
         const replyTo = Number.isInteger(replyNum) && replyNum > 0 ? replyNum : null;
         if (!ROOMS.has(room) || !nickname || !body) return jsonRes({ error: "Invalid chat message" }, 400, hdrs);
@@ -312,7 +312,7 @@ export default {
         const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
         if (clampStr(b.hp, 10)) return jsonRes({ ok: true, id: 0 }, 200, hdrs);
         const category = clampStr(b.category || "bug", 24);
-        const message = clampStr(b.message, 4000);
+        const message = clampStr(b.message, 12000);
         const rawSource = clampStr(b.source || "web", 16).toLowerCase();
         const source = ALLOWED_SOURCES.has(rawSource) ? rawSource : "web";
         if (!CATEGORIES.has(category) || !message) return jsonRes({ error: "Category and message required" }, 400, hdrs);
@@ -330,11 +330,11 @@ export default {
         if (!(await checkRateLimit(env.DB, `fb:${tokHash}`, 3, 3600))) {
           return jsonRes({ error: "Rate limit reached (3 reports / hour)" }, 429, hdrs);
         }
-        const deviceModel = clampStr(b.device_model, 80);
-        const androidVer = clampStr(b.android_ver, 32);
-        const windowsVer = clampStr(b.windows_ver, 60);
-        const contact = clampStr(b.contact, 120);
-        const crashLog = clampStr(b.crash_log, 6000);
+        const deviceModel = clampStr(b.device_model, 100);
+        const androidVer = clampStr(b.android_ver, 48);
+        const windowsVer = clampStr(b.windows_ver, 80);
+        const contact = clampStr(b.contact, 200);
+        const crashLog = clampStr(b.crash_log, 20000);
         const now = Math.floor(Date.now() / 1000);
         const res = await env.DB.prepare(
           "INSERT INTO feedback_items (category, status, message, device_model, android_ver, windows_ver, contact, crash_log, source, public_roadmap, session_token_hash, created_at) VALUES (?, 'new', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)"
@@ -522,7 +522,7 @@ export default {
         if (request.method === "POST" && path === "/api/admin/chat/reply") {
           const b = (await request.json().catch(() => ({}))) as { room?: string; body?: string };
           const room = clampStr(b.room || "general", 24);
-          const body = clampStr(b.body, 500);
+          const body = clampStr(b.body, 2000);
           if (!ROOMS.has(room) || !body) return jsonRes({ error: "Invalid reply" }, 400, hdrs);
           const now = Math.floor(Date.now() / 1000);
           await env.DB.prepare(

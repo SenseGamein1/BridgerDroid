@@ -615,14 +615,14 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
                     }
                     OutlinedTextField(
                         value = fbMsg,
-                        onValueChange = { fbMsg = it.take(4000) },
+                        onValueChange = { fbMsg = it.take(12000) },
                         label = { Text("What happened or idea?") },
                         minLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = fbContact,
-                        onValueChange = { fbContact = it.take(120) },
+                        onValueChange = { fbContact = it.take(200) },
                         label = { Text("Optional reply contact") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()

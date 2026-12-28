@@ -1805,7 +1805,7 @@ export default function App() {
             <textarea
               className="m3-textarea"
               rows={5}
-              maxLength={4000}
+              maxLength={12000}
               value={fbMsg}
               placeholder="What happened or what would make BridgerDroid better?"
               onChange={(e) => setFbMsg(e.target.value)}
@@ -1814,7 +1814,7 @@ export default function App() {
               <label>Optional reply contact (GitHub / Reddit / email)</label>
               <input
                 className="m3-select"
-                maxLength={120}
+                maxLength={200}
                 value={fbContact}
                 placeholder="Optional"
                 onChange={(e) => setFbContact(e.target.value)}

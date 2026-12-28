@@ -119,14 +119,14 @@ object UpdateChecker {
             val tok = prefs.getString("hub_anon_token", null) ?: UUID.randomUUID().toString().also {
                 prefs.edit().putString("hub_anon_token", it).apply()
             }
-            val safeCrash = redactReport(crashLog).take(6000)
+            val safeCrash = redactReport(crashLog).take(20000)
             val payload = JSONObject().apply {
                 put("category", category.lowercase(Locale.US))
-                put("message", message.trim().take(4000))
-                put("device_model", "${Build.MANUFACTURER} ${Build.MODEL}".take(80))
-                put("android_ver", "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})".take(32))
+                put("message", message.trim().take(12000))
+                put("device_model", "${Build.MANUFACTURER} ${Build.MODEL}".take(100))
+                put("android_ver", "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})".take(48))
                 put("windows_ver", "")
-                put("contact", contact.trim().take(120))
+                put("contact", contact.trim().take(200))
                 put("crash_log", safeCrash)
                 put("source", "android")
             }

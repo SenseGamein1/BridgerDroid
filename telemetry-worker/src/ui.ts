@@ -1,56 +1,137 @@
 import { escapeHtml } from "./security";
 
 const SHARED_CSS = `
-:root{color-scheme:dark;--bg:#0c0d10;--sf:#14161b;--sf2:#1c1f26;--sf3:#242833;--bd:#2c313f;--tx:#eef0f6;--mu:#9ba3b5;--ac:#7c8cff;--ac-bg:#222847;--ok:#34d399;--ok-bg:#0d2a20;--warn:#fbbf24;--err:#f87171}
-[data-theme="light"]{color-scheme:light;--bg:#f5f6fa;--sf:#fff;--sf2:#eceef5;--sf3:#e1e5ef;--bd:#d3d8e5;--tx:#141824;--mu:#5b6478;--ac:#4f5de8;--ac-bg:#e5e8ff;--ok:#059669;--ok-bg:#dcfce7;--warn:#b45309;--err:#dc2626}
-*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:14.5px;line-height:1.45}
+:root{color-scheme:dark;--bg:#090b10;--rail:#0f121a;--sf:#141822;--sf2:#1b202e;--sf3:#242a3b;--bd:#2a3144;--bd2:#363f57;--tx:#f1f3f9;--mu:#94a0b8;--ac:#7c8cff;--ac2:#a78bfa;--ac-bg:#21274a;--ac-tx:#eef0ff;--me:#232c59;--me-bd:#3c4a92;--ok:#34d399;--ok-bg:#0c2b21;--warn:#fbbf24;--err:#f87171;--sh:0 1px 0 rgba(255,255,255,.04) inset}
+[data-theme="light"]{color-scheme:light;--bg:#f3f5fb;--rail:#eceff8;--sf:#ffffff;--sf2:#f0f2f9;--sf3:#e3e7f3;--bd:#d4daea;--bd2:#bdc6dc;--tx:#111625;--mu:#566078;--ac:#4f5de8;--ac2:#7c3aed;--ac-bg:#e6e9ff;--ac-tx:#1e235c;--me:#e6eaff;--me-bd:#b8c2fb;--ok:#059669;--ok-bg:#dcfce7;--warn:#b45309;--err:#dc2626;--sh:none}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Inter,sans-serif;font-size:14.5px;line-height:1.5;-webkit-font-smoothing:antialiased}
 a{color:var(--ac);text-decoration:none}a:hover{text-decoration:underline}
-.wrap{max-width:1040px;margin:0 auto;padding:16px 18px 64px}
-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 0 18px;border-bottom:1px solid var(--bd);margin-bottom:18px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;color:var(--tx);text-decoration:none}
-.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;background:var(--sf2);border:1px solid var(--bd);font-size:12px;font-variant-numeric:tabular-nums;color:var(--mu)}
-.pill.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}.pill.ac{background:var(--ac-bg);color:var(--ac);border-color:transparent}
-nav{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.nav-a{padding:7px 14px;border-radius:999px;color:var(--mu);font-weight:600;font-size:13px;border:1px solid transparent}
-.nav-a.active,.nav-a:hover{background:var(--ac-bg);color:var(--ac);text-decoration:none}
-.card{background:var(--sf);border:1px solid var(--bd);border-radius:20px;padding:18px;margin-bottom:14px}
-.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.wrap{max-width:1120px;margin:0 auto;padding:14px 18px 48px}
+.wrap.chat-wrap{max-width:1180px;padding-bottom:14px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 14px;background:var(--rail);border:1px solid var(--bd);border-radius:18px;margin-bottom:16px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:17px;letter-spacing:-.015em;color:var(--tx);text-decoration:none}
+.brand small{font-size:11px;font-weight:600;color:var(--mu);background:var(--sf2);border:1px solid var(--bd);padding:2px 8px;border-radius:999px}
+nav{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.nav-a{padding:7px 14px;border-radius:999px;color:var(--mu);font-weight:600;font-size:13px;border:1px solid transparent;transition:background .12s,color .12s}
+.nav-a.active{background:var(--ac-bg);color:var(--ac);border-color:rgba(124,140,255,.28)}
+.nav-a:hover{background:var(--sf2);color:var(--tx);text-decoration:none}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--sf2);border:1px solid var(--bd);font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--mu)}
+.pill.ok{background:var(--ok-bg);color:var(--ok);border-color:rgba(52,211,153,.24)}
+.pill.ac{background:var(--ac-bg);color:var(--ac);border-color:rgba(124,140,255,.26)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
+.card{background:var(--sf);border:1px solid var(--bd);border-radius:22px;padding:20px;margin-bottom:14px;box-shadow:var(--sh)}
+.hero{position:relative;overflow:hidden;padding:30px 28px;background:linear-gradient(155deg,var(--sf) 0%,var(--rail) 100%)}
+.hero::before{content:"";position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--ac),var(--ac2),var(--ok))}
+.hero h1{margin:10px 0 10px;font-size:clamp(26px,4vw,38px);line-height:1.12;letter-spacing:-.03em}
+.hero-lead{color:var(--mu);font-size:15.5px;max-width:680px;margin:0 0 22px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
 .grid2{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(310px,1fr))}
-.kpi{background:var(--sf2);border:1px solid var(--bd);border-radius:16px;padding:14px}
-.kpi .lbl{font-size:11.5px;color:var(--mu);text-transform:uppercase;letter-spacing:.04em}
-.kpi .val{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:4px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 16px;border-radius:999px;border:1px solid transparent;background:var(--ac);color:#fff;font-weight:600;font-size:13px;cursor:pointer;white-space:nowrap}
-.btn:hover{filter:brightness(1.08);text-decoration:none}.btn.out{background:transparent;border-color:var(--bd);color:var(--tx)}.btn.tonal{background:var(--ac-bg);color:var(--ac)}.btn.err{background:#7f1d1d;color:#fecaca}.btn.sm{padding:5px 11px;font-size:12px}
-input,textarea,select{width:100%;padding:9px 12px;border-radius:12px;border:1px solid var(--bd);background:var(--sf2);color:var(--tx);font:inherit}
-textarea{resize:vertical;min-height:84px}label{display:block;font-size:12px;color:var(--mu);margin:8px 0 4px}
-.chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.chip{padding:6px 12px;border-radius:999px;border:1px solid var(--bd);background:var(--sf2);color:var(--mu);font-size:12px;font-weight:600;cursor:pointer}
+.grid3{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.fb-layout{display:grid;gap:14px;grid-template-columns:minmax(0,1.55fr) minmax(260px,1fr);align-items:start}
+@media(max-width:860px){.fb-layout{grid-template-columns:1fr}}
+.kpi{background:var(--sf);border:1px solid var(--bd);border-radius:18px;padding:16px}
+.kpi .lbl{font-size:11px;font-weight:700;color:var(--mu);text-transform:uppercase;letter-spacing:.06em}
+.kpi .val{font-size:28px;font-weight:750;font-variant-numeric:tabular-nums;margin-top:4px;letter-spacing:-.02em}
+.feat{background:var(--sf);border:1px solid var(--bd);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:6px}
+.feat strong{font-size:14px}.feat span{font-size:12.5px;color:var(--mu)}
+.feat-ic{width:34px;height:34px;border-radius:10px;background:var(--ac-bg);color:var(--ac);display:inline-flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;margin-bottom:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:10px 18px;border-radius:999px;border:1px solid transparent;background:var(--ac);color:#fff;font-weight:650;font-size:13.5px;cursor:pointer;white-space:nowrap;transition:filter .12s,transform .08s}
+.btn:hover{filter:brightness(1.08);text-decoration:none}.btn:active{transform:scale(.98)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.out{background:var(--sf2);border-color:var(--bd2);color:var(--tx)}
+.btn.tonal{background:var(--ac-bg);color:var(--ac);border-color:rgba(124,140,255,.26)}
+.btn.sm{padding:6px 12px;font-size:12px}
+.btn.xs{padding:3px 9px;font-size:11px}
+input,textarea,select{width:100%;padding:10px 13px;border-radius:12px;border:1px solid var(--bd);background:var(--sf2);color:var(--tx);font:inherit;outline:none;transition:border-color .12s}
+input:focus,textarea:focus,select:focus{border-color:var(--ac)}
+textarea{resize:vertical;min-height:96px}
+label{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:600;color:var(--mu);margin:10px 0 5px}
+.chips{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+.chip{padding:6px 13px;border-radius:999px;border:1px solid var(--bd);background:var(--sf2);color:var(--mu);font-size:12px;font-weight:600;cursor:pointer;transition:all .12s}
+.chip:hover{color:var(--tx);border-color:var(--bd2)}
 .chip.active{background:var(--ac-bg);color:var(--ac);border-color:var(--ac)}
-.msg{background:var(--sf2);border:1px solid var(--bd);border-radius:16px;padding:12px 14px;margin-bottom:8px}
-.msg.pinned{border-left:3px solid var(--ac)}.msg.creator{border-left:3px solid var(--ok)}
-.msg-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;margin-bottom:4px}
-.msg-body{white-space:pre-wrap;word-break:break-word;font-size:13.5px}
-.deck-box{margin-top:8px;padding:10px 12px;border-radius:12px;background:var(--sf3);border:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px}
-.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid rgba(128,128,128,.12)}.row:last-child{border-bottom:0}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid rgba(128,128,128,.12)}.row:last-child{border-bottom:0}
 .hp{position:absolute;left:-9999px;opacity:0;width:1px;height:1px}
 .sw{position:relative;width:44px;height:24px;border-radius:999px;background:var(--sf3);border:1.5px solid var(--mu);cursor:pointer;flex-shrink:0}
 .sw::after{content:"";position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:var(--mu);transition:transform .14s}
 .sw.on{background:var(--ac);border-color:var(--ac)}.sw.on::after{transform:translateX(20px);background:#fff}
-.mu{color:var(--mu)}.num{font-variant-numeric:tabular-nums}.banner{padding:10px 14px;border-radius:14px;background:var(--ok-bg);color:var(--ok);margin-bottom:12px;font-size:13px}.banner.err{background:#3b1414;color:#fca5a5}
+.mu{color:var(--mu)}.num{font-variant-numeric:tabular-nums}.banner{padding:11px 15px;border-radius:14px;background:var(--ok-bg);color:var(--ok);margin-bottom:12px;font-size:13px;font-weight:500}.banner.err{background:#3b1414;color:#fca5a5}
 table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{padding:8px 6px;border-bottom:1px solid var(--bd);text-align:left;vertical-align:top}
 .chart-svg{width:100%;height:150px;display:block}
-footer{margin-top:28px;padding-top:14px;border-top:1px solid var(--bd);font-size:12px;color:var(--mu);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+footer{margin-top:26px;padding-top:14px;border-top:1px solid var(--bd);font-size:12px;color:var(--mu);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+
+/* === REAL MODERN CHAT APP SHELL === */
+.chat-shell{display:grid;grid-template-columns:236px minmax(0,1fr);background:var(--sf);border:1px solid var(--bd);border-radius:22px;overflow:hidden;height:calc(100vh - 148px);min-height:540px}
+.chat-side{background:var(--rail);border-right:1px solid var(--bd);display:flex;flex-direction:column;padding:12px;gap:6px;overflow-y:auto}
+.side-lbl{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--mu);padding:6px 10px 2px}
+.room-btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;padding:9px 11px;border-radius:12px;border:1px solid transparent;background:transparent;color:var(--mu);cursor:pointer;text-align:left;font:inherit;transition:all .12s}
+.room-btn strong{font-size:13.5px;color:var(--tx)}
+.room-btn span{font-size:11.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.room-btn:hover{background:var(--sf2)}
+.room-btn.active{background:var(--ac-bg);border-color:rgba(124,140,255,.28)}
+.room-btn.active strong{color:var(--ac)}
+.side-id{margin-top:auto;padding:10px;border-radius:14px;background:var(--sf);border:1px solid var(--bd);display:flex;flex-direction:column;gap:6px}
+.chat-main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.chat-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid var(--bd);background:var(--sf)}
+.chat-pin{display:none;align-items:center;gap:8px;padding:7px 16px;background:var(--ac-bg);border-bottom:1px solid var(--bd);font-size:12px;color:var(--ac-tx)}
+.chat-feed{flex:1;overflow-y:auto;padding:16px 18px;display:flex;flex-direction:column;gap:6px;scroll-behavior:smooth}
+.msg-row{display:flex;align-items:flex-end;gap:10px;max-width:86%}
+.msg-row.grouped{margin-top:-2px}
+.msg-row.me{align-self:flex-end;flex-direction:row-reverse}
+.av{width:34px;height:34px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:750;color:#fff;user-select:none}
+.av.spacer{visibility:hidden}
+.bubble-wrap{display:flex;flex-direction:column;min-width:0;max-width:100%}
+.msg-row.me .bubble-wrap{align-items:flex-end}
+.msg-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px;margin:0 4px 3px}
+.msg-meta strong{font-size:12.5px;color:var(--tx)}
+.bubble{background:var(--sf2);border:1px solid var(--bd);border-radius:16px 16px 16px 5px;padding:9px 13px;position:relative;min-width:72px}
+.msg-row.me .bubble{background:var(--me);border-color:var(--me-bd);border-radius:16px 16px 5px 16px}
+.msg-row.creator .bubble{border-left:3px solid var(--ok)}
+.msg-row.pinned .bubble{border-left:3px solid var(--ac)}
+.bubble-body{white-space:pre-wrap;word-break:break-word;font-size:13.8px;line-height:1.45}
+.quote-box{border-left:2.5px solid var(--ac);background:rgba(124,140,255,.09);padding:5px 9px;border-radius:8px;margin-bottom:6px;font-size:11.5px;color:var(--mu);max-width:440px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.deck-box{margin-top:8px;padding:9px 12px;border-radius:12px;background:var(--sf3);border:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px}
+.b-acts{display:flex;gap:5px;margin:4px 4px 0;opacity:.85}
+.b-act{padding:2px 8px;border-radius:999px;border:1px solid var(--bd);background:var(--sf2);color:var(--mu);font-size:11px;font-weight:600;cursor:pointer}
+.b-act:hover{color:var(--tx);border-color:var(--ac)}
+.composer{border-top:1px solid var(--bd);background:var(--rail);padding:10px 14px;display:flex;flex-direction:column;gap:7px}
+.comp-row{display:flex;align-items:flex-end;gap:8px}
+.comp-row textarea{min-height:42px;max-height:140px;padding:10px 13px;border-radius:16px;background:var(--sf2);resize:none;line-height:1.4}
+.comp-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:var(--mu)}
+.id-bar{display:none;gap:8px;padding:8px 10px;border-radius:12px;background:var(--sf);border:1px solid var(--bd)}
+.id-bar.open{display:grid;grid-template-columns:1fr 1fr auto;align-items:end}
+@media(max-width:780px){
+  .wrap.chat-wrap{padding:10px 10px 10px}
+  .chat-shell{grid-template-columns:1fr;height:calc(100vh - 118px)}
+  .chat-side{flex-direction:row;border-right:0;border-bottom:1px solid var(--bd);padding:8px;overflow-x:auto;overflow-y:hidden;gap:6px}
+  .side-lbl,.side-id,.room-btn span{display:none}
+  .room-btn{width:auto;white-space:nowrap;padding:6px 12px}
+  .msg-row{max-width:94%}
+  .id-bar.open{grid-template-columns:1fr}
+}
 `;
 
 const LOGO_SVG = `<svg width="28" height="28" viewBox="0 0 100 100" fill="none"><rect width="100" height="100" rx="24" fill="#121420"/><path d="M 21 76 A 29 32 0 0 1 79 76" stroke="#727CF5" stroke-width="13" stroke-linecap="round"/><path d="M 21 48 A 21 21 0 1 1 36 67" stroke="#121420" stroke-width="20" stroke-linecap="round"/><path d="M 21 48 A 21 21 0 1 1 36 67" stroke="#FFFFFF" stroke-width="13" stroke-linecap="round"/></svg>`;
 
-function pageShell(active: string, title: string, bodyHtml: string, scriptJs: string, siteName = "BridgerBase", nonce = ""): string {
+function pageShell(
+  active: string,
+  title: string,
+  bodyHtml: string,
+  scriptJs: string,
+  siteName = "BridgerBase",
+  nonce = "",
+  wrapClass = "wrap"
+): string {
   const navItem = (href: string, key: string, label: string) =>
     `<a class="nav-a${active === key ? " active" : ""}" href="${href}">${escapeHtml(label)}</a>`;
   const nonceAttr = nonce ? ` nonce="${escapeHtml(nonce)}"` : "";
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} — ${escapeHtml(siteName)}</title><style>${SHARED_CSS}</style></head><body><div class="wrap">
+  const footerHtml =
+    active === "chat"
+      ? ""
+      : `<footer><span>BridgerDroid — zero-bloat Windows 11 ↔ Android continuity</span><span><a href="https://github.com/SenseGamein1/BridgerDroid" target="_blank" rel="noopener noreferrer">GitHub</a> · <a href="https://github.com/SenseGamein1/BridgerDroid/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy</a> · <a href="/admin">Owner</a></span></footer>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} — ${escapeHtml(siteName)}</title><style>${SHARED_CSS}</style></head><body><div class="${wrapClass}">
 <header>
-  <a class="brand" href="/">${LOGO_SVG}<span>${escapeHtml(siteName)}</span></a>
+  <a class="brand" href="/">${LOGO_SVG}<span>${escapeHtml(siteName)}</span><small>BridgerDroid Hub</small></a>
   <nav>
     ${navItem("/", "home", "Home")}
     ${navItem("/chat", "chat", "Chat")}
@@ -59,7 +140,7 @@ function pageShell(active: string, title: string, bodyHtml: string, scriptJs: st
   </nav>
 </header>
 ${bodyHtml}
-<footer><span>BridgerDroid — zero-bloat Windows 11 ↔ Android continuity</span><span><a href="https://github.com/SenseGamein1/BridgerDroid" target="_blank" rel="noopener noreferrer">GitHub</a> · <a href="https://github.com/SenseGamein1/BridgerDroid/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy</a> · <a href="/admin">Owner</a></span></footer>
+${footerHtml}
 </div>
 <script${nonceAttr}>
 (function(){
@@ -98,86 +179,186 @@ ${scriptJs}
 
 export function renderHomePage(siteName: string, latestVer: string, exeUrl: string, apkUrl: string, repo: string, nonce = ""): string {
   const body = `
-<div class="card">
-  <div class="chips" style="margin-bottom:10px">
-    <span class="pill ok">Latest Release · v${escapeHtml(latestVer)}</span>
-    <span class="pill ac">Zero Cloud · Zero IP Tracking</span>
-  </div>
-  <h1 style="margin:6px 0 8px;font-size:30px;letter-spacing:-0.02em">Welcome to ${escapeHtml(siteName)}</h1>
-  <p class="mu" style="margin:0 0 18px;max-width:650px">The official zero-bloat community hub for <strong>BridgerDroid</strong> — Windows 11 ↔ Android continuity with 26.7 MB idle RAM, 3-Lane QoS, immersive Desk Stand, Lossless Gallery, Virtual Cam/Mic, and ShareDrop.</p>
+<div class="card hero">
   <div class="chips">
-    <a class="btn" href="${escapeHtml(exeUrl)}" target="_blank" rel="noopener">Download Windows (.exe)</a>
-    <a class="btn tonal" href="${escapeHtml(apkUrl)}" target="_blank" rel="noopener">Download Android (.apk)</a>
-    <a class="btn out" href="https://github.com/${escapeHtml(repo)}/blob/main/obtainium.json" target="_blank" rel="noopener">Obtainium</a>
-    <a class="btn out" href="https://github.com/${escapeHtml(repo)}" target="_blank" rel="noopener">GitHub Repo</a>
-    <a class="btn out" href="https://github.com/${escapeHtml(repo)}/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy Policy</a>
+    <span class="pill ok"><span class="dot"></span>Latest · v${escapeHtml(latestVer)}</span>
+    <span class="pill ac">MIT Open Source · Local-First</span>
+    <span class="pill">Zero IP Tracking</span>
+  </div>
+  <h1>Windows 11 ↔ Android,<br>without the bloat.</h1>
+  <p class="hero-lead">Welcome to <strong>${escapeHtml(siteName)}</strong> — the official zero-account community hub for <strong>BridgerDroid</strong>. Chat with users, share <code>.bdeck</code> presets, send bug &amp; crash reports straight to the maintainer, and grab verified releases.</p>
+  <div class="chips">
+    <a class="btn" href="${escapeHtml(exeUrl)}" target="_blank" rel="noopener noreferrer">Download Windows (.exe)</a>
+    <a class="btn tonal" href="${escapeHtml(apkUrl)}" target="_blank" rel="noopener noreferrer">Download Android (.apk)</a>
+    <a class="btn out" href="/chat">Open Community Chat →</a>
+    <a class="btn out" href="https://github.com/${escapeHtml(repo)}/blob/main/obtainium.json" target="_blank" rel="noopener noreferrer">Obtainium</a>
+    <a class="btn out" href="https://github.com/${escapeHtml(repo)}" target="_blank" rel="noopener noreferrer">GitHub</a>
   </div>
 </div>
-<div class="grid">
-  <div class="kpi"><div class="lbl">Community Chat</div><div class="val" style="font-size:18px;margin-top:8px"><a href="/chat">Open Rooms →</a></div><div class="mu" style="font-size:12px;margin-top:4px">#general · #help-and-setup · #deck-sharing</div></div>
-  <div class="kpi"><div class="lbl">Bugs & Crash Reports</div><div class="val" style="font-size:18px;margin-top:8px"><a href="/feedback">Submit Report →</a></div><div class="mu" style="font-size:12px;margin-top:4px">Instant private alert to maintainer</div></div>
+
+<div class="grid" style="margin-bottom:14px">
   <div class="kpi"><div class="lbl">Real Downloads</div><div class="val num" id="statDl">—</div><div class="mu" style="font-size:12px;margin-top:4px">Verified .exe + .apk releases</div></div>
-  <div class="kpi"><div class="lbl">GitHub Stars</div><div class="val num" id="statStars">—</div><div class="mu" style="font-size:12px;margin-top:4px">MIT Open Source</div></div>
+  <div class="kpi"><div class="lbl">GitHub Stars</div><div class="val num" id="statStars">—</div><div class="mu" style="font-size:12px;margin-top:4px">Community backed</div></div>
+  <div class="kpi"><div class="lbl">Idle Tray RAM</div><div class="val num">7.6 MB</div><div class="mu" style="font-size:12px;margin-top:4px">0 idle WebView2 processes</div></div>
+  <div class="kpi"><div class="lbl">Community Rooms</div><div class="val" style="font-size:20px;margin-top:8px"><a href="/chat">Join Chat →</a></div><div class="mu" style="font-size:12px;margin-top:4px">4 live rooms · zero accounts</div></div>
+</div>
+
+<div class="grid3" style="margin-bottom:14px">
+  <div class="feat"><span class="feat-ic">⇄</span><strong>USB &lt;7ms + Ethernet LAN</strong><span>TLS 1.3 + pinned ECDSA P-256. No Wi-Fi card required on desktop.</span></div>
+  <div class="feat"><span class="feat-ic">⌘</span><strong>Zero-Button Clipboard</strong><span>Seamless Phone ↔ PC text &amp; image sync, OTP auto-type &amp; Paste Stack.</span></div>
+  <div class="feat"><span class="feat-ic">▦</span><strong>3-Lane QoS Transport</strong><span>Control &amp; Trackpad preempt bulk file transfers so latency never spikes.</span></div>
+  <div class="feat"><span class="feat-ic">◷</span><strong>AMOLED Desk Stand</strong><span>Immersive clock, 60s CPU/RAM sparklines, vertical mixer &amp; volume rocker.</span></div>
+  <div class="feat"><span class="feat-ic">◎</span><strong>Virtual Cam &amp; RNNoise Mic</strong><span>1×–5× zoom, filters, MFCreateVirtualCamera DLL &amp; 1-click VB-Cable setup.</span></div>
+  <div class="feat"><span class="feat-ic">↗</span><strong>Universal ShareDrop</strong><span>Instant LAN QR portal for iPhone, iPad, Mac &amp; Linux — zero install.</span></div>
+</div>
+
+<div class="grid2">
+  <div class="card" style="margin:0">
+    <h3 style="margin:0 0 6px">Community Chat Rooms</h3>
+    <p class="mu" style="margin:0 0 14px;font-size:13px">Pick a nickname and jump straight into <strong>#general</strong>, <strong>#help-and-setup</strong>, <strong>#deck-sharing</strong>, or <strong>#feature-ideas</strong> — up to 2,000 characters per message with replies, avatars &amp; <code>.bdeck</code> copy cards.</p>
+    <a class="btn tonal sm" href="/chat">Enter Chat →</a>
+  </div>
+  <div class="card" style="margin:0">
+    <h3 style="margin:0 0 6px">Bugs, Crashes &amp; Roadmap</h3>
+    <p class="mu" style="margin:0 0 14px;font-size:13px">Paste full reports (up to 12,000 chars) and redacted crash logs (up to 20,000 chars). Zero tracking cookies, optional reply handle, and instant maintainer alerts.</p>
+    <a class="btn out sm" href="/feedback">Submit Report →</a>
+  </div>
 </div>`;
   const js = `fetch('/v1/public-stats').then(r=>r.json()).then(d=>{
     if(d.total_downloads!=null) document.getElementById('statDl').textContent = String(d.total_downloads);
     if(d.stars!=null) document.getElementById('statStars').textContent = String(d.stars);
   }).catch(()=>{});`;
-  return pageShell("home", "Home", body, js, siteName, nonce);
+  return pageShell("home", "Home", body, js, siteName, nonce, "wrap");
 }
 
 export function renderChatPage(siteName: string, nonce = ""): string {
   const body = `
-<div class="card">
-  <div class="row" style="padding:0;border:0;flex-wrap:wrap">
-    <div><h2 style="margin:0">Community Chat</h2><span class="mu" style="font-size:12.5px">Zero account required — pick a nickname and chat. Share .bdeck JSON presets in #deck-sharing!</span></div>
-    <span class="pill ok" id="pollPill">Live · 5s</span>
-  </div>
-  <div class="chips" style="margin-top:12px" id="roomBar">
-    <button class="chip active" data-room="general">#general</button>
-    <button class="chip" data-room="help-and-setup">#help-and-setup</button>
-    <button class="chip" data-room="deck-sharing">#deck-sharing</button>
-    <button class="chip" data-room="feature-ideas">#feature-ideas</button>
-  </div>
-</div>
-<div class="card" id="feed" style="min-height:260px;max-height:52vh;overflow-y:auto"></div>
-<div class="card">
-  <div id="replyBar" class="chips" style="display:none;margin-bottom:8px"></div>
-  <div id="chatErr" class="banner err" style="display:none"></div>
-  <div class="grid2" style="margin-bottom:8px">
-    <div><label>Nickname (max 24)</label><input id="nick" maxlength="24" placeholder="Alex"></div>
-    <div><label>Device Tag (optional)</label><input id="dtag" maxlength="32" placeholder="Galaxy S23 · Win11"></div>
-  </div>
-  <input class="hp" id="hpSite" tabindex="-1" autocomplete="off" placeholder="Leave blank">
-  <label>Message (max 500 chars)</label>
-  <textarea id="msgText" maxlength="500" placeholder="Ask for help, share tips, or paste a .bdeck preset JSON..."></textarea>
-  <div class="chips" style="margin-top:10px;justify-content:space-between">
-    <span class="mu" style="font-size:11.5px">Anti-spam PoW active · Max 1 msg / 5s</span>
-    <button class="btn" id="sendBtn" type="button">Send Message</button>
-  </div>
+<div class="chat-shell">
+  <aside class="chat-side">
+    <div class="side-lbl">Rooms</div>
+    <div id="roomBar" style="display:flex;flex-direction:inherit;gap:4px">
+      <button class="room-btn active" data-room="general" data-desc="Say hi, share setups & Windows/Android tips"><strong>#general</strong><span>Say hi &amp; share setups</span></button>
+      <button class="room-btn" data-room="help-and-setup" data-desc="USB ADB, firewall, clipboard, One UI battery & audio help"><strong>#help-and-setup</strong><span>Setup &amp; troubleshooting</span></button>
+      <button class="room-btn" data-room="deck-sharing" data-desc="Share custom .bdeck JSON presets with 1-click Copy cards"><strong>#deck-sharing</strong><span>Share .bdeck presets</span></button>
+      <button class="room-btn" data-room="feature-ideas" data-desc="Brainstorm features & upvote community favorites"><strong>#feature-ideas</strong><span>Suggest &amp; upvote ideas</span></button>
+    </div>
+    <div class="side-id">
+      <div class="side-lbl" style="padding:0">Chatting as</div>
+      <div id="sideWho" style="font-weight:700;font-size:13px">Guest</div>
+      <div id="sideDev" class="mu" style="font-size:11.5px">No device tag</div>
+      <button class="btn out xs" id="editIdBtn" type="button">Edit Nickname</button>
+    </div>
+  </aside>
+
+  <section class="chat-main">
+    <div class="chat-head">
+      <div style="min-width:0">
+        <div style="font-weight:750;font-size:15.5px" id="roomTitle">#general</div>
+        <div class="mu" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" id="roomDesc">Say hi, share setups &amp; Windows/Android tips</div>
+      </div>
+      <div class="chips" style="flex-shrink:0">
+        <button class="chip" id="mobIdBtn" type="button" style="display:none">ID</button>
+        <span class="pill ok" id="pollPill"><span class="dot"></span>Live · 5s</span>
+      </div>
+    </div>
+    <div class="chat-pin" id="pinBanner"></div>
+    <div class="chat-feed" id="feed"></div>
+
+    <div class="composer">
+      <div id="replyBar" class="chips" style="display:none"></div>
+      <div id="chatErr" class="banner err" style="display:none;margin:0;padding:8px 12px;font-size:12px"></div>
+      <div class="id-bar" id="idBar">
+        <div><label style="margin:0 0 4px">Nickname (max 36)</label><input id="nick" maxlength="36" placeholder="Your nickname"></div>
+        <div><label style="margin:0 0 4px">Device Tag (max 48)</label><input id="dtag" maxlength="48" placeholder="Galaxy S23 · Win11"></div>
+        <button class="btn sm tonal" id="saveIdBtn" type="button">Save</button>
+      </div>
+      <input class="hp" id="hpSite" tabindex="-1" autocomplete="off" placeholder="Leave blank">
+      <div class="comp-row">
+        <textarea id="msgText" maxlength="2000" rows="1" placeholder="Message #general... (Enter to send, Shift+Enter for new line)"></textarea>
+        <button class="btn" id="sendBtn" type="button" style="height:42px;padding:0 20px">Send</button>
+      </div>
+      <div class="comp-foot">
+        <span>Anti-spam PoW active · Max 1 msg / 5s · No account required</span>
+        <span class="num" id="chatCount">0 / 2000</span>
+      </div>
+    </div>
+  </section>
 </div>`;
   const js = `
-let room = 'general', sinceId = 0, replyTo = null, timer = null;
+let room = 'general', sinceId = 0, replyTo = null, replyPreview = '', timer = null;
+const byId = new Map();
 const feed = document.getElementById('feed');
+const msgEl = document.getElementById('msgText');
 const nickEl = document.getElementById('nick'), dtagEl = document.getElementById('dtag');
-nickEl.value = localStorage.getItem('bb_nick') || '';
-dtagEl.value = localStorage.getItem('bb_dtag') || '';
+const idBar = document.getElementById('idBar');
+const AV_COLORS = ['#5b6ef5','#10b981','#f59e0b','#ec4899','#8b5cf6','#06b6d4','#ef4444','#14b8a6'];
 
+function avColor(name){ let h=0; for(let i=0;i<name.length;i++) h=(h*31+name.charCodeAt(i))>>>0; return AV_COLORS[h % AV_COLORS.length]; }
+function initials(name){ const p=String(name||'?').trim().split(/\\s+/); return ((p[0]?.[0]||'')+(p[1]?.[0]||'')).toUpperCase() || '?'; }
+function syncIdUi(){
+  const n = localStorage.getItem('bb_nick') || '';
+  const d = localStorage.getItem('bb_dtag') || '';
+  nickEl.value = n; dtagEl.value = d;
+  document.getElementById('sideWho').textContent = n || 'Pick nickname';
+  document.getElementById('sideDev').textContent = d || 'Optional device tag';
+  if(!n) idBar.classList.add('open');
+}
+syncIdUi();
+if(window.innerWidth <= 780) document.getElementById('mobIdBtn').style.display = 'inline-flex';
+document.getElementById('editIdBtn').onclick = ()=>idBar.classList.toggle('open');
+document.getElementById('mobIdBtn').onclick = ()=>idBar.classList.toggle('open');
+document.getElementById('saveIdBtn').onclick = ()=>{
+  const n = nickEl.value.trim(); if(!n){ showErr('Enter a nickname first.'); return; }
+  localStorage.setItem('bb_nick', n.slice(0,36));
+  localStorage.setItem('bb_dtag', dtagEl.value.trim().slice(0,48));
+  idBar.classList.remove('open'); syncIdUi(); showErr('');
+};
 function showErr(t){ const b = document.getElementById('chatErr'); b.textContent = t; b.style.display = t ? 'block' : 'none'; }
+function updateCount(){ document.getElementById('chatCount').textContent = msgEl.value.length + ' / 2000'; }
+msgEl.addEventListener('input', ()=>{
+  updateCount();
+  msgEl.style.height = '42px';
+  msgEl.style.height = Math.min(140, msgEl.scrollHeight) + 'px';
+});
+msgEl.addEventListener('keydown', (e)=>{
+  if(e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); document.getElementById('sendBtn').click(); }
+});
 
+let lastSender = null, lastTs = 0;
 function renderMessage(m){
-  const box = el('div', 'msg' + (m.is_pinned ? ' pinned' : '') + (m.is_creator ? ' creator' : ''));
-  box.dataset.id = String(m.id);
-  const head = el('div', 'msg-head');
-  head.appendChild(el('strong', '', m.nickname));
-  if(m.is_creator) head.appendChild(el('span', 'pill ok', 'Creator'));
-  if(m.is_pinned) head.appendChild(el('span', 'pill ac', 'Pinned'));
-  if(m.device_tag) head.appendChild(el('span', 'pill', m.device_tag));
-  head.appendChild(el('span', 'mu num', new Date(m.created_at*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})));
-  box.appendChild(head);
-  if(m.reply_to_id) box.appendChild(el('div', 'mu', 'Replying to #' + m.reply_to_id));
-  const body = el('div', 'msg-body', m.body);
-  box.appendChild(body);
+  byId.set(m.id, m);
+  const myNick = (localStorage.getItem('bb_nick') || '').trim().toLowerCase();
+  const isMe = !m.is_creator && myNick && String(m.nickname||'').trim().toLowerCase() === myNick;
+  const grouped = lastSender === (m.nickname + '|' + (m.is_creator?1:0)) && (m.created_at - lastTs) < 300 && !m.reply_to_id && !m.is_pinned;
+  lastSender = m.nickname + '|' + (m.is_creator?1:0);
+  lastTs = m.created_at;
+
+  const row = el('div', 'msg-row' + (isMe ? ' me' : '') + (grouped ? ' grouped' : '') + (m.is_pinned ? ' pinned' : '') + (m.is_creator ? ' creator' : ''));
+  row.dataset.id = String(m.id);
+
+  const av = el('div', 'av' + (grouped ? ' spacer' : ''), initials(m.nickname));
+  av.style.background = m.is_creator ? '#059669' : avColor(m.nickname||'User');
+  row.appendChild(av);
+
+  const wrap = el('div', 'bubble-wrap');
+  if(!grouped){
+    const meta = el('div', 'msg-meta');
+    meta.appendChild(el('strong', '', m.nickname));
+    if(m.is_creator) meta.appendChild(el('span', 'pill ok', 'Creator'));
+    if(m.is_pinned) meta.appendChild(el('span', 'pill ac', 'Pinned'));
+    if(m.device_tag) meta.appendChild(el('span', 'pill', m.device_tag));
+    meta.appendChild(el('span', 'mu num', new Date(m.created_at*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})));
+    wrap.appendChild(meta);
+  }
+
+  const bubble = el('div', 'bubble');
+  if(m.reply_to_id){
+    const parent = byId.get(m.reply_to_id);
+    const qText = parent ? (parent.nickname + ': ' + parent.body.slice(0,90)) : ('Replying to #' + m.reply_to_id);
+    bubble.appendChild(el('div', 'quote-box', qText));
+  }
+  bubble.appendChild(el('div', 'bubble-body', m.body));
+
   if(room === 'deck-sharing' && m.body.trim().startsWith('{') && m.body.includes('"pages"')){
     try {
       const parsed = JSON.parse(m.body);
@@ -188,124 +369,173 @@ function renderMessage(m){
         cp.type = 'button';
         cp.onclick = ()=>{ navigator.clipboard?.writeText(m.body); cp.textContent = 'Copied!'; };
         card.appendChild(cp);
-        box.appendChild(card);
+        bubble.appendChild(card);
       }
     } catch(_){}
   }
-  const acts = el('div', 'chips'); acts.style.marginTop = '8px';
-  const up = el('button', 'chip', '▲ ' + (m.upvotes || 0));
+  wrap.appendChild(bubble);
+
+  const acts = el('div', 'b-acts');
+  const up = el('button', 'b-act num', '▲ ' + (m.upvotes || 0));
   up.type = 'button';
   up.onclick = async ()=>{
     const r = await fetch('/v1/chat/upvote', {method:'POST',headers:{'Content-Type':'application/json','X-Session-Token':getToken()},body:JSON.stringify({id:m.id})});
     if(r.ok){ const d = await r.json(); up.textContent = '▲ ' + d.upvotes; }
   };
-  const rp = el('button', 'chip', 'Reply');
+  const rp = el('button', 'b-act', 'Reply');
   rp.type = 'button';
   rp.onclick = ()=>{
     replyTo = m.id;
+    replyPreview = m.nickname + ': ' + m.body.slice(0,70);
     const rb = document.getElementById('replyBar');
-    rb.replaceChildren(el('span', 'pill ac', 'Replying to ' + m.nickname + ' (#' + m.id + ')'));
-    const cx = el('button', 'chip', 'Cancel'); cx.onclick = ()=>{ replyTo = null; rb.style.display = 'none'; };
+    rb.replaceChildren(el('span', 'pill ac', 'Replying to ' + replyPreview));
+    const cx = el('button', 'chip', 'Cancel'); cx.type='button'; cx.onclick = ()=>{ replyTo = null; rb.style.display = 'none'; };
     rb.appendChild(cx); rb.style.display = 'flex';
+    msgEl.focus();
   };
   acts.appendChild(up); acts.appendChild(rp);
-  box.appendChild(acts);
-  return box;
+  wrap.appendChild(acts);
+  row.appendChild(wrap);
+  return row;
 }
 
 async function poll(reset){
-  if(reset){ sinceId = 0; feed.replaceChildren(); }
+  if(reset){ sinceId = 0; byId.clear(); lastSender = null; lastTs = 0; feed.replaceChildren(); }
   try {
     const r = await fetch('/v1/chat?room=' + encodeURIComponent(room) + '&since_id=' + sinceId);
     if(!r.ok) return;
     const d = await r.json();
-    if(reset && d.messages.length === 0){ feed.appendChild(el('div', 'mu', 'No messages in #' + room + ' yet — say hello!')); return; }
+    const nearBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 120;
+    if(reset && d.messages.length === 0){
+      const empty = el('div', 'mu'); empty.style.margin='auto'; empty.style.textAlign='center';
+      empty.appendChild(el('strong','','Welcome to #' + room));
+      empty.appendChild(el('div','','No messages yet — break the ice!'));
+      feed.appendChild(empty);
+      document.getElementById('pinBanner').style.display = 'none';
+      return;
+    }
+    if(reset){
+      const pinned = d.messages.find(x=>x.is_pinned);
+      const pb = document.getElementById('pinBanner');
+      if(pinned){ pb.replaceChildren(el('strong','','Pinned: '), el('span','',pinned.body.slice(0,140))); pb.style.display='flex'; }
+      else pb.style.display='none';
+    }
     for(const m of d.messages){
       if(m.id > sinceId) sinceId = m.id;
+      if(feed.querySelector('[data-id="'+m.id+'"]')) continue;
+      if(reset && feed.firstElementChild?.classList.contains('mu')) feed.replaceChildren();
       feed.appendChild(renderMessage(m));
     }
-    if(d.messages.length > 0 && reset) feed.scrollTop = feed.scrollHeight;
+    if(d.messages.length > 0 && (reset || nearBottom)) feed.scrollTop = feed.scrollHeight;
   } catch(_){}
 }
 
-document.querySelectorAll('#roomBar .chip').forEach(btn=>{
+document.querySelectorAll('#roomBar .room-btn').forEach(btn=>{
   btn.addEventListener('click', ()=>{
-    document.querySelectorAll('#roomBar .chip').forEach(b=>b.classList.remove('active'));
+    document.querySelectorAll('#roomBar .room-btn').forEach(b=>b.classList.remove('active'));
     btn.classList.add('active');
     room = btn.dataset.room;
+    document.getElementById('roomTitle').textContent = '#' + room;
+    document.getElementById('roomDesc').textContent = btn.dataset.desc || '';
+    msgEl.placeholder = 'Message #' + room + '... (Enter to send, Shift+Enter for new line)';
     poll(true);
   });
 });
 
 document.getElementById('sendBtn').addEventListener('click', async ()=>{
   showErr('');
-  const nick = nickEl.value.trim(), msg = document.getElementById('msgText').value.trim();
-  if(!nick){ showErr('Enter a nickname first.'); return; }
-  if(!msg){ showErr('Message cannot be empty.'); return; }
-  localStorage.setItem('bb_nick', nick);
-  localStorage.setItem('bb_dtag', dtagEl.value.trim());
-  const btn = document.getElementById('sendBtn'); btn.disabled = true; btn.textContent = 'Sending...';
+  const nick = (nickEl.value || localStorage.getItem('bb_nick') || '').trim();
+  const msg = msgEl.value.trim();
+  if(!nick){ idBar.classList.add('open'); nickEl.focus(); showErr('Pick a nickname first to start chatting.'); return; }
+  if(!msg){ return; }
+  localStorage.setItem('bb_nick', nick.slice(0,36));
+  localStorage.setItem('bb_dtag', dtagEl.value.trim().slice(0,48));
+  syncIdUi();
+  idBar.classList.remove('open');
+  const btn = document.getElementById('sendBtn'); btn.disabled = true; btn.textContent = '...';
   try {
     const ch = String(Math.floor(Date.now()/10000));
     const nonce = await solvePow(ch);
     const r = await fetch('/v1/chat', {
       method:'POST',
       headers:{'Content-Type':'application/json','X-Session-Token':getToken()},
-      body: JSON.stringify({room, nickname:nick, device_tag:dtagEl.value.trim(), body:msg, reply_to_id:replyTo, hp:document.getElementById('hpSite').value, pow_c:ch, pow_n:nonce})
+      body: JSON.stringify({room, nickname:nick.slice(0,36), device_tag:dtagEl.value.trim().slice(0,48), body:msg, reply_to_id:replyTo, hp:document.getElementById('hpSite').value, pow_c:ch, pow_n:nonce})
     });
     const d = await r.json();
     if(!r.ok){ showErr(d.error || 'Failed to send'); }
-    else { document.getElementById('msgText').value = ''; replyTo = null; document.getElementById('replyBar').style.display = 'none'; await poll(false); }
+    else {
+      msgEl.value = ''; msgEl.style.height='42px'; updateCount();
+      replyTo = null; document.getElementById('replyBar').style.display = 'none';
+      if(feed.firstElementChild?.classList.contains('mu')) feed.replaceChildren();
+      await poll(false); feed.scrollTop = feed.scrollHeight;
+    }
   } catch(_){ showErr('Network error — please retry.'); }
-  btn.disabled = false; btn.textContent = 'Send Message';
+  btn.disabled = false; btn.textContent = 'Send';
 });
 
 function startTimer(){ if(timer) clearInterval(timer); timer = setInterval(()=>{ if(!document.hidden) poll(false); }, 5000); }
-document.addEventListener('visibilitychange', ()=>{ document.getElementById('pollPill').textContent = document.hidden ? 'Paused' : 'Live · 5s'; });
+document.addEventListener('visibilitychange', ()=>{ document.getElementById('pollPill').lastChild.textContent = document.hidden ? 'Paused' : 'Live · 5s'; });
 poll(true); startTimer();
 `;
-  return pageShell("chat", "Community Chat", body, js, siteName, nonce);
+  return pageShell("chat", "Community Chat", body, js, siteName, nonce, "wrap chat-wrap");
 }
 
 export function renderFeedbackPage(siteName: string, nonce = ""): string {
   const body = `
-<div class="card">
-  <h2 style="margin:0 0 4px">Feedback, Bugs & Crash Reports</h2>
-  <p class="mu" style="margin:0 0 12px;font-size:13px">Crash & bug reports alert the maintainer privately — never paste passwords, phone numbers, or real chats.</p>
-  <div id="fbOk" class="banner" style="display:none"></div>
-  <div id="fbErr" class="banner err" style="display:none"></div>
-  <label>Category</label>
-  <div class="chips" id="catBar">
-    <button type="button" class="chip active" data-cat="crash">Crash Report</button>
-    <button type="button" class="chip" data-cat="bug">Bug</button>
-    <button type="button" class="chip" data-cat="feature">Feature Request</button>
-    <button type="button" class="chip" data-cat="help">Question / Help</button>
-    <button type="button" class="chip" data-cat="praise">Praise</button>
+<div class="fb-layout">
+  <div class="card">
+    <div class="chips" style="margin-bottom:6px"><span class="pill ac">Direct Maintainer Inbox</span><span class="pill ok">Up to 12,000 chars + 20,000 log</span></div>
+    <h2 style="margin:6px 0 4px">Feedback, Bugs &amp; Crash Reports</h2>
+    <p class="mu" style="margin:0 0 12px;font-size:13px">Describe issues thoroughly — never paste passwords, phone numbers, or real chats.</p>
+    <div id="fbOk" class="banner" style="display:none"></div>
+    <div id="fbErr" class="banner err" style="display:none"></div>
+    <label>Category</label>
+    <div class="chips" id="catBar">
+      <button type="button" class="chip active" data-cat="crash">Crash Report</button>
+      <button type="button" class="chip" data-cat="bug">Bug</button>
+      <button type="button" class="chip" data-cat="feature">Feature Request</button>
+      <button type="button" class="chip" data-cat="help">Question / Help</button>
+      <button type="button" class="chip" data-cat="praise">Praise</button>
+    </div>
+    <input class="hp" id="hpFb" tabindex="-1" autocomplete="off">
+    <label><span>Description</span><span class="num mu" id="msgCount">0 / 12000</span></label>
+    <textarea id="fbMsg" maxlength="12000" style="min-height:160px" placeholder="Steps to reproduce, what you expected, screenshots/links, or detailed feature ideas..."></textarea>
+    <div class="grid2">
+      <div><label>Phone Model &amp; Android Version (optional)</label><input id="fbPhone" maxlength="100" placeholder="Galaxy F42 5G · Android 13"></div>
+      <div><label>Windows Version (optional)</label><input id="fbWin" maxlength="80" placeholder="Windows 11 24H2"></div>
+    </div>
+    <label>Optional Reply Contact (Reddit / GitHub / email)</label>
+    <input id="fbContact" maxlength="200" placeholder="Optional — kept strictly private">
+    <label><span>Redacted Crash Log / Self-Test Report (optional)</span><span class="num mu" id="logCount">0 / 20000</span></label>
+    <textarea id="fbCrash" maxlength="20000" style="min-height:120px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px" placeholder="From Android More -> Copy Report or Desktop Health -> Copy Redacted Report"></textarea>
+    <div class="chips" style="margin-top:14px;justify-content:flex-end">
+      <button class="btn" id="fbSend" type="button">Submit Report</button>
+    </div>
   </div>
-  <input class="hp" id="hpFb" tabindex="-1" autocomplete="off">
-  <label>Message (max 4,000 chars)</label>
-  <textarea id="fbMsg" maxlength="4000" placeholder="Describe what happened or what you'd love to see..."></textarea>
-  <div class="grid2">
-    <div><label>Phone Model & Android Version (optional)</label><input id="fbPhone" maxlength="80" placeholder="Galaxy F42 5G · Android 13"></div>
-    <div><label>Windows Version (optional)</label><input id="fbWin" maxlength="60" placeholder="Windows 11 24H2"></div>
+  <div style="display:flex;flex-direction:column;gap:14px">
+    <div class="card" style="margin:0">
+      <h3 style="margin:0 0 8px">Privacy Checklist</h3>
+      <div class="mu" style="font-size:12.5px;display:flex;flex-direction:column;gap:6px">
+        <div>✓ Zero IP logging or tracking cookies</div>
+        <div>✓ Contact info stays private in owner inbox</div>
+        <div>✓ In-app reports auto-redact local IPs &amp; MACs</div>
+        <div>✓ Only maintainer-approved items appear publicly below</div>
+      </div>
+    </div>
+    <div class="card" style="margin:0">
+      <h3 style="margin:0 0 10px">Approved Community Roadmap</h3>
+      <div id="roadmap" class="mu" style="font-size:13px">Loading approved items...</div>
+    </div>
   </div>
-  <label>Optional Reply Contact (Reddit / GitHub / email)</label>
-  <input id="fbContact" maxlength="120" placeholder="Optional">
-  <label>Paste Redacted Crash Log / Self-Test Report (optional)</label>
-  <textarea id="fbCrash" maxlength="6000" placeholder="From More -> Copy Report or Health -> Copy Redacted Report"></textarea>
-  <div class="chips" style="margin-top:12px;justify-content:flex-end">
-    <button class="btn" id="fbSend" type="button">Submit Feedback</button>
-  </div>
-</div>
-<div class="card">
-  <h3 style="margin:0 0 10px">Approved Community Roadmap</h3>
-  <div id="roadmap" class="mu">Loading approved items...</div>
 </div>`;
   const js = `
 let cat = 'crash';
 const qs = new URLSearchParams(location.search);
 if(qs.get('category')) cat = qs.get('category');
-if(qs.get('crash')) document.getElementById('fbCrash').value = qs.get('crash').slice(0,6000);
+if(qs.get('crash')) document.getElementById('fbCrash').value = qs.get('crash').slice(0,20000);
+const fm = document.getElementById('fbMsg'), fc = document.getElementById('fbCrash');
+const updC = ()=>{ document.getElementById('msgCount').textContent = fm.value.length+' / 12000'; document.getElementById('logCount').textContent = fc.value.length+' / 20000'; };
+fm.addEventListener('input', updC); fc.addEventListener('input', updC); updC();
 document.querySelectorAll('#catBar .chip').forEach(b=>{
   b.classList.toggle('active', b.dataset.cat === cat);
   b.addEventListener('click', ()=>{ document.querySelectorAll('#catBar .chip').forEach(x=>x.classList.remove('active')); b.classList.add('active'); cat = b.dataset.cat; });
@@ -313,7 +543,7 @@ document.querySelectorAll('#catBar .chip').forEach(b=>{
 document.getElementById('fbSend').addEventListener('click', async ()=>{
   const ok = document.getElementById('fbOk'), er = document.getElementById('fbErr');
   ok.style.display = 'none'; er.style.display = 'none';
-  const message = document.getElementById('fbMsg').value.trim();
+  const message = fm.value.trim();
   if(!message){ er.textContent = 'Please describe your feedback.'; er.style.display = 'block'; return; }
   const btn = document.getElementById('fbSend'); btn.disabled = true; btn.textContent = 'Submitting...';
   try {
@@ -321,44 +551,44 @@ document.getElementById('fbSend').addEventListener('click', async ()=>{
     const r = await fetch('/v1/feedback', {
       method:'POST',
       headers:{'Content-Type':'application/json','X-Session-Token':getToken()},
-      body: JSON.stringify({category:cat,message,device_model:document.getElementById('fbPhone').value.trim(),windows_ver:document.getElementById('fbWin').value.trim(),contact:document.getElementById('fbContact').value.trim(),crash_log:document.getElementById('fbCrash').value.trim(),source:'web',hp:document.getElementById('hpFb').value,pow_c:ch,pow_n:nonce})
+      body: JSON.stringify({category:cat,message,device_model:document.getElementById('fbPhone').value.trim(),windows_ver:document.getElementById('fbWin').value.trim(),contact:document.getElementById('fbContact').value.trim(),crash_log:fc.value.trim(),source:'web',hp:document.getElementById('hpFb').value,pow_c:ch,pow_n:nonce})
     });
     const d = await r.json();
     if(!r.ok){ er.textContent = d.error || 'Submission failed'; er.style.display = 'block'; }
-    else { ok.textContent = 'Thank you! Saved #' + d.id + ' securely.'; ok.style.display = 'block'; document.getElementById('fbMsg').value = ''; document.getElementById('fbCrash').value = ''; }
+    else { ok.textContent = 'Thank you! Saved report #' + d.id + ' securely.'; ok.style.display = 'block'; fm.value = ''; fc.value = ''; updC(); }
   } catch(_){ er.textContent = 'Network error — please retry.'; er.style.display = 'block'; }
-  btn.disabled = false; btn.textContent = 'Submit Feedback';
+  btn.disabled = false; btn.textContent = 'Submit Report';
 });
 fetch('/v1/roadmap').then(r=>r.json()).then(d=>{
   const box = document.getElementById('roadmap'); box.replaceChildren();
-  if(!d.items || d.items.length===0){ box.appendChild(el('div','mu','No approved roadmap items yet.')); return; }
+  if(!d.items || d.items.length===0){ box.appendChild(el('div','mu','No approved roadmap items yet — suggest one!')); return; }
   for(const it of d.items){
-    const row = el('div','msg');
-    const hd = el('div','msg-head');
+    const row = el('div','bubble'); row.style.marginBottom='8px'; row.style.borderRadius='14px';
+    const hd = el('div','msg-meta'); hd.style.margin='0 0 4px';
     hd.appendChild(el('span','pill ac',it.category));
     hd.appendChild(el('span','pill ok',it.status));
     row.appendChild(hd);
-    row.appendChild(el('div','msg-body',it.message));
+    row.appendChild(el('div','bubble-body',it.message));
     box.appendChild(row);
   }
 }).catch(()=>{});
 `;
-  return pageShell("feedback", "Feedback & Roadmap", body, js, siteName, nonce);
+  return pageShell("feedback", "Feedback & Roadmap", body, js, siteName, nonce, "wrap");
 }
 
 export function renderAdminPage(siteName: string, nonce = ""): string {
   const body = `
-<div class="card" id="loginCard">
+<div class="card" id="loginCard" style="max-width:460px;margin:28px auto">
   <h2 style="margin:0 0 6px">Owner Admin Login</h2>
-  <p class="mu" style="margin:0 0 12px;font-size:12.5px">Protected by constant-time secret verification, HMAC-SHA256 HttpOnly cookie, and 5-attempt/15m brute-force lockout.</p>
+  <p class="mu" style="margin:0 0 12px;font-size:12.5px">Constant-time secret verification, HMAC-SHA256 HttpOnly cookie, and 5-attempt / 15m brute-force lockout.</p>
   <div id="loginErr" class="banner err" style="display:none"></div>
   <label>ADMIN_SECRET</label>
   <input id="admPass" type="password" autocomplete="current-password" placeholder="Enter admin secret">
-  <div style="margin-top:10px"><button class="btn" id="loginBtn" type="button">Sign In</button></div>
+  <div style="margin-top:12px"><button class="btn" id="loginBtn" type="button" style="width:100%">Sign In</button></div>
 </div>
 <div id="dashWrap" style="display:none">
   <div class="row" style="border:0;padding:0 0 10px">
-    <h2 style="margin:0">${escapeHtml(siteName)} Analytics & Moderation</h2>
+    <h2 style="margin:0">${escapeHtml(siteName)} Analytics &amp; Moderation</h2>
     <button class="btn out sm" id="logoutBtn" type="button">Sign Out</button>
   </div>
   <div class="grid" id="kpiGrid"></div>
@@ -373,16 +603,16 @@ export function renderAdminPage(siteName: string, nonce = ""): string {
   <div class="card"><h3 style="margin:0 0 8px">Live Owner Alert Toggles (Zero Redeploys)</h3><div id="alertControls"></div></div>
   <div class="card">
     <div class="row" style="border:0;padding:0 0 10px">
-      <h3 style="margin:0">Unified Feedback & Crash Inbox</h3>
+      <h3 style="margin:0">Unified Feedback &amp; Crash Inbox</h3>
       <div class="chips"><button class="btn out sm" id="expJsonBtn" type="button">Export JSON</button><button class="btn out sm" id="expCsvBtn" type="button">Export CSV</button></div>
     </div>
     <div id="inbox"></div>
   </div>
   <div class="card">
-    <h3 style="margin:0 0 8px">Chat Moderation & Verified Creator Reply</h3>
+    <h3 style="margin:0 0 8px">Chat Moderation &amp; Verified Creator Reply</h3>
     <div class="grid2" style="margin-bottom:8px">
       <select id="modRoom"><option value="general">#general</option><option value="help-and-setup">#help-and-setup</option><option value="deck-sharing">#deck-sharing</option><option value="feature-ideas">#feature-ideas</option></select>
-      <input id="creatorText" maxlength="500" placeholder="Post reply with verified Creator badge...">
+      <input id="creatorText" maxlength="2000" placeholder="Post reply with verified Creator badge (max 2,000 chars)...">
     </div>
     <button class="btn sm tonal" id="creatorSend" type="button">Post as Creator</button>
     <div id="modList" style="margin-top:12px"></div>
@@ -432,8 +662,8 @@ async function loadDash(){
     ['GitHub Stars', String(snap.stars||0)]
   ].forEach(([l,v])=>{ const k=el('div','kpi'); k.appendChild(el('div','lbl',l)); k.appendChild(el('div','val',v)); kg.appendChild(k); });
 
-  const dc = document.getElementById('dauChart'); dc.replaceChildren(sparkSvg(d.dau_series||[], '#7c8cff'));
-  const sc = document.getElementById('siteChart'); sc.replaceChildren(sparkSvg(d.site_series||[], '#34d399'));
+  document.getElementById('dauChart').replaceChildren(sparkSvg(d.dau_series||[], '#7c8cff'));
+  document.getElementById('siteChart').replaceChildren(sparkSvg(d.site_series||[], '#34d399'));
 
   const vb = document.getElementById('verBars'); vb.replaceChildren();
   const vList = d.version_adoption || [];
@@ -498,17 +728,19 @@ async function loadDash(){
   ac.appendChild(testRow);
 
   const ib = document.getElementById('inbox'); ib.replaceChildren();
+  if(!(d.feedback||[]).length) ib.appendChild(el('div','mu','Inbox is spotless!'));
   for(const f of (d.feedback||[])){
-    const box = el('div','msg');
-    const hd = el('div','msg-head');
+    const box = el('div','bubble'); box.style.marginBottom='10px'; box.style.borderRadius='16px';
+    const hd = el('div','msg-meta'); hd.style.margin='0 0 6px';
     hd.appendChild(el('span','pill ac',f.category));
     hd.appendChild(el('span','pill ok',f.status));
     hd.appendChild(el('span','pill',f.source));
     if(f.device_model) hd.appendChild(el('span','pill',f.device_model));
+    if(f.contact) hd.appendChild(el('span','pill',f.contact));
     hd.appendChild(el('span','mu num','#'+f.id));
     box.appendChild(hd);
-    box.appendChild(el('div','msg-body',f.message));
-    if(f.crash_log){ const pre=el('pre','mu',f.crash_log.slice(0,1200)); pre.style.whiteSpace='pre-wrap'; pre.style.fontSize='11px'; box.appendChild(pre); }
+    box.appendChild(el('div','bubble-body',f.message));
+    if(f.crash_log){ const pre=el('pre','mu',f.crash_log.slice(0,2500)); pre.style.whiteSpace='pre-wrap'; pre.style.fontSize='11px'; box.appendChild(pre); }
     const acts = el('div','chips'); acts.style.marginTop='8px';
     ['new','replied','fixed'].forEach(st=>{
       const bt=el('button','chip'+(f.status===st?' active':''),st);
@@ -530,13 +762,14 @@ async function loadModChat(){
   const d = await r.json();
   const ml = document.getElementById('modList'); ml.replaceChildren();
   for(const m of (d.messages||[])){
-    const box = el('div','msg'+(m.is_creator?' creator':''));
-    const hd = el('div','msg-head');
+    const box = el('div','bubble'); box.style.marginBottom='8px'; box.style.borderRadius='14px';
+    if(m.is_creator) box.style.borderLeft='3px solid var(--ok)';
+    const hd = el('div','msg-meta'); hd.style.margin='0 0 4px';
     hd.appendChild(el('strong','',m.nickname));
     if(m.is_creator) hd.appendChild(el('span','pill ok','Creator'));
     hd.appendChild(el('span','mu','#'+m.id));
     box.appendChild(hd);
-    box.appendChild(el('div','msg-body',m.body));
+    box.appendChild(el('div','bubble-body',m.body));
     const acts = el('div','chips'); acts.style.marginTop='6px';
     const pin = el('button','chip',m.is_pinned?'Unpin':'Pin');
     pin.onclick = async ()=>{ await fetch('/api/admin/chat/'+m.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({is_pinned:m.is_pinned?0:1})}); loadModChat(); };
@@ -568,10 +801,10 @@ document.getElementById('expJsonBtn').addEventListener('click', ()=>{
 document.getElementById('expCsvBtn').addEventListener('click', ()=>{
   const rows=lastData?.feedback||[];
   const esc=(s)=>'"'+String(s??'').replaceAll('"','""')+'"';
-  const csv=['id,category,status,source,device_model,message'].concat(rows.map(r=>[r.id,r.category,r.status,r.source,r.device_model,r.message].map(esc).join(','))).join('\\n');
+  const csv=['id,category,status,source,device_model,contact,message'].concat(rows.map(r=>[r.id,r.category,r.status,r.source,r.device_model,r.contact,r.message].map(esc).join(','))).join('\\n');
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download='bridgerbase-feedback.csv'; a.click();
 });
 loadDash();
 `;
-  return pageShell("admin", "Owner Admin", body, js, siteName, nonce);
+  return pageShell("admin", "Owner Admin", body, js, siteName, nonce, "wrap");
 }

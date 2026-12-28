@@ -87,6 +87,7 @@ class ClipboardModule(
     @Volatile private var lastLocalWriteMs: Long = 0L
     @Volatile private var lastOverlayAttemptMs: Long = 0L
     @Volatile private var overlayInFlight: Boolean = false
+    @Volatile private var pendingRetryScheduled: Boolean = false
     private var inboundJob: Job? = null
     private var expiryJob: Job? = null
     private var logWatcherJob: Job? = null
@@ -172,12 +173,17 @@ class ClipboardModule(
         logWatcherJob = scope.launch(Dispatchers.IO) {
             while (isActive) {
                 val proc = runCatching {
-                    // Kernel-blocks at 0% idle CPU until a real ClipboardService/OneUI clipboard event prints
+                    // Kernel-blocks at 0% idle CPU until a real Android/One UI copy event fires.
+                    // Includes Toast:V (where SemClipboardToastController actually logs!) + IceCone:I (Samsung copy helper)
+                    // + ClipboardService:E/W (Android 10-16) — excludes ClipboardDataHandler (keyboard suggestions).
                     ProcessBuilder(
                         "logcat", "-v", "brief", "-T", "1",
-                        "ClipboardService:E",
-                        "ClipboardDataHandler:I",
-                        "SemClipboardToastController:V",
+                        "ClipboardService:W",
+                        "SemClipboardService:I",
+                        "Toast:V",
+                        "IceCone:I",
+                        "ClipboardOverlay:I",
+                        "ClipboardUIController:I",
                         "*:S"
                     ).redirectErrorStream(true).start()
                 }.getOrNull() ?: break
@@ -188,17 +194,33 @@ class ClipboardModule(
                             val line = reader.readLine() ?: break
                             val now = System.currentTimeMillis()
                             if (!_autoSyncEnabled.value) continue
-                            if (now - lastLocalWriteMs < 1500L) continue
-                            if (now - lastOverlayAttemptMs < 2000L) continue
+                            if (now - lastLocalWriteMs < 1800L) continue
                             // Strict copy-only triggers — never fires on keystrokes or Samsung suggestion bar refresh!
                             val isCopyTrigger =
                                 line.contains("Denying clipboard access to ${context.packageName}") ||
-                                    (line.contains("SemClipboardToastController") &&
-                                        (line.contains("show", ignoreCase = true) || line.contains("copied", ignoreCase = true))) ||
-                                    line.contains("setPrimaryClip")
-                            if (isCopyTrigger) {
+                                    line.contains("SemClipboardToastController") ||
+                                    line.contains("a success to copy to clipboard", ignoreCase = true) ||
+                                    line.contains("setPrimaryClip") ||
+                                    line.contains("ClipboardOverlay") ||
+                                    line.contains("ClipboardUIController")
+                            if (!isCopyTrigger) continue
+                            // Coalesce burst events within 350ms WITHOUT dropping follow-up copies!
+                            val elapsed = now - lastOverlayAttemptMs
+                            if (elapsed >= 350L && !overlayInFlight) {
                                 lastOverlayAttemptMs = now
                                 readClipboardViaOverlayFocus(scope)
+                            } else if (!pendingRetryScheduled) {
+                                pendingRetryScheduled = true
+                                val waitMs = (400L - elapsed).coerceIn(120L, 450L)
+                                Handler(Looper.getMainLooper()).postDelayed({
+                                    pendingRetryScheduled = false
+                                    if (_autoSyncEnabled.value &&
+                                        System.currentTimeMillis() - lastLocalWriteMs >= 1800L
+                                    ) {
+                                        lastOverlayAttemptMs = System.currentTimeMillis()
+                                        readClipboardViaOverlayFocus(scope)
+                                    }
+                                }, waitMs)
                             }
                         }
                     }
@@ -207,7 +229,7 @@ class ClipboardModule(
                     runCatching { proc.destroy() }
                     logProc = null
                 }
-                delay(2000L)
+                delay(1500L)
             }
         }
         DiagnosticsLog.info("Clipboard", "Zero-button READ_LOGS clipboard hook started (0% idle CPU)")
@@ -231,7 +253,31 @@ class ClipboardModule(
                 overlayInFlight = false
                 return@post
             }
-            val view = View(context)
+            var finished = false
+            var viewRef: View? = null
+            fun cleanup() {
+                if (finished) return
+                finished = true
+                viewRef?.let { v -> runCatching { wm.removeViewImmediate(v) } }
+                viewRef = null
+                overlayInFlight = false
+            }
+            fun tryRead(): Boolean {
+                if (finished) return true
+                val ok = runCatching { pushCurrentClipboard(scope, silentIfEmpty = true) }.getOrDefault(false)
+                if (ok) cleanup()
+                return ok
+            }
+            // Wait for real window focus on budget/busy phones (60ms fixed delay was too early on One UI!)
+            val view = object : View(context) {
+                override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+                    super.onWindowFocusChanged(hasWindowFocus)
+                    if (hasWindowFocus && !finished) {
+                        handler.post { tryRead() }
+                    }
+                }
+            }
+            viewRef = view
             val params = WindowManager.LayoutParams(
                 1,
                 1,
@@ -248,17 +294,23 @@ class ClipboardModule(
             }
             val added = runCatching {
                 wm.addView(view, params)
+                view.requestFocus()
                 true
             }.getOrDefault(false)
             if (!added) {
                 overlayInFlight = false
                 return@post
             }
+            // Progressive retries handle slow frame commits; hard cap at 600ms removes overlay cleanly.
+            handler.postDelayed({ tryRead() }, 90L)
+            handler.postDelayed({ tryRead() }, 240L)
+            handler.postDelayed({ tryRead() }, 420L)
             handler.postDelayed({
-                runCatching { pushCurrentClipboard(scope, silentIfEmpty = true) }
-                runCatching { wm.removeViewImmediate(view) }
-                overlayInFlight = false
-            }, 60L)
+                if (!finished) {
+                    tryRead()
+                    cleanup()
+                }
+            }, 600L)
         }
     }
 
@@ -474,6 +526,7 @@ class ClipboardModule(
         suppressHash = hash
         suppressUntilMs = System.currentTimeMillis() + 2200L
         lastLocalHash = hash
+        lastSentHash = hash // Reset so re-copying an earlier phone text after PC overwrote it works immediately!
         lastLocalWriteMs = System.currentTimeMillis()
 
         val clipboardWrite = runCatching {
