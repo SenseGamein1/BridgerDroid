@@ -1,0 +1,5 @@
+BridgerDroid v3.4.3:
+- Visual polish pass across every corner of BridgerBase, Desktop, and Android
+- BridgerBase: obsidian #09090B editorial landing w/ live screenshot tabs & Stealth Mode preview, fixed 390px mobile overflow, unified full-width topbar & sun icon toggle across /chat, /feedback & /admin
+- Desktop: fixed-width RTT readout (no layout jump >99ms), unified button/input fonts, tighter Notifications toolbar, honest Clipboard status, cleaner Files path bar, single-row Dock chips, untruncated Output Route & Multi Control titles, crisp swatch rings & inline contact email
+- Android: friendly Dock tile subtitles (no play_pause/VolMute), honest Live/Offline mixer badge, red error banners, stop-dot-free AudioRelay sliders

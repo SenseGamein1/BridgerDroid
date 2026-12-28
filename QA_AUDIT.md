@@ -1,3 +1,27 @@
+# BridgerDroid v3.4.3 — Full Visual Audit & Polish Release
+
+**Date:** 2026-12-28  
+**PC:** Windows 11 (`DESKTOP-SENSER`, x64) — `BridgerDroid_3.4.3_x64-setup.exe` (`5,717,077 bytes`, SHA-256 `A60AF67889DF3FC3D36CE2D36930D70F72F53C01729AB3F05607A40DA1A61281`)  
+**Android Build:** Signed R8-minified `app-release.apk` (`4,466,266 bytes`, `versionCode = 12`, `versionName = "3.4.3"`, SHA-256 `B020603E148D85FE3973208EF02B08CA80FA1C2B7048A9AF319CE35FEA76EFC1`)  
+**Chrome Extension:** `BridgerDroid-ChromeExt.zip` (`4,632 bytes`, SHA-256 `C95B5B11E9A444C3CB8E42C7929C0956452C58D76801811BD5B98E88EF2D89A5`)
+
+## v3.4.3 Highlights & Live Verification
+- **BridgerBase Unified Obsidian Editorial UI (`https://bridgerbase.sensegamein.workers.dev`, Version ID `ff4447d9-3203-4861-96d4-9eb36ad4b45c`):**
+  - Unified frameless sticky topbar + sun/moon SVG icon toggle across `/`, `/chat`, `/feedback`, and `/admin`; `img-src 'self' data: https://raw.githubusercontent.com` CSP verified with live screenshot preview and zero CSP errors.
+  - Verified true mobile `390×844` layout via CDP `Emulation.setDeviceMetricsOverride`: `vw = 390, sw = 390, bw = 390` (`0px` page overflow; only comparison `<table>` scrolls inside `overflow-x: auto`).
+  - Replaced ASCII `->` with `→` in `/feedback` crash log placeholder; Worker `tsc --noEmit` + `8/8` security tests PASS.
+- **Desktop `v3.4.3` Full-Corner CDP Visual Audit & Fixes (`DESKTOP-SENSER`):**
+  - Fixed-width hero RTT readout (`minWidth: 48`, `tabular-nums`) stops layout jitter when crossing `99 ms`; inherited font stack across `button, input, textarea, select`; crisp ring border on active Material You swatch dots.
+  - Compacted Notifications toolbar onto 1 crisp row (`Active / History / Concise / Short` | `Test / Rules / ↻ / Clear`); honest Clipboard `Auto-Sync · Instant` / `PC Watcher · Offline` pill + `Paste Stack`.
+  - Shortened PC Dock chips (`Essentials / Media / Browser / Meetings / Dev`) onto 1 row; shortened `Multi Control` & `Auto (VB-Cable)` labels; truncated `Received Files Directory` w/ ellipsis + outlined `Open`; inline `sensegamein@gmail.com` mail link under Settings credits.
+  - **Live Idle Tray Metrics (`--minimized`):** **`VER=3.4.3`**, **`WS_MB=30.09`**, **`PRIV_MB=9.56`**, **`KIDS=0`** (`0` idle WebView2 procs), **`DCPU_6S=0.031`**, **`RESPONDING=True`**.
+- **Android `v3.4.3` (`versionCode = 12`):**
+  - Friendly Dock tile subtitles (`play_pause` → `Toggle Play`, `VolMute` → `Mute PC`, `monitor_off` → `Display Off`, etc.); honest `Live` / `Offline` Windows Volume Mixer badge wired to live session state; `errorContainer` styling on error banners; stop-dot-free `AudioRelay` sliders (`drawStopIndicator = {}`, `thumbTrackGapSize = 4.dp`).
+  - Gradle `lintDebug` + `testDebugUnitTest` + `lintVitalRelease` + signed R8 `assembleRelease` all PASS.
+- **Honest Live Verification Notes:** `SM-E426B` remained linked to PC over LAN (`LAN · 7 ms`) during Desktop CDP verification, while wireless ADB slept (`adb devices` empty) before final APK sideload — so the signed `v3.4.3` APK passed all automated/R8 gates and is published ready for Obtainium or manual install. Also note `POST /api/admin/login` returned HTTP 401 with the local `.admin-note.txt` value (existing Cloudflare `ADMIN_SECRET` & `NTFY_TOPIC` were left untouched).
+
+---
+
 # BridgerDroid v3.4.2 — Live Hardware QA Audit
 
 **Date:** 2026-12-28  

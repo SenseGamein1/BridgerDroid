@@ -999,6 +999,9 @@ body,
   width: 14px;
   height: 14px;
   border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.45);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+  flex-shrink: 0;
 }
 
 .m3-log-list {

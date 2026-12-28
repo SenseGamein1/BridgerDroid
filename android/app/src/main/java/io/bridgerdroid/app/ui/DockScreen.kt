@@ -206,9 +206,24 @@ private fun tileIcon(tile: DockTileUi): ImageVector = when (tile.id) {
     }
 }
 
+private fun friendlyTileSub(tile: DockTileUi): String = when (tile.payload.replace("power:", "").trim()) {
+    "prev" -> "Previous"
+    "play_pause" -> "Toggle Play"
+    "next" -> "Next Track"
+    "VolMute" -> "Mute PC"
+    "VolDown" -> "Volume −"
+    "VolUp" -> "Volume +"
+    "lock" -> "Lock Screen"
+    "monitor_off" -> "Display Off"
+    "sleep" -> "Sleep PC"
+    "B" -> "Blank Screen"
+    else -> tile.payload.replace("power:", "").trim().take(16)
+}
+
 @Composable
 fun DockScreen(
     service: BridgeForegroundService?,
+    connected: Boolean,
     deskStandActive: Boolean,
     onDeskStandChanged: (Boolean) -> Unit,
     onBanner: (String) -> Unit
@@ -499,9 +514,9 @@ fun DockScreen(
                             Text("Windows Volume Mixer", style = MaterialTheme.typography.titleMedium)
                         }
                         Text(
-                            "Live",
+                            if (connected) "Live" else "Offline",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF6EE7B7)
+                            color = if (connected) Color(0xFF6EE7B7) else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
@@ -518,7 +533,8 @@ fun DockScreen(
 
                     if (mixer.sessions.isEmpty()) {
                         Text(
-                            "Per-app faders appear automatically when apps play audio on Windows.",
+                            if (connected) "Per-app faders appear automatically when apps play audio on Windows."
+                            else "Connect to your PC to adjust per-app volumes.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1094,7 +1110,7 @@ private fun DockTileButton(
                 color = if (dimmed) Color(0xFFE2E8F0) else MaterialTheme.colorScheme.onSurface
             )
             Text(
-                tile.payload.replace("power:", "").trim().take(14),
+                friendlyTileSub(tile),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelSmall,

@@ -417,7 +417,7 @@ export default function App() {
           <BridgerDroidLogo size={20} />
           <span>BridgerDroid</span>
           <span className="m3-muted m3-num" style={{ fontWeight: 400, fontSize: 11 }}>
-            v{dash?.app_version || "3.4.2"}
+            v{dash?.app_version || "3.4.3"}
           </span>
         </div>
         <div className="m3-titlebar-controls">
@@ -1035,21 +1035,25 @@ export default function App() {
             {tab === "clipboard" && (
               <>
                 <div className="m3-card">
-                  <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+                  <div className="m3-card-head" style={{ flexWrap: "wrap", gap: 8 }}>
                     <h2 className="m3-title"><ClipboardCopy size={17} /> Zero-Button Two-Way Clipboard</h2>
                     <div className="m3-chips" style={{ flexWrap: "wrap" }}>
-                      <span className="m3-mini-tag ok" title="Event-driven Win32 WM_CLIPBOARDUPDATE (0% idle CPU)">
-                        Auto-Sync Active · Instant
+                      <span
+                        className={`m3-mini-tag ${connected ? "ok" : ""}`}
+                        title="Event-driven Win32 WM_CLIPBOARDUPDATE (0% idle CPU)"
+                      >
+                        {connected ? "Auto-Sync · Instant" : "PC Watcher · Offline"}
                       </span>
                       <button
                         className="m3-btn tonal"
+                        title="Type next item from Paste Stack (Ctrl+Alt+V)"
                         onClick={() =>
                           invoke("paste_stack_next")
                             .then(() => notify("info", "Typed next Paste Stack item"))
                             .catch((e) => notify("warn", String(e)))
                         }
                       >
-                        <Layers size={14} /> Paste Stack Next (Ctrl+Alt+V)
+                        <Layers size={14} /> Paste Stack
                       </button>
                       <button className="m3-btn danger" onClick={() => invoke("clear_clipboard_unpinned").then(refreshExtra)}>
                         Clear Unpinned
@@ -1438,8 +1442,18 @@ export default function App() {
 
                   <div className="m3-card">
                     <h2 className="m3-title">Updates, Config &amp; Credits</h2>
-                    <div className="m3-muted" style={{ fontSize: 12.5 }}>
-                      Built by <strong>Shreyansh Mishra</strong> · MIT Open Source · Zero IP Tracking · Optional Anonymous Count
+                    <div className="m3-muted" style={{ fontSize: 12.5, lineHeight: 1.5 }}>
+                      Built by <strong>Shreyansh Mishra</strong> · MIT Open Source · Zero IP Tracking ·{" "}
+                      <a
+                        href="mailto:sensegamein@gmail.com"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          invoke("open_external_url", { url: "mailto:sensegamein@gmail.com?subject=BridgerDroid%20Feedback" });
+                        }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 4, verticalAlign: "bottom", color: "var(--md-primary)", textDecoration: "none", fontWeight: 500 }}
+                      >
+                        <Mail size={12} /> sensegamein@gmail.com
+                      </a>
                     </div>
                     <div className="m3-chips" style={{ flexWrap: "wrap" }}>
                       <button className="m3-btn outlined" onClick={() => setWizardOpen(true)}>
@@ -1491,12 +1505,6 @@ export default function App() {
                       </button>
                       <button className="m3-btn danger" onClick={() => invoke("reset_settings").then(() => { refreshCore(); notify("info", "Reset to defaults"); })}>
                         Reset
-                      </button>
-                      <button
-                        className="m3-btn outlined"
-                        onClick={() => invoke("open_external_url", { url: "mailto:sensegamein@gmail.com?subject=BridgerDroid%20Feedback" })}
-                      >
-                        <Mail size={14} /> sensegamein@gmail.com
                       </button>
                     </div>
                   </div>

@@ -451,13 +451,15 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
                 }
                 AnimatedVisibility(visible = bannerMessage != null) {
                 bannerMessage?.let { msg ->
+                    val isErr = listOf("failed", "error", "denied", "mismatch", "timeout").any { msg.contains(it, ignoreCase = true) }
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 6.dp),
                         shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer
+                            containerColor = if (isErr) MaterialTheme.colorScheme.errorContainer
+                            else MaterialTheme.colorScheme.primaryContainer
                         )
                     ) {
                         Row(
@@ -469,9 +471,16 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
                                 msg,
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = if (isErr) MaterialTheme.colorScheme.onErrorContainer
+                                else MaterialTheme.colorScheme.onPrimaryContainer
                             )
-                            TextButton(onClick = { bannerMessage = null }) { Text("OK") }
+                            TextButton(onClick = { bannerMessage = null }) {
+                                Text(
+                                    "OK",
+                                    color = if (isErr) MaterialTheme.colorScheme.onErrorContainer
+                                    else MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
                         }
                     }
                 }
@@ -500,6 +509,7 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
 
                     NavTab.DOCK -> DockScreen(
                         service = service,
+                        connected = sessionState.connected,
                         deskStandActive = deskStandActive,
                         onDeskStandChanged = { deskStandActive = it },
                         onBanner = { bannerMessage = it }

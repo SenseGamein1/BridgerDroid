@@ -350,12 +350,16 @@ export function MirrorPeripheralsView({
             </div>
 
             <div className="m3-card">
-              <div className="m3-card-head">
-                <h2 className="m3-title">
-                  <Keyboard size={17} /> Multi Control (PC → Phone)
-                </h2>
+              <div className="m3-card-head" style={{ gap: 10 }}>
+                <div style={{ minWidth: 0 }}>
+                  <h2 className="m3-title">
+                    <Keyboard size={17} /> Multi Control
+                  </h2>
+                  <span className="m3-muted" style={{ fontSize: 11.5 }}>PC keyboard &amp; mouse → Phone</span>
+                </div>
                 <button
                   className={`m3-btn ${multiControlActive ? "danger" : "tonal"}`}
+                  style={{ flexShrink: 0 }}
                   onClick={onToggleMultiControl}
                 >
                   {multiControlActive ? "Stop (Ctrl+Alt+P)" : "Activate (Ctrl+Alt+P)"}
@@ -634,7 +638,7 @@ export function MirrorPeripheralsView({
                     value={snap?.mic.route_target ?? "auto"}
                     onChange={(v) => invoke("set_mic_route_target", { target: String(v) }).then(load)}
                     options={[
-                      { value: "auto", label: "Auto (VB-Cable if installed)" },
+                      { value: "auto", label: "Auto (VB-Cable)" },
                       { value: "virtual_cable", label: "Virtual Cable Only" },
                       { value: "speakers", label: "Default Speakers" },
                       ...(snap?.mic.waveout_devices ?? []).map((dev) => ({ value: dev, label: dev })),

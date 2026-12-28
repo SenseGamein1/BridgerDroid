@@ -184,47 +184,51 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
       )}
 
       <div className="m3-card" style={{ gap: 10 }}>
-        {/* Tighter 2-row toolbar */}
-        <div className="m3-card-head" style={{ flexWrap: "wrap", gap: 8 }}>
-          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+        {/* Compact 2-row toolbar */}
+        <div className="m3-card-head" style={{ flexWrap: "nowrap", gap: 8, alignItems: "center" }}>
+          <div className="m3-chips" style={{ flexWrap: "nowrap", minWidth: 0 }}>
             <button
               className={`m3-swatch ${view === "active" ? "active" : ""}`}
+              style={{ whiteSpace: "nowrap" }}
               onClick={() => setView("active")}
             >
               Active ({comms?.notifications.length ?? 0})
             </button>
             <button
               className={`m3-swatch ${view === "history" ? "active" : ""}`}
+              style={{ whiteSpace: "nowrap" }}
               onClick={() => setView("history")}
             >
               History ({comms?.history.length ?? 0})
             </button>
-            <span className="m3-assist-chip">Mode: {activeStyleMeta.label}</span>
+            <span className="m3-mini-tag accent" style={{ whiteSpace: "nowrap" }}>{activeStyleMeta.label}</span>
           </div>
 
-          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+          <div className="m3-chips" style={{ flexWrap: "nowrap", flexShrink: 0 }}>
             <button
               className="m3-btn tonal"
+              style={{ padding: "6px 12px", fontSize: 12 }}
               onClick={() => {
                 invoke("send_test_notification", { style: activeStyle });
                 notify("info", `Sent live ${activeStyleMeta.label} test alert`);
               }}
             >
-              <Bell size={14} /> Test Toast
+              <Bell size={13} /> Test
             </button>
-            <button className="m3-btn outlined" onClick={() => setDrawerOpen(true)}>
-              <SlidersHorizontal size={14} /> Rules &amp; Privacy
+            <button className="m3-btn outlined" style={{ padding: "6px 12px", fontSize: 12 }} onClick={() => setDrawerOpen(true)}>
+              <SlidersHorizontal size={13} /> Rules
             </button>
             <button
               className="m3-btn outlined"
+              style={{ padding: "6px 9px" }}
               title="Sync active notifications"
               onClick={() => invoke("sync_notifications_from_phone").then(() => notify("info", "Synced active notifications"))}
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={13} />
             </button>
             {view === "active" ? (
-              <button className="m3-btn danger" onClick={() => invoke("notification_dismiss_all").then(load)}>
-                <Trash2 size={14} /> Clear All
+              <button className="m3-btn danger" style={{ padding: "6px 12px", fontSize: 12 }} onClick={() => invoke("notification_dismiss_all").then(load)}>
+                <Trash2 size={13} /> Clear
               </button>
             ) : (
               <>

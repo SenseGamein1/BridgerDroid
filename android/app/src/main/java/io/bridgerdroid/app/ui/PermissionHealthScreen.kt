@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -46,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -87,6 +89,7 @@ import io.bridgerdroid.app.service.BridgeForegroundService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("BatteryLife")
 @Composable
 fun PermissionHealthScreen(
@@ -385,13 +388,15 @@ fun PermissionHealthScreen(
                                 Slider(
                                     value = relayState.volume,
                                     onValueChange = { service?.audioRelayModule?.setVolume(it) },
-                                    valueRange = 0f..1.5f
+                                    valueRange = 0f..1.5f,
+                                    track = { st -> SliderDefaults.Track(sliderState = st, drawStopIndicator = {}, thumbTrackGapSize = 4.dp) }
                                 )
                                 Text("Latency Buffer: ${relayState.bufferMs} ms", style = MaterialTheme.typography.bodySmall)
                                 Slider(
                                     value = relayState.bufferMs.toFloat(),
                                     onValueChange = { service?.audioRelayModule?.setBufferMs(it.toInt()) },
-                                    valueRange = 40f..300f
+                                    valueRange = 40f..300f,
+                                    track = { st -> SliderDefaults.Track(sliderState = st, drawStopIndicator = {}, thumbTrackGapSize = 4.dp) }
                                 )
                             }
                         }

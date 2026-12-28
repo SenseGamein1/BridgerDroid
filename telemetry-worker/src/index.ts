@@ -37,7 +37,7 @@ interface CachedRelease {
 async function getLatestReleaseCached(env: Env, ctx: ExecutionContext): Promise<CachedRelease> {
   const repo = env.GITHUB_REPO || "SenseGamein1/BridgerDroid";
   const fallback: CachedRelease = {
-    tag_name: "v3.3.1",
+    tag_name: "v3.4.3",
     html_url: `https://github.com/${repo}/releases/latest`,
     body: "",
     exe_url: `https://github.com/${repo}/releases/latest`,

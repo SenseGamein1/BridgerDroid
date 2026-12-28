@@ -6,8 +6,13 @@ const SHARED_CSS = `
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--tx);font-family:"Inter","Segoe UI Variable",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:14.5px;line-height:1.55;-webkit-font-smoothing:antialiased}
 a{color:var(--ac);text-decoration:none}a:hover{text-decoration:underline}
-.wrap{max-width:1100px;margin:0 auto;padding:16px 20px 48px}
-.wrap.chat-wrap{max-width:1140px;padding-bottom:14px}
+header.bb-topbar{position:sticky;top:0;z-index:50;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:0;border-bottom:1px solid var(--bd);border-radius:0;padding:0;margin:0 0 18px}
+.bb-topbar-inner{max-width:1100px;margin:0 auto;padding:0 20px;height:60px;display:flex;align-items:center;justify-content:space-between;gap:14px}
+.bb-ico-btn{width:34px;height:34px;border-radius:8px;border:1px solid var(--bd);background:transparent;color:var(--mu);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:color .14s,background .14s,border-color .14s}
+.bb-ico-btn:hover{color:var(--tx);background:var(--sf2);border-color:var(--bd2)}
+.wrap{max-width:1100px;margin:0 auto;padding:0 20px 48px}
+.wrap.chat-wrap{max-width:1140px;padding:0 20px 14px}
+html,body{max-width:100%;overflow-x:hidden}
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 14px;background:var(--bg);border:1px solid var(--bd);border-radius:12px;margin-bottom:16px}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15.5px;letter-spacing:-.02em;color:var(--tx);text-decoration:none}
 .brand small{font-size:11px;font-weight:600;color:var(--mu);background:var(--sf2);border:1px solid var(--bd);padding:2px 8px;border-radius:6px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
@@ -132,16 +137,17 @@ function pageShell(
     active === "chat"
       ? ""
       : `<footer><span>BridgerDroid · Built by Shreyansh Mishra · MIT Open Source</span><span><a href="https://github.com/SenseGamein1/BridgerDroid" target="_blank" rel="noopener noreferrer">GitHub</a> · <a href="https://github.com/SenseGamein1/BridgerDroid/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy</a> · <a href="https://github.com/SenseGamein1/BridgerDroid/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a> · <a href="/admin">Admin</a></span></footer>`;
-  return `<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} — ${escapeHtml(siteName)}</title><meta name="theme-color" content="#0A0C12"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" type="image/svg+xml" href="${FAVICON_DATA_URI}"><style>${SHARED_CSS}</style></head><body><div class="${wrapClass}">
-<header>
+  return `<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} — ${escapeHtml(siteName)}</title><meta name="theme-color" content="#09090B"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" type="image/svg+xml" href="${FAVICON_DATA_URI}"><style>${SHARED_CSS}</style></head><body>
+<header class="bb-topbar"><div class="bb-topbar-inner">
   <a class="brand" href="/">${LOGO_SVG}<span>${escapeHtml(siteName)}</span><small>Official Hub</small></a>
   <nav>
     ${navItem("/", "home", "Home")}
     ${navItem("/chat", "chat", "Chat")}
-    ${navItem("/feedback", "feedback", "Feedback & Roadmap")}
-    <button class="chip" id="themeBtn" type="button" title="Toggle Dark/Light">Theme</button>
+    ${navItem("/feedback", "feedback", "Feedback")}
+    <button class="bb-ico-btn" id="themeBtn" type="button" aria-label="Toggle light/dark theme" title="Toggle light/dark theme"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
   </nav>
-</header>
+</div></header>
+<div class="${wrapClass}">
 ${bodyHtml}
 ${footerHtml}
 </div>
@@ -216,8 +222,8 @@ export function renderHomePage(
     :root{--bg:#09090B;--bg-elev:#111114;--bg-subtle:#18181B;--bg-hover:#202024;--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.16);--text:#FAFAFA;--text-2:#A1A1AA;--text-3:#71717A;--cta-bg:#FAFAFA;--cta-fg:#09090B;--cta-hover:#E4E4E7;--accent:#818CF8;--accent-soft:rgba(129,140,248,.12);--green:#34D399;--green-soft:rgba(52,211,153,.12);--danger:#F87171;--grid-line:rgba(255,255,255,.035);--mono:"JetBrains Mono","Cascadia Code",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:"Inter","Segoe UI Variable",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
     [data-theme="light"]{--bg:#FFFFFF;--bg-elev:#FAFAFA;--bg-subtle:#F4F4F5;--bg-hover:#E4E4E7;--border:rgba(9,9,11,.09);--border-strong:rgba(9,9,11,.18);--text:#09090B;--text-2:#52525B;--text-3:#71717A;--cta-bg:#09090B;--cta-fg:#FAFAFA;--cta-hover:#27272A;--accent:#4F46E5;--accent-soft:rgba(79,70,229,.09);--green:#059669;--green-soft:rgba(5,150,105,.1);--danger:#DC2626;--grid-line:rgba(9,9,11,.04)}
     *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-    html{scroll-behavior:smooth}
-    body{font-family:var(--sans);background:var(--bg);color:var(--text);line-height:1.55;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:hidden}
+    html{scroll-behavior:smooth;max-width:100%;overflow-x:hidden}
+    body{font-family:var(--sans);background:var(--bg);color:var(--text);line-height:1.55;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:hidden;max-width:100%}
     .bg-grid{position:absolute;inset:0 0 auto 0;height:540px;pointer-events:none;z-index:0;background-image:linear-gradient(to right,var(--grid-line) 1px,transparent 1px),linear-gradient(to bottom,var(--grid-line) 1px,transparent 1px);background-size:48px 48px;-webkit-mask-image:radial-gradient(ellipse 75% 75% at 50% 0%,#000 10%,transparent 80%);mask-image:radial-gradient(ellipse 75% 75% at 50% 0%,#000 10%,transparent 80%)}
     .container{width:100%;max-width:1100px;margin:0 auto;padding:0 24px;position:relative;z-index:1}
     .topbar{position:sticky;top:0;z-index:50;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--border)}
@@ -254,8 +260,9 @@ export function renderHomePage(
     .tab-btn.active{color:var(--text);background:var(--bg-elev);border-color:var(--border-strong)}
     .window-frame{background:var(--bg-elev);border:1px solid var(--border-strong);border-radius:16px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.45)}
     [data-theme="light"] .window-frame{box-shadow:0 20px 50px rgba(9,9,11,.08)}
-    .window-bar{height:38px;padding:0 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;font-family:var(--mono);font-size:.74rem;color:var(--text-3);background:var(--bg-subtle)}
-    .win-dots{display:flex;gap:6px}.win-dots span{width:9px;height:9px;border-radius:50%;background:var(--border-strong)}
+    .window-bar{height:38px;padding:0 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;font-family:var(--mono);font-size:.74rem;color:var(--text-3);background:var(--bg-subtle)}
+    #shotLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;text-align:center}
+    .win-dots{display:flex;gap:6px;flex-shrink:0}.win-dots span{width:9px;height:9px;border-radius:50%;background:var(--border-strong)}
     .window-stage{background:#0B0B0D;display:flex;align-items:center;justify-content:center;min-height:380px;max-height:580px;overflow:hidden;padding:14px}
     .window-stage img{max-width:100%;max-height:548px;width:auto;height:auto;border-radius:10px;display:block;object-fit:contain}
     .metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--border);border-bottom:1px solid var(--border);margin-bottom:72px}
@@ -292,7 +299,7 @@ export function renderHomePage(
     .fader-lvl{width:100%;background:var(--accent);opacity:.85}.ch span{font-family:var(--mono);font-size:.7rem;color:var(--text-2)}
     .spec-tags{display:flex;flex-wrap:wrap;gap:7px}
     .spec-tag{font-family:var(--mono);font-size:.74rem;color:var(--text-2);padding:4px 10px;border-radius:6px;background:var(--bg-subtle);border:1px solid var(--border)}
-    .table-wrap{border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--bg-elev);margin-bottom:80px}
+    .table-wrap{border:1px solid var(--border);border-radius:14px;overflow-x:auto;-webkit-overflow-scrolling:touch;background:var(--bg-elev);margin-bottom:80px}
     table{width:100%;border-collapse:collapse;font-size:.88rem}
     th,td{text-align:left;padding:14px 20px;border-bottom:1px solid var(--border)}tr:last-child td{border-bottom:none}
     th{font-family:var(--mono);font-size:.74rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3);background:var(--bg-subtle)}
@@ -303,7 +310,7 @@ export function renderHomePage(
     footer{border-top:1px solid var(--border);padding:28px 0 44px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;font-size:.82rem;color:var(--text-3)}
     .foot-links{display:flex;gap:18px;flex-wrap:wrap}.foot-links a{color:var(--text-2);text-decoration:none}.foot-links a:hover{color:var(--text)}
     @media(max-width:860px){.nav-center{display:none}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric:nth-child(2){border-right:none}.metric:nth-child(1),.metric:nth-child(2){border-bottom:1px solid var(--border)}.span-7,.span-5,.span-6{grid-column:span 12}.hub-grid{grid-template-columns:1fr}}
-    @media(max-width:560px){.hero{padding:48px 0 28px}.window-stage{min-height:240px}.kbd-desc{margin-left:0;width:100%}}
+    @media(max-width:560px){.topbar-inner{padding:0 14px;gap:8px}.brand-ver{display:none}.container{padding:0 16px}.hero{padding:44px 0 28px}.hero h1{font-size:2.05rem;max-width:14ch}.release-badge{max-width:100%;font-size:.74rem;line-height:1.35;padding:6px 11px}.release-badge span{white-space:normal;text-align:left}.hero-ctas .btn-primary,.hero-ctas .btn-secondary{width:100%;justify-content:center}.window-bar>span:last-child{display:none}.window-stage{min-height:220px;padding:8px}.kbd-desc{margin-left:0;width:100%}.metric{padding:18px 14px}.metric-val{font-size:1.35rem}table{min-width:500px}}
   </style>
 </head>
 <body>
@@ -766,7 +773,7 @@ export function renderFeedbackPage(siteName: string, nonce = ""): string {
     <label>Optional Reply Contact (Reddit / GitHub / email)</label>
     <input id="fbContact" maxlength="200" placeholder="Optional — kept strictly private">
     <label><span>Redacted Crash Log / Self-Test Report (optional)</span><span class="num mu" id="logCount">0 / 20000</span></label>
-    <textarea id="fbCrash" maxlength="20000" style="min-height:120px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px" placeholder="From Android More -> Copy Report or Desktop Health -> Copy Redacted Report"></textarea>
+    <textarea id="fbCrash" maxlength="20000" style="min-height:120px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px" placeholder="From Android More → Copy Report or Desktop Health → Copy Redacted Report"></textarea>
     <div class="chips" style="margin-top:14px;justify-content:flex-end">
       <button class="btn" id="fbSend" type="button">Submit Report</button>
     </div>

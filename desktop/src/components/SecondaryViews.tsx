@@ -726,10 +726,11 @@ export function FilesShareDropView({
           </h2>
           <div className="m3-field">
             <label>Received Files Directory</label>
-            <div style={{ display: "flex", gap: 8 }}>
-              <input value={downloadDir} readOnly />
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <input value={downloadDir} title={downloadDir} readOnly style={{ flex: 1, minWidth: 0, textOverflow: "ellipsis" }} />
               <button
                 className="m3-btn outlined"
+                style={{ flexShrink: 0 }}
                 onClick={() =>
                   invoke<string | null>("pick_download_folder").then((dir) => {
                     if (dir) onChangeDownloadDir(dir);
@@ -738,7 +739,7 @@ export function FilesShareDropView({
               >
                 Browse
               </button>
-              <button className="m3-btn text" onClick={() => invoke("open_local_path", { path: downloadDir })}>
+              <button className="m3-btn outlined" style={{ flexShrink: 0 }} onClick={() => invoke("open_local_path", { path: downloadDir })}>
                 Open
               </button>
             </div>
@@ -1067,15 +1068,22 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
             </div>
           )}
           <div className="m3-chips" style={{ flexWrap: "wrap" }}>
-            {(dock?.pages ?? []).map((p, idx) => (
-              <button
-                key={p.id}
-                className={`m3-swatch ${idx === activePageIdx ? "active" : ""}`}
-                onClick={() => setActivePageIdx(idx)}
-              >
-                {p.name}
-              </button>
-            ))}
+            {(dock?.pages ?? []).map((p, idx) => {
+              const short = p.name
+                .replace(/^Windows\s+/i, "")
+                .replace(/\s*&\s*(Audio|Productivity|Calls|Creator)$/i, "")
+                .replace(/^Developer$/i, "Dev");
+              return (
+                <button
+                  key={p.id}
+                  className={`m3-swatch ${idx === activePageIdx ? "active" : ""}`}
+                  title={p.name}
+                  onClick={() => setActivePageIdx(idx)}
+                >
+                  {short}
+                </button>
+              );
+            })}
           </div>
           {page && (
             <div className="m3-dock-grid">
