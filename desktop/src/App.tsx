@@ -1158,7 +1158,13 @@ export default function App() {
               </>
             )}
 
-            {tab === "gallery" && <GalleryView notify={notify} />}
+            {tab === "gallery" && (
+              <GalleryView
+                notify={notify}
+                askSavePath={dash?.settings.gallery_ask_save_path ?? false}
+                onToggleAskSavePath={(v) => saveSettings({ gallery_ask_save_path: v })}
+              />
+            )}
             {tab === "files" && (
               <FilesShareDropView
                 notify={notify}
@@ -1447,6 +1453,7 @@ export default function App() {
                       ["game_mode_auto", "Auto Game Mode (pause toasts in fullscreen)"],
                       ["auto_privacy_shield", "Auto-Privacy Shield (OBS / Zoom / Teams)"],
                       ["convert_heic_webp", "Auto-convert Gallery WebP → PNG on save"],
+                      ["gallery_ask_save_path", "Ask where to save before downloading photos"],
                       ["wireless_headset_echo_guard", "Wireless Headset echo guard (RNNoise + gain cap)"],
                       ["reverse_screenshot_enabled", "Reverse PC Screenshot hotkey (Ctrl+Alt+S)"],
                       ["paste_stack_enabled", "Paste Stack hotkey (Ctrl+Alt+V)"],

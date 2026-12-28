@@ -655,7 +655,11 @@ fn trigger_termux_command(
 }
 
 #[tauri::command]
-fn save_gallery_original(state: State<'_, AppState>, media_id: String) -> Result<String, String> {
+fn save_gallery_original(
+    state: State<'_, AppState>,
+    media_id: String,
+    ask_path: Option<bool>,
+) -> Result<String, String> {
     let Some(src) = state.gallery.staged_path(&media_id) else {
         state.gallery.request_action(media_id, "fetch_full")?;
         return Err("Fetching 100% uncompressed original from phone — try saving again in a moment.".to_string());
@@ -665,36 +669,78 @@ fn save_gallery_original(state: State<'_, AppState>, media_id: String) -> Result
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| format!("{media_id}.bin"));
-    let convert = state
+    let (convert, ask_default) = state
         .settings
         .lock()
-        .map(|s| s.convert_heic_webp)
-        .unwrap_or(false);
+        .map(|s| (s.convert_heic_webp, s.gallery_ask_save_path))
+        .unwrap_or((false, false));
     let ext = src_pb
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    if convert && ext == "webp" {
-        let png_name = src_pb
+    let convert_webp = convert && ext == "webp";
+    let suggested_name = if convert_webp {
+        src_pb
             .file_stem()
             .map(|s| format!("{}.png", s.to_string_lossy()))
-            .unwrap_or_else(|| format!("{media_id}.png"));
-        let dst = state.transfer.download_dir().join(&png_name);
-        if let Some(parent) = dst.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let img = image::open(&src_pb).map_err(|e| format!("decode webp: {e}"))?;
-        img.save(&dst).map_err(|e| format!("save png: {e}"))?;
-        state.diag.info("Gallery", format!("Converted WebP -> PNG: {}", dst.display()));
-        return Ok(dst.to_string_lossy().to_string());
-    }
-    let dst = state.transfer.download_dir().join(&fname);
+            .unwrap_or_else(|| format!("{media_id}.png"))
+    } else {
+        fname
+    };
+
+    let dst = if ask_path.unwrap_or(ask_default) {
+        let save_ext = if convert_webp {
+            "png"
+        } else if ext.is_empty() {
+            "*"
+        } else {
+            ext.as_str()
+        };
+        let label = if convert_webp {
+            "PNG Image"
+        } else {
+            "Original Media File"
+        };
+        let Some(chosen) = state.platform.save_file_dialog(&suggested_name, label, save_ext) else {
+            return Ok(String::new());
+        };
+        std::path::PathBuf::from(chosen)
+    } else {
+        state.transfer.download_dir().join(&suggested_name)
+    };
+
     if let Some(parent) = dst.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::copy(&src_pb, &dst).map_err(|e| format!("copy original: {e}"))?;
-    state.diag.info("Gallery", format!("Saved uncompressed original -> {}", dst.display()));
+    if convert_webp {
+        let img = image::open(&src_pb).map_err(|e| format!("decode webp: {e}"))?;
+        img.save(&dst).map_err(|e| format!("save png: {e}"))?;
+        state.diag.info("Gallery", format!("Converted WebP -> PNG: {}", dst.display()));
+    } else {
+        std::fs::copy(&src_pb, &dst).map_err(|e| format!("copy original: {e}"))?;
+        state.diag.info("Gallery", format!("Saved uncompressed original -> {}", dst.display()));
+    }
     Ok(dst.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn gallery_prefetch_full(state: State<'_, AppState>, media_id: String) -> bool {
+    if state.gallery.staged_path(&media_id).is_some() {
+        return true;
+    }
+    let _ = state.gallery.request_action(media_id, "fetch_full");
+    false
+}
+
+#[tauri::command]
+fn gallery_start_native_drag(state: State<'_, AppState>, media_id: String) -> Result<String, String> {
+    if let Some(path) = state.gallery.staged_path(&media_id) {
+        state.platform.start_native_file_drag(&path)?;
+        state.diag.info("Gallery", format!("Started native full-res drag -> {path}"));
+        return Ok(path);
+    }
+    state.gallery.request_action(media_id, "fetch_full")?;
+    Err("Fetching 100% uncompressed original — drag again in a moment.".to_string())
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize, Default)]
@@ -2318,6 +2364,8 @@ pub fn run() {
             import_deck_file,
             trigger_termux_command,
             save_gallery_original,
+            gallery_prefetch_full,
+            gallery_start_native_drag,
             get_scratchpad,
             save_scratchpad,
             set_device_friendly_name,

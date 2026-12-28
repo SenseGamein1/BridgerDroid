@@ -23,7 +23,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { KeycapRow } from "./M3Controls";
+import { KeycapRow, M3ToggleChip } from "./M3Controls";
 import type {
   DockConfig,
   GalleryItemDto,
@@ -83,7 +83,15 @@ function monthLabel(sec: number): string {
   return d.toLocaleString(undefined, { month: "short", year: "numeric" });
 }
 
-export function GalleryView({ notify }: { notify: NotifyFn }) {
+export function GalleryView({
+  notify,
+  askSavePath,
+  onToggleAskSavePath,
+}: {
+  notify: NotifyFn;
+  askSavePath: boolean;
+  onToggleAskSavePath: (next: boolean) => void;
+}) {
   const [snap, setSnap] = useState<GallerySnapshotDto | null>(null);
   const [activeBucket, setActiveBucket] = useState("");
   const [chip, setChip] = useState<"all" | "screenshots" | "camera" | "videos" | "whatsapp">("all");
@@ -244,7 +252,17 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
               <img
                 src={snap.latest_screenshot.preview_data_url}
                 alt="Latest screenshot"
-                style={{ width: 58, height: 58, borderRadius: 12, objectFit: "cover" }}
+                draggable
+                title="Drag straight to any Windows folder (100% original quality)"
+                onPointerDown={() => {
+                  invoke("gallery_prefetch_full", { mediaId: snap.latest_screenshot!.item.media_id }).catch(() => {});
+                }}
+                onDragStart={(e) => {
+                  e.preventDefault();
+                  invoke("gallery_start_native_drag", { mediaId: snap.latest_screenshot!.item.media_id })
+                    .catch((err) => notify("warn", String(err)));
+                }}
+                style={{ width: 58, height: 58, borderRadius: 12, objectFit: "cover", cursor: "grab" }}
               />
             )}
             <div>
@@ -263,6 +281,11 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
             >
               <Copy size={13} /> Copy
             </button>
+            <M3ToggleChip
+              checked={askSavePath}
+              onChange={onToggleAskSavePath}
+              label="Ask Path on Save"
+            />
             <button
               className="m3-btn tonal"
               onClick={() =>
@@ -292,6 +315,11 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
             <span className="m3-muted m3-num" style={{ fontSize: 12 }}>
               Cache {((snap?.cache_size_bytes ?? 0) / (1024 * 1024)).toFixed(1)} MB
             </span>
+            <M3ToggleChip
+              checked={askSavePath}
+              onChange={onToggleAskSavePath}
+              label="Ask Path on Save"
+            />
             <button
               className="m3-btn tonal"
               onClick={() => {
@@ -392,6 +420,16 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
                         flexBasis: `${Math.round(158 * ratio)}px`,
                         outline: focused && !checked ? "2px solid color-mix(in srgb, var(--md-primary) 55%, transparent)" : undefined,
                       }}
+                      draggable
+                      title="Click to open · Drag straight into any Windows folder (100% original quality)"
+                      onPointerDown={() => {
+                        invoke("gallery_prefetch_full", { mediaId: item.media_id }).catch(() => {});
+                      }}
+                      onDragStart={(e) => {
+                        e.preventDefault();
+                        invoke("gallery_start_native_drag", { mediaId: item.media_id })
+                          .catch((err) => notify("warn", String(err)));
+                      }}
                       onClick={(e) => {
                         setFocusIdx(idx);
                         handleTileClick(item, idx, e.shiftKey);
@@ -434,8 +472,8 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
                           title="Save full-res original"
                           onClick={(e) => {
                             e.stopPropagation();
-                            invoke<string>("save_gallery_original", { mediaId: item.media_id })
-                              .then((p) => notify("info", `Saved -> ${p}`))
+                            invoke<string>("save_gallery_original", { mediaId: item.media_id, askPath: askSavePath })
+                              .then((p) => { if (p) notify("info", `Saved -> ${p}`); })
                               .catch((err) => notify("warn", String(err)));
                           }}
                         >
@@ -493,7 +531,7 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
               let ok = 0;
               for (const id of multiIds) {
                 try {
-                  await invoke("save_gallery_original", { mediaId: id });
+                  await invoke("save_gallery_original", { mediaId: id, askPath: false });
                   ok += 1;
                 } catch {
                   // fetch queued
@@ -519,7 +557,21 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
               <button className="m3-btn text" onClick={() => setSelected(null)}>Close</button>
             </div>
             {selected.thumb_data_url && (
-              <img src={selected.thumb_data_url} alt={selected.filename} style={{ maxHeight: "54vh", objectFit: "contain", borderRadius: 14 }} />
+              <img
+                src={selected.thumb_data_url}
+                alt={selected.filename}
+                draggable
+                title="Drag straight into any Windows folder or app (100% original quality)"
+                onPointerDown={() => {
+                  invoke("gallery_prefetch_full", { mediaId: selected.media_id }).catch(() => {});
+                }}
+                onDragStart={(e) => {
+                  e.preventDefault();
+                  invoke("gallery_start_native_drag", { mediaId: selected.media_id })
+                    .catch((err) => notify("warn", String(err)));
+                }}
+                style={{ maxHeight: "54vh", objectFit: "contain", borderRadius: 14, cursor: "grab" }}
+              />
             )}
             <div className="m3-muted m3-num">
               {selected.bucket_name} · {selected.width}×{selected.height} · {(selected.size_bytes / 1024).toFixed(1)} KB
@@ -539,12 +591,12 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
               <button
                 className="m3-btn tonal"
                 onClick={() =>
-                  invoke<string>("save_gallery_original", { mediaId: selected.media_id })
-                    .then((p) => notify("info", `Saved -> ${p}`))
+                  invoke<string>("save_gallery_original", { mediaId: selected.media_id, askPath: askSavePath })
+                    .then((p) => { if (p) notify("info", `Saved -> ${p}`); })
                     .catch((e) => notify("warn", String(e)))
                 }
               >
-                <Download size={14} /> Save to PC
+                <Download size={14} /> {askSavePath ? "Save As…" : "Save to PC"}
               </button>
               <button
                 className="m3-btn outlined"

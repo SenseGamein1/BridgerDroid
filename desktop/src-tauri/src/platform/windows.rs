@@ -407,10 +407,24 @@ impl PlatformBackend for WindowsBackend {
     }
 
     fn drag_file_out(&self, local_path: &str) -> Result<(), String> {
-        // Spawn native STA thread for Win32 OLE DoDragDrop with CF_HDROP
+        // Stage uncompressed file path as Win32 CF_HDROP on clipboard
         let path_owned = local_path.to_string();
         std::thread::spawn(move || {
             let _ = perform_ole_drag_file(&path_owned);
+        });
+        Ok(())
+    }
+
+    fn start_native_file_drag(&self, local_path: &str) -> Result<(), String> {
+        // TRUE native Windows Explorer/Shell OLE DoDragDrop (CF_HDROP + IShellItem)
+        // so dragging straight from BridgerDroid Gallery into Explorer/Desktop/Discord
+        // drops the EXACT 100% uncompressed original file!
+        let path_owned = local_path.to_string();
+        std::thread::spawn(move || {
+            if let Err(err) = perform_shell_drag_drop(&path_owned) {
+                tracing::warn!("SHDoDragDrop failed ({err}); falling back to CF_HDROP clipboard");
+                let _ = perform_ole_drag_file(&path_owned);
+            }
         });
         Ok(())
     }
@@ -2520,4 +2534,35 @@ fn perform_ole_drag_file(local_path: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn perform_shell_drag_drop(local_path: &str) -> Result<(), String> {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::IDataObject;
+    use windows::Win32::System::Ole::{
+        OleInitialize, OleUninitialize, DROPEFFECT_COPY, DROPEFFECT_LINK,
+    };
+    use windows::Win32::UI::Shell::{
+        BHID_DataObject, IShellItem, SHCreateItemFromParsingName, SHDoDragDrop,
+    };
+
+    unsafe {
+        let init_hr = OleInitialize(None);
+        let res = (|| -> Result<(), String> {
+            let wide = HSTRING::from(local_path);
+            let item: IShellItem = SHCreateItemFromParsingName(&wide, None)
+                .map_err(|e| format!("SHCreateItemFromParsingName: {e}"))?;
+            let data_obj: IDataObject = item
+                .BindToHandler(None, &BHID_DataObject)
+                .map_err(|e| format!("BindToHandler BHID_DataObject: {e}"))?;
+            let allowed = DROPEFFECT_COPY | DROPEFFECT_LINK;
+            SHDoDragDrop(None, &data_obj, None, allowed)
+                .map_err(|e| format!("SHDoDragDrop: {e}"))?;
+            Ok(())
+        })();
+        if init_hr.is_ok() {
+            OleUninitialize();
+        }
+        res
+    }
 }

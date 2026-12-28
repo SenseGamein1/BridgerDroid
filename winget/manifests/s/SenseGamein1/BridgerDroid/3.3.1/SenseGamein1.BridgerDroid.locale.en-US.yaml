@@ -1,0 +1,23 @@
+PackageIdentifier: SenseGamein1.BridgerDroid
+PackageVersion: 3.3.1
+PackageLocale: en-US
+Publisher: Shreyansh Mishra
+PublisherUrl: https://github.com/SenseGamein1
+PublisherSupportUrl: https://github.com/SenseGamein1/BridgerDroid/issues
+Author: Shreyansh Mishra
+PackageName: BridgerDroid
+PackageUrl: https://github.com/SenseGamein1/BridgerDroid
+License: MIT
+LicenseUrl: https://github.com/SenseGamein1/BridgerDroid/blob/main/LICENSE
+ShortDescription: Zero-bloat Windows 11 <-> Android continuity & control suite (Tauri + Rust + Jetpack Compose).
+Description: BridgerDroid v3.3.1 patch adds native Win32 Shell OLE SHDoDragDrop full-resolution uncompressed Gallery drag-and-drop (into Explorer, Desktop, Discord, WhatsApp Web) and an Ask Path on Save toggle (Windows Save As dialog) in Gallery and Settings.
+Tags:
+  - android
+  - phone-link
+  - windows11
+  - continuity
+  - gallery
+  - clipboard
+ReleaseNotesUrl: https://github.com/SenseGamein1/BridgerDroid/releases/tag/v3.3.1
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

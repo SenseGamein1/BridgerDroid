@@ -101,8 +101,11 @@ pub trait PlatformBackend: Send + Sync {
     fn try_acquire_single_instance(&self, on_wake: Box<dyn Fn() + Send + Sync>) -> bool;
     fn start_global_otp_hotkey(&self, on_hotkey: Box<dyn Fn() + Send + Sync>);
 
-    // Phase 3: Native OLE Drag-and-Drop
+    // Phase 3: Native OLE Drag-and-Drop & CF_HDROP Clipboard Copy
     fn drag_file_out(&self, local_path: &str) -> Result<(), String>;
+    fn start_native_file_drag(&self, local_path: &str) -> Result<(), String> {
+        self.drag_file_out(local_path)
+    }
 
     // Phase 4: Notifications, SMTC Media, Telemetry, Power
     fn show_native_toast(&self, title: &str, body: &str);

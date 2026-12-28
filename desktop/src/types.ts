@@ -101,6 +101,7 @@ export interface AppSettings {
   auto_update_check: boolean;
   termux_hooks_enabled: boolean;
   convert_heic_webp: boolean;
+  gallery_ask_save_path: boolean;
   wireless_headset_echo_guard: boolean;
   desk_stand_auto_launch: boolean;
   device_friendly_names: Record<string, string>;
