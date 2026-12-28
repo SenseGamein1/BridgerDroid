@@ -254,8 +254,7 @@ impl NotificationsModule {
     ) -> Arc<Self> {
         let media_dir = app_data_dir().join("notif_icons");
         let _ = fs::create_dir_all(&media_dir);
-        let prefs: NotificationPrefs = fs::read_to_string(prefs_path())
-            .ok()
+        let prefs: NotificationPrefs = crate::core::config::read_string_with_bak(&prefs_path())
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
         let blocked_set: HashSet<String> = prefs.blocked_packages.iter().cloned().collect();
@@ -416,7 +415,7 @@ impl NotificationsModule {
         let priority_set: HashSet<String> = prefs.priority_packages.iter().cloned().collect();
         let dnd = prefs.dnd_enabled;
         if let Ok(json) = serde_json::to_string_pretty(&prefs) {
-            let _ = fs::write(prefs_path(), json);
+            let _ = crate::core::config::atomic_write_string(&prefs_path(), &json);
         }
         {
             let mut g = self.inner.lock().expect("notif lock");

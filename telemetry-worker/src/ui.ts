@@ -111,7 +111,11 @@ footer{margin-top:26px;padding-top:14px;border-top:1px solid var(--bd);font-size
 }
 `;
 
-const LOGO_SVG = `<svg width="28" height="28" viewBox="0 0 100 100" fill="none"><rect width="100" height="100" rx="24" fill="#121420"/><path d="M 21 76 A 29 32 0 0 1 79 76" stroke="#727CF5" stroke-width="13" stroke-linecap="round"/><path d="M 21 48 A 21 21 0 1 1 36 67" stroke="#121420" stroke-width="20" stroke-linecap="round"/><path d="M 21 48 A 21 21 0 1 1 36 67" stroke="#FFFFFF" stroke-width="13" stroke-linecap="round"/></svg>`;
+const FAVICON_DATA_URI = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none'%3E%3Crect width='100' height='100' rx='24' fill='%23111322'/%3E%3Cpath d='M 21 76 A 29 32 0 0 1 79 76' stroke='%23818CF8' stroke-width='13' stroke-linecap='round'/%3E%3Cpath d='M 21 48 A 21 21 0 1 1 36 67' stroke='%23111322' stroke-width='20' stroke-linecap='round'/%3E%3Cpath d='M 21 48 A 21 21 0 1 1 36 67' stroke='%23FFFFFF' stroke-width='13' stroke-linecap='round'/%3E%3C/svg%3E`;
+
+export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none"><rect width="100" height="100" rx="24" fill="#111322"/><path d="M 21 76 A 29 32 0 0 1 79 76" stroke="#818CF8" stroke-width="13" stroke-linecap="round"/><path d="M 21 48 A 21 21 0 1 1 36 67" stroke="#111322" stroke-width="20" stroke-linecap="round"/><path d="M 21 48 A 21 21 0 1 1 36 67" stroke="#FFFFFF" stroke-width="13" stroke-linecap="round"/></svg>`;
+
+const LOGO_SVG = `<img src="/favicon.svg" width="28" height="28" alt="BridgerDroid logo" style="display:block;border-radius:8px"/>`;
 
 function pageShell(
   active: string,
@@ -128,10 +132,10 @@ function pageShell(
   const footerHtml =
     active === "chat"
       ? ""
-      : `<footer><span>BridgerDroid — zero-bloat Windows 11 ↔ Android continuity</span><span><a href="https://github.com/SenseGamein1/BridgerDroid" target="_blank" rel="noopener noreferrer">GitHub</a> · <a href="https://github.com/SenseGamein1/BridgerDroid/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy</a> · <a href="/admin">Owner</a></span></footer>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} — ${escapeHtml(siteName)}</title><style>${SHARED_CSS}</style></head><body><div class="${wrapClass}">
+      : `<footer><span>BridgerDroid · Built by Shreyansh Mishra · MIT Open Source</span><span><a href="https://github.com/SenseGamein1/BridgerDroid" target="_blank" rel="noopener noreferrer">GitHub</a> · <a href="https://github.com/SenseGamein1/BridgerDroid/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy</a> · <a href="https://github.com/SenseGamein1/BridgerDroid/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a> · <a href="/admin">Admin</a></span></footer>`;
+  return `<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} — ${escapeHtml(siteName)}</title><meta name="theme-color" content="#0A0C12"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" type="image/svg+xml" href="${FAVICON_DATA_URI}"><style>${SHARED_CSS}</style></head><body><div class="${wrapClass}">
 <header>
-  <a class="brand" href="/">${LOGO_SVG}<span>${escapeHtml(siteName)}</span><small>BridgerDroid Hub</small></a>
+  <a class="brand" href="/">${LOGO_SVG}<span>${escapeHtml(siteName)}</span><small>Official Hub</small></a>
   <nav>
     ${navItem("/", "home", "Home")}
     ${navItem("/chat", "chat", "Chat")}
@@ -144,12 +148,12 @@ ${footerHtml}
 </div>
 <script${nonceAttr}>
 (function(){
-  const saved = localStorage.getItem('bb_theme') || 'dark';
+  const saved = localStorage.getItem('bridgerbase_theme') || localStorage.getItem('bb_theme') || 'dark';
   document.documentElement.setAttribute('data-theme', saved);
   document.getElementById('themeBtn')?.addEventListener('click', ()=>{
     const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', next);
-    localStorage.setItem('bb_theme', next);
+    localStorage.setItem('bridgerbase_theme', next);
   });
   const day = new Date().toISOString().slice(0,10);
   const k = 'bb_v_' + ${JSON.stringify(active)};
@@ -177,58 +181,187 @@ ${scriptJs}
 </script></body></html>`;
 }
 
-export function renderHomePage(siteName: string, latestVer: string, exeUrl: string, apkUrl: string, repo: string, nonce = ""): string {
-  const body = `
-<div class="card hero">
-  <div class="chips">
-    <span class="pill ok"><span class="dot"></span>Latest · v${escapeHtml(latestVer)}</span>
-    <span class="pill ac">MIT Open Source · Local-First</span>
-    <span class="pill">Zero IP Tracking</span>
+export function renderHomePage(
+  siteName: string,
+  latestVer: string,
+  exeUrl: string,
+  apkUrl: string,
+  repo: string,
+  nonce = "",
+  totalDownloads = 0,
+  stars = 0,
+  origin = "https://bridgerbase.sensegamein.workers.dev"
+): string {
+  const ver = escapeHtml(`v${latestVer}`);
+  const safeExe = escapeHtml(exeUrl);
+  const safeApk = escapeHtml(apkUrl);
+  const safeRepo = escapeHtml(repo);
+  const safeOrigin = escapeHtml(origin);
+  const safeSite = escapeHtml(siteName);
+  const nonceAttr = nonce ? ` nonce="${escapeHtml(nonce)}"` : "";
+  return `<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BridgerDroid — Zero-Bloat Windows 11 ↔ Android Continuity</title>
+  <meta name="description" content="Open-source, 100% local-first Windows 11 to Android continuity suite. 26.7 MB idle RAM, zero-button clipboard, native Gallery, AMOLED Desk Stand, PC Dock, Virtual Cam &amp; Mic." />
+  <meta name="theme-color" content="#0B0D14" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/svg+xml" href="${FAVICON_DATA_URI}" />
+  <meta property="og:title" content="BridgerDroid — Windows 11 ↔ Android, without the bloat." />
+  <meta property="og:description" content="Open-source ~27 MB RAM replacement for Microsoft Phone Link. USB + Ethernet, zero-button clipboard, native Gallery, AMOLED Desk Stand &amp; ShareDrop." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="${safeOrigin}" />
+  <style${nonceAttr}>
+    :root{--bg:#0A0C12;--surface:#12151F;--surface-2:#171B28;--surface-hover:#1D2233;--border:rgba(255,255,255,.08);--border-strong:rgba(129,140,248,.35);--text:#F3F5FA;--muted:#9AA3B8;--accent:#818CF8;--accent-strong:#6366F1;--accent-soft:rgba(129,140,248,.14);--green:#34D399;--green-soft:rgba(52,211,153,.14);--radius-lg:22px;--radius-md:16px;--radius-pill:999px}
+    [data-theme="light"]{--bg:#F5F7FC;--surface:#FFFFFF;--surface-2:#EEF1F9;--surface-hover:#E6EBF7;--border:rgba(15,23,42,.09);--border-strong:rgba(99,102,241,.38);--text:#0F172A;--muted:#4B5568;--accent:#4F46E5;--accent-strong:#4338CA;--accent-soft:rgba(79,70,229,.1);--green:#059669;--green-soft:rgba(5,150,105,.12)}
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:"Inter","Segoe UI Variable",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.55;-webkit-font-smoothing:antialiased}
+    .wrap{max-width:1080px;margin:0 auto;padding:20px 20px 56px}
+    .nav{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);margin-bottom:24px;position:sticky;top:12px;z-index:40}
+    .brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--text);font-weight:700;font-size:1rem;letter-spacing:-.01em}
+    .brand-tag{font-size:.72rem;font-weight:600;color:var(--muted);background:var(--surface-2);border:1px solid var(--border);padding:3px 9px;border-radius:var(--radius-pill)}
+    .nav-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+    .nav-link,.theme-btn{text-decoration:none;color:var(--muted);font-size:.86rem;font-weight:600;padding:7px 14px;border-radius:var(--radius-pill);border:1px solid transparent;background:transparent;cursor:pointer;transition:background 150ms ease,color 150ms ease,border-color 150ms ease}
+    .nav-link:hover,.theme-btn:hover{background:var(--surface-2);color:var(--text)}
+    .nav-link.active{background:var(--accent-soft);color:var(--accent);border-color:var(--border-strong)}
+    .theme-btn{border-color:var(--border);background:var(--surface-2);color:var(--text)}
+    .hero{position:relative;overflow:hidden;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:40px 36px 36px;margin-bottom:20px}
+    .hero::before{content:"";position:absolute;inset:0 0 auto 0;height:3px;background:linear-gradient(90deg,#6366F1,#818CF8,#34D399)}
+    .pills{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+    .pill{display:inline-flex;align-items:center;gap:6px;font-size:.78rem;font-weight:600;padding:5px 12px;border-radius:var(--radius-pill);border:1px solid var(--border);background:var(--surface-2);color:var(--muted)}
+    .pill.live{background:var(--green-soft);color:var(--green);border-color:rgba(52,211,153,.28)}
+    .pill.accent{background:var(--accent-soft);color:var(--accent);border-color:var(--border-strong)}
+    .dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+    h1{font-size:clamp(2rem,4.4vw,3.1rem);font-weight:800;letter-spacing:-.03em;line-height:1.1;margin-bottom:14px;max-width:18ch}
+    .hero-sub{font-size:1.03rem;color:var(--muted);max-width:64ch;margin-bottom:26px}
+    .cta-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+    .btn{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-weight:600;font-size:.9rem;padding:11px 20px;border-radius:var(--radius-pill);border:1px solid var(--border);background:var(--surface-2);color:var(--text);transition:transform 120ms ease,background 150ms ease,border-color 150ms ease}
+    .btn:hover{background:var(--surface-hover);border-color:var(--border-strong);transform:translateY(-1px)}
+    .btn.primary{background:var(--accent);color:#0B0D14;border-color:transparent;font-weight:700}
+    .btn.primary:hover{background:#939DFB;color:#0B0D14}
+    .btn.secondary{background:var(--accent-soft);color:var(--accent);border-color:var(--border-strong)}
+    .sha-note{margin-top:14px;font-size:.78rem;color:var(--muted)}
+    .sha-note a{color:var(--accent);text-decoration:none}.sha-note a:hover{text-decoration:underline}
+    .kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:20px}
+    .kpi{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:18px 20px}
+    .kpi-label{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:6px}
+    .kpi-val{font-size:1.75rem;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.15}
+    .kpi-val a{color:var(--accent);text-decoration:none;font-size:1.35rem}.kpi-val a:hover{text-decoration:underline}
+    .kpi-sub{font-size:.78rem;color:var(--muted);margin-top:4px}
+    .sec-head{display:flex;align-items:baseline;justify-content:space-between;margin:28px 2px 12px}
+    .sec-head h2{font-size:1.15rem;font-weight:700;letter-spacing:-.015em}
+    .sec-head span{font-size:.82rem;color:var(--muted)}
+    .feat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:20px}
+    .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:20px;transition:border-color 150ms ease}
+    .card:hover{border-color:var(--border-strong)}
+    .icon-box{width:36px;height:36px;border-radius:10px;background:var(--accent-soft);color:var(--accent);display:inline-flex;align-items:center;justify-content:center;margin-bottom:12px}
+    .card h3{font-size:.98rem;font-weight:700;margin-bottom:6px}
+    .card p{font-size:.86rem;color:var(--muted)}
+    .steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:20px}
+    .step-num{display:inline-flex;width:24px;height:24px;border-radius:50%;background:var(--accent-soft);color:var(--accent);font-size:.78rem;font-weight:800;align-items:center;justify-content:center;margin-right:8px}
+    .split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:28px}
+    .split .card{display:flex;flex-direction:column;justify-content:space-between;gap:16px;padding:24px}
+    .footer{border-top:1px solid var(--border);padding-top:18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;font-size:.82rem;color:var(--muted)}
+    .footer-links{display:flex;gap:16px}
+    .footer-links a{color:var(--muted);text-decoration:none;font-weight:500}.footer-links a:hover{color:var(--accent)}
+    @media(max-width:900px){.kpi-grid,.feat-grid,.steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:640px){.hero{padding:26px 20px}.feat-grid,.steps,.split{grid-template-columns:1fr}.brand-tag{display:none}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="nav">
+      <a class="brand" href="/">
+        <img src="/favicon.svg" width="28" height="28" alt="BridgerDroid logo" style="border-radius:8px" />
+        <span>${safeSite}</span>
+        <span class="brand-tag">Official Hub</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a class="nav-link active" href="/">Home</a>
+        <a class="nav-link" href="/chat">Chat</a>
+        <a class="nav-link" href="/feedback">Feedback &amp; Roadmap</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">Theme</button>
+      </nav>
+    </header>
+    <main>
+      <section class="hero">
+        <div class="pills">
+          <span class="pill live"><span class="dot"></span>Latest · ${ver}</span>
+          <span class="pill accent">MIT Open Source · 100% Local</span>
+          <span class="pill">Zero IP Tracking</span>
+        </div>
+        <h1>Windows 11 ↔ Android, without the bloat.</h1>
+        <p class="hero-sub">The fast, local-first open-source successor to Microsoft Phone Link — built in Rust, Tauri v2, and Kotlin Material 3. Download verified builds, share <code>.bdeck</code> presets, or report bugs straight to the creator.</p>
+        <div class="cta-row">
+          <a class="btn primary" href="${safeExe}" rel="noopener noreferrer">Download Windows (.exe)</a>
+          <a class="btn secondary" href="${safeApk}" rel="noopener noreferrer">Download Android (.apk)</a>
+          <a class="btn" href="/chat">Open Community Chat →</a>
+          <a class="btn" href="https://github.com/${safeRepo}/blob/main/obtainium.json" target="_blank" rel="noopener noreferrer">Obtainium</a>
+          <a class="btn" href="https://github.com/${safeRepo}" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+        <p class="sha-note">Windows 11 + Android 8.0–16 · TLS 1.3 pinned pairing · Verify checksums in <a href="https://github.com/${safeRepo}/releases/latest" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt</a></p>
+      </section>
+      <section class="kpi-grid" aria-label="Live project stats">
+        <div class="kpi"><div class="kpi-label">Real Downloads</div><div class="kpi-val" id="statDl">${totalDownloads}</div><div class="kpi-sub">Verified .exe + .apk binaries</div></div>
+        <div class="kpi"><div class="kpi-label">GitHub Stars</div><div class="kpi-val" id="statStars">${stars}</div><div class="kpi-sub">MIT open-source repo</div></div>
+        <div class="kpi"><div class="kpi-label">Idle Tray Footprint</div><div class="kpi-val">26.7 MB</div><div class="kpi-sub">7.9 MB priv · 0 idle WebView2</div></div>
+        <div class="kpi"><div class="kpi-label">Community Hub</div><div class="kpi-val"><a href="/chat">Join Chat →</a></div><div class="kpi-sub">4 live rooms · zero accounts</div></div>
+      </section>
+      <div class="sec-head"><h2>Everything Phone Link forgot — in a fraction of the RAM</h2><span>Modular &amp; lazy-loaded</span></div>
+      <section class="feat-grid">
+        <article class="card"><div class="icon-box" aria-hidden="true">⇄</div><h3>USB (&lt;8 ms) + Ethernet LAN</h3><p>Mutual TLS 1.3 with pinned ECDSA P-256 and 3-lane QoS priority. Works on Ethernet-only PCs with zero Wi-Fi card required.</p></article>
+        <article class="card"><div class="icon-box" aria-hidden="true">⌘</div><h3>Zero-Button Auto Clipboard &amp; OTP</h3><p>Two-way Phone ↔ PC text &amp; image sync, Paste Stack, and local OTP detection with 1-key Ctrl+Shift+V auto-type.</p></article>
+        <article class="card"><div class="icon-box" aria-hidden="true">🛡</div><h3>Ultra-Private Notifications</h3><p>Mirrors all apps (incl. System &amp; Termux) with strict single-alert dedupe, stealth logo-off mode, and OBS/Zoom Auto-Shield.</p></article>
+        <article class="card"><div class="icon-box" aria-hidden="true">◫</div><h3>AMOLED Desk Stand &amp; PC Dock</h3><p>Immersive landscape clock, live CPU/RAM sparklines, physical per-app Windows volume faders, and shareable .bdeck layouts.</p></article>
+        <article class="card"><div class="icon-box" aria-hidden="true">◎</div><h3>Virtual Cam, RNNoise Mic &amp; Mirroring</h3><p>1×–5× zoom Windows Virtual Camera, denoised Phone Mic, 1-tap Wireless Headset Mode, and WebCodecs Screen Mirroring w/ PiP.</p></article>
+        <article class="card"><div class="icon-box" aria-hidden="true">↗</div><h3>Native Gallery &amp; Web ShareDrop</h3><p>Browse 6,000+ MediaStore photos with Windows OCR &amp; drag-out, plus a zero-install QR LAN portal for iPhone, iPad &amp; Mac.</p></article>
+      </section>
+      <div class="sec-head"><h2>Up and running in 30 seconds</h2><span>No cloud account required</span></div>
+      <section class="steps">
+        <div class="card"><h3><span class="step-num">1</span>Install Both Apps</h3><p>Run the Windows installer (auto-sets Private LAN firewall rules) and install the signed Android APK.</p></div>
+        <div class="card"><h3><span class="step-num">2</span>Scan QR or Plug USB</h3><p>Pair in 5 seconds via a 6-digit single-use PIN over your router or plug in USB for instant ADB tunneling.</p></div>
+        <div class="card"><h3><span class="step-num">3</span>Toggle What You Need</h3><p>Enable only the modules you want — disabled features stay completely unloaded from RAM.</p></div>
+      </section>
+      <section class="split">
+        <div class="card"><div><h3>Community Chat Rooms</h3><p>Pick a nickname and jump straight into <strong>#general</strong>, <strong>#help-and-setup</strong>, <strong>#deck-sharing</strong>, or <strong>#feature-ideas</strong> — with replies, avatars &amp; 1-click <code>.bdeck</code> cards.</p></div><div><a class="btn secondary" href="/chat">Enter Chat →</a></div></div>
+        <div class="card"><div><h3>Bugs, Crashes &amp; Public Roadmap</h3><p>Hit an issue on your phone or want a feature? Paste a redacted crash log or suggestion — instant push alert goes straight to the maintainer with zero tracking cookies.</p></div><div><a class="btn" href="/feedback">Submit Report →</a></div></div>
+      </section>
+    </main>
+    <footer class="footer">
+      <span>BridgerDroid · Built by Shreyansh Mishra · MIT Open Source</span>
+      <div class="footer-links">
+        <a href="https://github.com/${safeRepo}" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/${safeRepo}/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy</a>
+        <a href="https://github.com/${safeRepo}/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="/admin">Admin</a>
+      </div>
+    </footer>
   </div>
-  <h1>Windows 11 ↔ Android,<br>without the bloat.</h1>
-  <p class="hero-lead">Welcome to <strong>${escapeHtml(siteName)}</strong> — the official zero-account community hub for <strong>BridgerDroid</strong>. Chat with users, share <code>.bdeck</code> presets, send bug &amp; crash reports straight to the maintainer, and grab verified releases.</p>
-  <div class="chips">
-    <a class="btn" href="${escapeHtml(exeUrl)}" target="_blank" rel="noopener noreferrer">Download Windows (.exe)</a>
-    <a class="btn tonal" href="${escapeHtml(apkUrl)}" target="_blank" rel="noopener noreferrer">Download Android (.apk)</a>
-    <a class="btn out" href="/chat">Open Community Chat →</a>
-    <a class="btn out" href="https://github.com/${escapeHtml(repo)}/blob/main/obtainium.json" target="_blank" rel="noopener noreferrer">Obtainium</a>
-    <a class="btn out" href="https://github.com/${escapeHtml(repo)}" target="_blank" rel="noopener noreferrer">GitHub</a>
-  </div>
-</div>
-
-<div class="grid" style="margin-bottom:14px">
-  <div class="kpi"><div class="lbl">Real Downloads</div><div class="val num" id="statDl">—</div><div class="mu" style="font-size:12px;margin-top:4px">Verified .exe + .apk releases</div></div>
-  <div class="kpi"><div class="lbl">GitHub Stars</div><div class="val num" id="statStars">—</div><div class="mu" style="font-size:12px;margin-top:4px">Community backed</div></div>
-  <div class="kpi"><div class="lbl">Idle Tray RAM</div><div class="val num">7.6 MB</div><div class="mu" style="font-size:12px;margin-top:4px">0 idle WebView2 processes</div></div>
-  <div class="kpi"><div class="lbl">Community Rooms</div><div class="val" style="font-size:20px;margin-top:8px"><a href="/chat">Join Chat →</a></div><div class="mu" style="font-size:12px;margin-top:4px">4 live rooms · zero accounts</div></div>
-</div>
-
-<div class="grid3" style="margin-bottom:14px">
-  <div class="feat"><span class="feat-ic">⇄</span><strong>USB &lt;7ms + Ethernet LAN</strong><span>TLS 1.3 + pinned ECDSA P-256. No Wi-Fi card required on desktop.</span></div>
-  <div class="feat"><span class="feat-ic">⌘</span><strong>Zero-Button Clipboard</strong><span>Seamless Phone ↔ PC text &amp; image sync, OTP auto-type &amp; Paste Stack.</span></div>
-  <div class="feat"><span class="feat-ic">▦</span><strong>3-Lane QoS Transport</strong><span>Control &amp; Trackpad preempt bulk file transfers so latency never spikes.</span></div>
-  <div class="feat"><span class="feat-ic">◷</span><strong>AMOLED Desk Stand</strong><span>Immersive clock, 60s CPU/RAM sparklines, vertical mixer &amp; volume rocker.</span></div>
-  <div class="feat"><span class="feat-ic">◎</span><strong>Virtual Cam &amp; RNNoise Mic</strong><span>1×–5× zoom, filters, MFCreateVirtualCamera DLL &amp; 1-click VB-Cable setup.</span></div>
-  <div class="feat"><span class="feat-ic">↗</span><strong>Universal ShareDrop</strong><span>Instant LAN QR portal for iPhone, iPad, Mac &amp; Linux — zero install.</span></div>
-</div>
-
-<div class="grid2">
-  <div class="card" style="margin:0">
-    <h3 style="margin:0 0 6px">Community Chat Rooms</h3>
-    <p class="mu" style="margin:0 0 14px;font-size:13px">Pick a nickname and jump straight into <strong>#general</strong>, <strong>#help-and-setup</strong>, <strong>#deck-sharing</strong>, or <strong>#feature-ideas</strong> — up to 2,000 characters per message with replies, avatars &amp; <code>.bdeck</code> copy cards.</p>
-    <a class="btn tonal sm" href="/chat">Enter Chat →</a>
-  </div>
-  <div class="card" style="margin:0">
-    <h3 style="margin:0 0 6px">Bugs, Crashes &amp; Roadmap</h3>
-    <p class="mu" style="margin:0 0 14px;font-size:13px">Paste full reports (up to 12,000 chars) and redacted crash logs (up to 20,000 chars). Zero tracking cookies, optional reply handle, and instant maintainer alerts.</p>
-    <a class="btn out sm" href="/feedback">Submit Report →</a>
-  </div>
-</div>`;
-  const js = `fetch('/v1/public-stats').then(r=>r.json()).then(d=>{
-    if(d.total_downloads!=null) document.getElementById('statDl').textContent = String(d.total_downloads);
-    if(d.stars!=null) document.getElementById('statStars').textContent = String(d.stars);
-  }).catch(()=>{});`;
-  return pageShell("home", "Home", body, js, siteName, nonce, "wrap");
+  <script${nonceAttr}>
+    (function(){
+      var key = "bridgerbase_theme";
+      var root = document.documentElement;
+      var saved = localStorage.getItem(key) || localStorage.getItem("bb_theme");
+      if (saved === "light" || saved === "dark") root.setAttribute("data-theme", saved);
+      var btn = document.getElementById("themeToggle");
+      if (btn) {
+        btn.addEventListener("click", function(){
+          var next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
+          root.setAttribute("data-theme", next);
+          localStorage.setItem(key, next);
+        });
+      }
+      var day = new Date().toISOString().slice(0,10);
+      var k = "bb_v_home";
+      var uniq = sessionStorage.getItem(k) !== day ? 1 : 0;
+      sessionStorage.setItem(k, day);
+      fetch("/v1/visit", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({page:"home",unique:uniq})}).catch(function(){});
+    })();
+  </script>
+</body>
+</html>`;
 }
 
 export function renderChatPage(siteName: string, nonce = ""): string {

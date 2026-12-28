@@ -670,12 +670,15 @@ impl SessionManager {
             }
         }
 
-        // 3-Lane Biased QoS Writer + heartbeat task
+        // 3-Lane Biased QoS Writer + monotonic RTT heartbeat task
         let mgr_writer = Arc::clone(&self);
+        let ping_map: Arc<Mutex<std::collections::HashMap<u64, std::time::Instant>>> =
+            Arc::new(Mutex::new(std::collections::HashMap::new()));
+        let ping_map_w = Arc::clone(&ping_map);
         let writer_handle = tokio::spawn(async move {
             let mut ping_tick = interval(Duration::from_secs(3));
+            let mut nonce_seq: u64 = 1;
             loop {
-                // Always check Lane 0 (Real-Time Control) first so input/ping/dock stay <8ms even under 2GB drops
                 if let Ok(env) = rx_rt.try_recv() {
                     if write_frame(&mut writer, CHANNEL_CONTROL, 0, &env).await.is_err() {
                         break;
@@ -691,9 +694,16 @@ impl SessionManager {
                         }
                     }
                     _ = ping_tick.tick() => {
+                        let nonce = nonce_seq;
+                        nonce_seq = nonce_seq.wrapping_add(1).max(1);
+                        {
+                            let mut pm = ping_map_w.lock().expect("ping lock");
+                            if pm.len() > 32 { pm.clear(); }
+                            pm.insert(nonce, std::time::Instant::now());
+                        }
                         let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
                         let ping = mgr_writer.build_envelope(v1::envelope::Payload::Ping(v1::Ping {
-                            nonce: now_ns as u64,
+                            nonce,
                             client_ts_ns: now_ns,
                         }));
                         if write_frame(&mut writer, CHANNEL_CONTROL, 0, &ping).await.is_err() {
@@ -737,9 +747,17 @@ impl SessionManager {
                             let _ = tx.rt.try_send(pong);
                         }
                         Some(v1::envelope::Payload::Pong(p)) => {
-                            let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
-                            if now_ns >= p.client_ts_ns {
-                                let rtt = ((now_ns - p.client_ts_ns) / 1_000_000) as u32;
+                            let mono_rtt = ping_map
+                                .lock()
+                                .expect("ping lock")
+                                .remove(&p.nonce)
+                                .map(|sent| sent.elapsed().as_millis() as u32);
+                            let rtt_opt = mono_rtt.or_else(|| {
+                                let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+                                (now_ns >= p.client_ts_ns)
+                                    .then(|| ((now_ns - p.client_ts_ns) / 1_000_000) as u32)
+                            });
+                            if let Some(rtt) = rtt_opt {
                                 let mut g = self.state.lock().expect("session lock");
                                 if let Some(active) = &mut g.active {
                                     if active.link_id == link_id {

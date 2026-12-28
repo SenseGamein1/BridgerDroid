@@ -1,0 +1,5 @@
+BridgerDroid v3.4.2:
+- Official BridgerBase landing page & interlocking bridge favicon (/favicon.svg) with unified theme across all 4 pages
+- Monotonic RTT timing, honest USB vs ADB Wi-Fi status pill, Windows sleep/resume listener, atomic JSON+.bak persistence, and NotificationListenerService.requestRebind
+- Auto-hydration on reconnect (Gallery, SMS, Notifications, Audio Mixer) + friendly audio app names + ignored self focus switching
+- Android UI polish: redesigned All Permissions Healthy card, distinct icons across all PC Dock decks, gradient sparklines with real samples, unclipped Trackpad Live Keyboard, segmented Pad Size, stop-dot-free sliders, Desk Stand Volume % & Output Switcher

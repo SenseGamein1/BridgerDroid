@@ -916,12 +916,16 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
   const [termuxScript, setTermuxScript] = useState("~/.shortcuts/tasks/backup.sh");
   const [termuxArgs, setTermuxArgs] = useState("");
 
+  const loadFresh = () => {
+    invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot", { forceRefresh: true }).then(setSnap).catch(() => {});
+  };
+
   const load = () => {
-    invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot").then(setSnap).catch(() => {});
+    invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot", { forceRefresh: false }).then(setSnap).catch(() => {});
   };
 
   useEffect(() => {
-    load();
+    loadFresh();
     const id = window.setInterval(load, 1800);
     return () => window.clearInterval(id);
   }, []);

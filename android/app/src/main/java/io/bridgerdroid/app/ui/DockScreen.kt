@@ -44,25 +44,46 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AddBox
+import androidx.compose.material.icons.filled.AlignHorizontalLeft
+import androidx.compose.material.icons.filled.AlignHorizontalRight
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloseFullscreen
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.DesktopAccessDisabled
+import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.WebAsset
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,6 +92,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -88,6 +110,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -126,16 +149,61 @@ object DeskStandState {
     var active: Boolean = false
 }
 
-private fun tileIcon(tile: DockTileUi): ImageVector = when {
-    tile.label.contains("Lock", true) -> Icons.Default.Lock
-    tile.label.contains("Sleep", true) || tile.label.contains("Monitor", true) -> Icons.Default.NightlightRound
-    tile.label.contains("Snip", true) || tile.label.contains("Shot", true) -> Icons.Default.CameraAlt
-    tile.label.contains("Mute", true) -> Icons.Default.MicOff
-    tile.label.contains("Tab", true) -> Icons.Default.Tab
-    tile.label.contains("Desk", true) || tile.label.contains("Snap", true) -> Icons.Default.WebAsset
-    tile.actionKind == "termux" || tile.label.contains("Term", true) -> Icons.Default.Terminal
-    tile.actionKind == "media" -> Icons.Default.PlayArrow
-    else -> Icons.Default.Bolt
+private fun tileIcon(tile: DockTileUi): ImageVector = when (tile.id) {
+    "snip" -> Icons.Default.Crop
+    "lock" -> Icons.Default.Lock
+    "mon_off" -> Icons.Default.DesktopAccessDisabled
+    "taskmgr" -> Icons.Default.Speed
+    "emoji" -> Icons.Default.EmojiEmotions
+    "clip" -> Icons.Default.ContentPaste
+    "prev" -> Icons.Default.SkipPrevious
+    "play" -> Icons.Default.PlayArrow
+    "next" -> Icons.Default.SkipNext
+    "mute" -> Icons.AutoMirrored.Filled.VolumeOff
+    "vol_dn" -> Icons.AutoMirrored.Filled.VolumeDown
+    "vol_up" -> Icons.AutoMirrored.Filled.VolumeUp
+    "new_tab" -> Icons.Default.AddBox
+    "close_tab" -> Icons.Default.Close
+    "reopen" -> Icons.Default.Replay
+    "snap_l" -> Icons.Default.AlignHorizontalLeft
+    "snap_r" -> Icons.Default.AlignHorizontalRight
+    "desk_r" -> Icons.Default.Layers
+    "mic_mute" -> Icons.Default.MicOff
+    "cam_tog" -> Icons.Default.Videocam
+    "hand" -> Icons.Default.PanTool
+    "term" -> Icons.Default.Terminal
+    "comment" -> Icons.Default.Code
+    "format" -> Icons.Default.AutoFixHigh
+    "undo" -> Icons.AutoMirrored.Filled.Undo
+    "redo" -> Icons.AutoMirrored.Filled.Redo
+    "save" -> Icons.Default.Save
+    "prev_s" -> Icons.Default.ChevronLeft
+    "next_s" -> Icons.Default.ChevronRight
+    "blank" -> Icons.Default.VisibilityOff
+    else -> when {
+        tile.label.contains("Lock", true) -> Icons.Default.Lock
+        tile.label.contains("Monitor", true) || tile.label.contains("Display", true) -> Icons.Default.DesktopAccessDisabled
+        tile.label.contains("Sleep", true) -> Icons.Default.NightlightRound
+        tile.label.contains("Snip", true) || tile.label.contains("Shot", true) -> Icons.Default.Crop
+        tile.label.contains("Task", true) -> Icons.Default.Speed
+        tile.label.contains("Emoji", true) -> Icons.Default.EmojiEmotions
+        tile.label.contains("Clip", true) -> Icons.Default.ContentPaste
+        tile.label.contains("Mic", true) -> Icons.Default.MicOff
+        tile.label.contains("Mute", true) -> Icons.AutoMirrored.Filled.VolumeOff
+        tile.label.contains("Vol +", true) -> Icons.AutoMirrored.Filled.VolumeUp
+        tile.label.contains("Vol -", true) -> Icons.AutoMirrored.Filled.VolumeDown
+        tile.label.contains("New Tab", true) -> Icons.Default.AddBox
+        tile.label.contains("Close Tab", true) -> Icons.Default.Close
+        tile.label.contains("Reopen", true) -> Icons.Default.Replay
+        tile.label.contains("Left", true) -> Icons.Default.AlignHorizontalLeft
+        tile.label.contains("Right", true) -> Icons.Default.AlignHorizontalRight
+        tile.label.contains("Desk", true) -> Icons.Default.Layers
+        tile.label.contains("Cam", true) -> Icons.Default.Videocam
+        tile.label.contains("Hand", true) -> Icons.Default.PanTool
+        tile.actionKind == "termux" || tile.label.contains("Term", true) -> Icons.Default.Terminal
+        tile.actionKind == "media" -> Icons.Default.PlayArrow
+        else -> Icons.Default.Bolt
+    }
 }
 
 @Composable
@@ -251,6 +319,17 @@ fun DockScreen(
             onVolume = { id, v, m ->
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 service?.dockModule?.setVolume(scope, id, v, m)
+            },
+            onSwitchOutput = {
+                val outs = mixer.outputs
+                if (outs.size > 1) {
+                    val curIdx = outs.indexOfFirst { it.isDefault }.coerceAtLeast(0)
+                    val nextOut = outs[(curIdx + 1) % outs.size]
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    service?.dockModule?.setDefaultOutput(scope, nextOut.endpointId)
+                } else {
+                    service?.dockModule?.requestMixerSync(scope)
+                }
             },
             onExit = { onDeskStandChanged(false) }
         )
@@ -466,16 +545,35 @@ fun DockScreen(
 @Composable
 private fun Sparkline(values: List<Float>, color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        if (values.size < 2) return@Canvas
-        val path = Path()
-        val stepX = size.width / (values.size - 1).coerceAtLeast(1)
-        values.forEachIndexed { i, v ->
+        drawLine(Color(0xFF1F2430), Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1f)
+        if (values.isEmpty()) return@Canvas
+        val plotted = if (values.size == 1) listOf(values[0], values[0]) else values
+        val strokePath = Path()
+        val fillPath = Path()
+        val stepX = size.width / (plotted.size - 1).coerceAtLeast(1)
+        plotted.forEachIndexed { i, v ->
             val x = i * stepX
             val y = size.height - ((v.coerceIn(0f, 100f) / 100f) * size.height)
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            if (i == 0) {
+                strokePath.moveTo(x, y)
+                fillPath.moveTo(x, size.height)
+                fillPath.lineTo(x, y)
+            } else {
+                strokePath.lineTo(x, y)
+                fillPath.lineTo(x, y)
+            }
         }
-        drawLine(Color(0xFF1F2430), Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1f)
-        drawPath(path, color = color, style = Stroke(width = 3.2f, cap = StrokeCap.Round))
+        fillPath.lineTo(size.width, size.height)
+        fillPath.close()
+        drawPath(
+            fillPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(color.copy(alpha = 0.28f), Color.Transparent),
+                startY = 0f,
+                endY = size.height
+            )
+        )
+        drawPath(strokePath, color = color, style = Stroke(width = 3.0f, cap = StrokeCap.Round))
     }
 }
 
@@ -484,6 +582,7 @@ private fun Sparkline(values: List<Float>, color: Color, modifier: Modifier = Mo
  * 0: Clock, 60s Sparklines & Smart Idle Hero Tiles | 1: Vertical Audio Mixer | 2: PC Dock Grid
  * Zero duplicate status-bar clock/battery, auto-fading chrome after 5s idle, 2px/60s pixel-shift.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DeskStandDisplay(
     context: Context,
@@ -498,6 +597,7 @@ private fun DeskStandDisplay(
     onQuickPower: (PowerAction) -> Unit,
     onMediaCmd: (MediaAction) -> Unit,
     onVolume: (String, Float?, Boolean?) -> Unit,
+    onSwitchOutput: () -> Unit,
     onExit: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -513,14 +613,16 @@ private fun DeskStandDisplay(
     var dimmedMode by remember { mutableStateOf(false) }
     var autoDimMode by remember { mutableStateOf(true) }
     var ambientLux by remember { mutableStateOf<Float?>(null) }
-    val cpuHist = remember { mutableStateListOf<Float>().apply { repeat(24) { add(0f) } } }
-    val ramHist = remember { mutableStateListOf<Float>().apply { repeat(24) { add(0f) } } }
+    val cpuHist = remember { mutableStateListOf<Float>() }
+    val ramHist = remember { mutableStateListOf<Float>() }
 
     LaunchedEffect(cpuRam) {
-        cpuHist.add(cpuRam.first)
-        if (cpuHist.size > 24) cpuHist.removeAt(0)
-        ramHist.add(cpuRam.second)
-        if (ramHist.size > 24) ramHist.removeAt(0)
+        if (cpuRam.first > 0f || cpuRam.second > 0f) {
+            cpuHist.add(cpuRam.first)
+            if (cpuHist.size > 24) cpuHist.removeAt(0)
+            ramHist.add(cpuRam.second)
+            if (ramHist.size > 24) ramHist.removeAt(0)
+        }
     }
 
     LaunchedEffect(lastTapMs, pagerState.currentPage) {
@@ -646,11 +748,18 @@ private fun DeskStandDisplay(
                             color = Color(0xFF94A3B8),
                             style = MaterialTheme.typography.labelMedium.merge(TextStyle(fontFeatureSettings = "tnum"))
                         )
-                        FilterChip(
-                            selected = !use24h,
-                            onClick = { use24h = !use24h; lastTapMs = System.currentTimeMillis() },
-                            label = { Text(if (use24h) "24h" else "12h", maxLines = 1) }
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFF141821),
+                            onClick = { use24h = !use24h; lastTapMs = System.currentTimeMillis() }
+                        ) {
+                            Text(
+                                if (use24h) "24h" else "12h",
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 11.5.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                         FilterChip(
                             selected = autoDimMode,
                             onClick = { autoDimMode = !autoDimMode; lastTapMs = System.currentTimeMillis() },
@@ -795,7 +904,7 @@ private fun DeskStandDisplay(
                                             }
                                         }
 
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             IconButton(onClick = { onVolume("__master__", null, !mixer.masterMuted) }) {
                                                 Icon(
                                                     if (mixer.masterMuted) Icons.AutoMirrored.Filled.VolumeOff
@@ -809,8 +918,37 @@ private fun DeskStandDisplay(
                                                 modifier = Modifier.weight(1f),
                                                 value = vol,
                                                 onValueChange = { vol = it },
-                                                onValueChangeFinished = { onVolume("__master__", vol, null) }
+                                                onValueChangeFinished = { onVolume("__master__", vol, null) },
+                                                track = { st -> SliderDefaults.Track(sliderState = st, drawStopIndicator = {}, thumbTrackGapSize = 4.dp) }
                                             )
+                                            Text(
+                                                "${(vol * 100).toInt()}%",
+                                                color = Color(0xFFCBD5E1),
+                                                style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+                                                modifier = Modifier.width(34.dp),
+                                                textAlign = TextAlign.End
+                                            )
+                                        }
+                                        val activeOut = mixer.outputs.firstOrNull { it.isDefault }?.name ?: "Audio Output"
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = Color(0xFF171B24),
+                                            onClick = onSwitchOutput
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(Icons.Default.Speaker, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(14.dp))
+                                                Text(
+                                                    activeOut,
+                                                    color = Color(0xFFCBD5E1),
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -846,6 +984,7 @@ private fun DeskStandDisplay(
                                                 value = localV,
                                                 onValueChange = { localV = it },
                                                 onValueChangeFinished = { onVolume(id, localV, null) },
+                                                track = { st -> SliderDefaults.Track(sliderState = st, drawStopIndicator = {}, thumbTrackGapSize = 4.dp) },
                                                 modifier = Modifier
                                                     .width(150.dp)
                                                     .graphicsLayer {
@@ -965,6 +1104,7 @@ private fun DockTileButton(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MixerSliderRow(
     name: String,
@@ -974,16 +1114,17 @@ private fun MixerSliderRow(
     onToggleMute: () -> Unit
 ) {
     var localVol by remember(volume) { mutableStateOf(volume) }
-    Column {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text(
                 "${(localVol * 100).toInt()}%",
-                style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum"))
+                style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+                modifier = Modifier.padding(end = 2.dp)
             )
             IconButton(onClick = onToggleMute) {
                 Icon(
@@ -995,7 +1136,9 @@ private fun MixerSliderRow(
         Slider(
             value = localVol,
             onValueChange = { localVol = it },
-            onValueChangeFinished = { onVolumeChange(localVol) }
+            onValueChangeFinished = { onVolumeChange(localVol) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            track = { st -> SliderDefaults.Track(sliderState = st, drawStopIndicator = {}, thumbTrackGapSize = 4.dp) }
         )
     }
 }

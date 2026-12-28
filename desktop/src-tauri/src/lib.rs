@@ -91,6 +91,13 @@ fn get_dashboard_snapshot(state: State<'_, AppState>) -> DashboardSnapshot {
         .lock()
         .expect("autolock lock")
         .map(|dl| dl.saturating_duration_since(std::time::Instant::now()).as_secs() as u32);
+    let mut connection = state.session.snapshot();
+    if connection.connected
+        && connection.transport == "USB ADB"
+        && state.adb.active_devices_are_wireless_only()
+    {
+        connection.transport = "ADB Wi-Fi".to_string();
+    }
     DashboardSnapshot {
         device_name: state.identity.device_name.clone(),
         device_id: state.identity.device_id.clone(),
@@ -100,7 +107,7 @@ fn get_dashboard_snapshot(state: State<'_, AppState>) -> DashboardSnapshot {
         ram_mb: state.platform.process_ram_mb(),
         system_accent_hex: state.platform.system_accent_hex(),
         launch_on_startup_active: state.platform.is_launch_on_startup(),
-        connection: state.session.snapshot(),
+        connection,
         trusted_peers: state.identity.list_peers(),
         discovered_peers: state.discovery.list_discovered(),
         adb_devices: state.adb.devices_snapshot(),
@@ -399,7 +406,13 @@ pub struct SelfTestReport {
 
 #[tauri::command]
 async fn run_system_self_test(state: State<'_, AppState>) -> Result<SelfTestReport, String> {
-    let conn = state.session.snapshot();
+    let mut conn = state.session.snapshot();
+    if conn.connected
+        && conn.transport == "USB ADB"
+        && state.adb.active_devices_are_wireless_only()
+    {
+        conn.transport = "ADB Wi-Fi".to_string();
+    }
     let ping_res = if conn.connected {
         state.session.send_ping_now().await.map(|ms| format!("{ms} ms RTT"))
     } else {
@@ -756,15 +769,14 @@ fn scratchpad_path() -> std::path::PathBuf {
 }
 
 fn load_scratchpad_disk() -> ScratchpadState {
-    std::fs::read_to_string(scratchpad_path())
-        .ok()
+    core::config::read_string_with_bak(&scratchpad_path())
         .and_then(|s| serde_json::from_str::<ScratchpadState>(&s).ok())
         .unwrap_or_default()
 }
 
 fn save_scratchpad_disk(st: &ScratchpadState) {
     if let Ok(json) = serde_json::to_string_pretty(st) {
-        let _ = std::fs::write(scratchpad_path(), json);
+        let _ = core::config::atomic_write_string(&scratchpad_path(), &json);
     }
 }
 
@@ -1002,13 +1014,12 @@ fn submit_feedback_to_hub(
         return Err("Please enter a short description.".to_string());
     }
     let tok_path = core::config::app_data_dir().join("hub_token.txt");
-    let tok = std::fs::read_to_string(&tok_path)
-        .ok()
+    let tok = core::config::read_string_with_bak(&tok_path)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
             let t = uuid::Uuid::new_v4().to_string();
-            let _ = std::fs::write(&tok_path, &t);
+            let _ = core::config::atomic_write_string(&tok_path, &t);
             t
         });
     let crash_log = if include_diag {
@@ -1605,7 +1616,10 @@ fn control_pc_media(state: State<'_, AppState>, action: String) -> Result<(), St
 
 // --- Phase 5 & 6: PC Dock, Audio Mixer, Power, Input, Mirror & Virtual Cam ---
 #[tauri::command]
-fn get_peripherals_snapshot(state: State<'_, AppState>) -> PeripheralsSnapshotDto {
+fn get_peripherals_snapshot(state: State<'_, AppState>, force_refresh: Option<bool>) -> PeripheralsSnapshotDto {
+    if force_refresh.unwrap_or(false) {
+        state.dock.invalidate_hw_poll();
+    }
     state.dock.snapshot()
 }
 
@@ -2079,6 +2093,21 @@ pub fn run() {
                     clip_wake.notify_os_clipboard_changed();
                 }));
 
+            let pwr_disc = Arc::clone(&discovery);
+            let pwr_adb = Arc::clone(&adb);
+            let pwr_dock = Arc::clone(&dock);
+            let pwr_diag = Arc::clone(&diag);
+            let pwr_port = settings.listen_port;
+            app.state::<AppState>()
+                .platform
+                .start_power_resume_listener(Box::new(move || {
+                    pwr_diag.info("Power", "System resumed from sleep — refreshing mDNS, ADB tunnels & audio handles");
+                    pwr_disc.reannounce_now();
+                    let _ = pwr_adb.probe_and_setup_tunnels(pwr_port);
+                    pwr_dock.invalidate_hw_poll();
+                    pwr_dock.push_audio_mixer();
+                }));
+
             let shot_handle = app.handle().clone();
             let stack_handle = app.handle().clone();
             app.state::<AppState>().platform.start_extra_hotkeys(
@@ -2266,8 +2295,11 @@ pub fn run() {
                                 .unwrap_or((true, false, 30));
                             if ev.connected {
                                 *link_deadline.lock().expect("autolock lock") = None;
-                                // Pre-warm Gallery page 1 immediately so opening Gallery NEVER shows (0)!
+                                // Auto-hydrate Gallery page 1, SMS threads, and Audio Mixer on every reconnect
                                 let _ = prewarm_gallery.request_list(String::new(), 0, 60, true);
+                                let _ = app_link_handle.state::<AppState>().notifications.request_sync_all();
+                                let _ = app_link_handle.state::<AppState>().notifications.request_sms_sync(40);
+                                app_link_handle.state::<AppState>().dock.push_audio_mixer();
                                 let _ = app_link_handle.emit("bridgerdroid-link", &ev);
                                 if alerts_on && !ev.is_transport_switch {
                                     link_platform.show_native_toast(

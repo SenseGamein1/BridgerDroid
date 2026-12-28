@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.service.notification.NotificationListenerService
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -202,6 +204,7 @@ class BridgeForegroundService : Service() {
                     lastConnectedState = st.connected
                     if (st.connected) {
                         flushOfflineQueue()
+                        requestNotifListenerRebind()
                     }
                     // Fire single Connected / Disconnected alert when enabled
                     if (_connectionAlertsEnabled.value && (prev != null || st.connected)) {
@@ -221,7 +224,22 @@ class BridgeForegroundService : Service() {
             }
         }
         DiagnosticsLog.info("Service", "BridgeForegroundService started (all enabled modules live)")
+        requestNotifListenerRebind()
         registerNetworkWake()
+    }
+
+    private fun requestNotifListenerRebind() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+            BridgeNotificationListener.isEnabled(this) &&
+            BridgeNotificationListener.instance == null
+        ) {
+            runCatching {
+                NotificationListenerService.requestRebind(
+                    ComponentName(this, BridgeNotificationListener::class.java)
+                )
+                DiagnosticsLog.info("Service", "Requested NotificationListenerService rebind")
+            }
+        }
     }
 
     private fun registerNetworkWake() {

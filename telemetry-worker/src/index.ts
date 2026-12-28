@@ -20,7 +20,7 @@ import {
   verifyPow,
   verifyTurnstile,
 } from "./security";
-import { renderAdminPage, renderChatPage, renderFeedbackPage, renderHomePage } from "./ui";
+import { FAVICON_SVG, renderAdminPage, renderChatPage, renderFeedbackPage, renderHomePage } from "./ui";
 
 const ROOMS = new Set(["general", "help-and-setup", "deck-sharing", "feature-ideas"]);
 const CATEGORIES = new Set(["crash", "bug", "feature", "help", "praise"]);
@@ -140,6 +140,17 @@ export default {
     }
 
     try {
+      // === OFFICIAL FAVICON / BROWSER TAB LOGO ===
+      if (request.method === "GET" && (path === "/favicon.svg" || path === "/favicon.ico")) {
+        return new Response(FAVICON_SVG, {
+          headers: {
+            "Content-Type": "image/svg+xml; charset=utf-8",
+            "Cache-Control": "public, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
+
       // === PUBLIC HTML PAGES (nonce-protected strict CSP) ===
       if (request.method === "GET" && (path === "/" || path === "/index.html" || path === "/chat" || path === "/feedback" || path === "/admin")) {
         const nonce = createCspNonce();
@@ -147,9 +158,19 @@ export default {
         if (path === "/" || path === "/index.html") {
           const rel = await getLatestReleaseCached(env, ctx);
           const ver = rel.tag_name.replace(/^v/, "");
-          return new Response(renderHomePage(siteName, ver, rel.exe_url, rel.apk_url, repo, nonce), {
-            headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...pageHdrs },
-          });
+          const snap = await env.DB.prepare(
+            "SELECT exe_downloads, apk_downloads, dmg_downloads, stars FROM github_snapshots ORDER BY date DESC LIMIT 1"
+          )
+            .first<{ exe_downloads: number; apk_downloads: number; dmg_downloads: number; stars: number }>()
+            .catch(() => null);
+          const totalDl = (snap?.exe_downloads || 0) + (snap?.apk_downloads || 0) + (snap?.dmg_downloads || 0);
+          const stars = snap?.stars || 0;
+          return new Response(
+            renderHomePage(siteName, ver, rel.exe_url, rel.apk_url, repo, nonce, totalDl, stars, origin),
+            {
+              headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...pageHdrs },
+            }
+          );
         }
         if (path === "/chat") {
           return new Response(renderChatPage(siteName, nonce), {

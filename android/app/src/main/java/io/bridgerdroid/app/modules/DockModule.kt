@@ -43,10 +43,17 @@ data class MixerAppUi(
     val muted: Boolean
 )
 
+data class AudioOutputUi(
+    val endpointId: String,
+    val name: String,
+    val isDefault: Boolean
+)
+
 data class MixerStateUi(
     val masterVolume: Float = 1f,
     val masterMuted: Boolean = false,
-    val sessions: List<MixerAppUi> = emptyList()
+    val sessions: List<MixerAppUi> = emptyList(),
+    val outputs: List<AudioOutputUi> = emptyList()
 )
 
 class DockModule(private val session: SessionClient) {
@@ -104,6 +111,16 @@ class DockModule(private val session: SessionClient) {
         if (volume != null) b.volume = volume
         if (muted != null) b.muted = muted
         session.sendEnvelope(scope) { setAudioMixerCmd(b) }
+    }
+
+    fun setDefaultOutput(scope: CoroutineScope, endpointId: String) {
+        session.sendEnvelope(scope) {
+            setAudioMixerCmd(
+                AudioMixerCommand.newBuilder()
+                    .setTargetId(endpointId)
+                    .setSetDefaultOutput(true)
+            )
+        }
     }
 
     fun requestMixerSync(scope: CoroutineScope) {
@@ -200,6 +217,9 @@ class DockModule(private val session: SessionClient) {
             masterMuted = st.masterMuted,
             sessions = st.sessionsList.map {
                 MixerAppUi(it.sessionId, it.appName, it.volume, it.muted)
+            },
+            outputs = st.outputsList.map {
+                AudioOutputUi(it.endpointId, it.name, it.isDefault)
             }
         )
     }

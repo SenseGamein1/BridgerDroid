@@ -190,6 +190,32 @@ class IdentityManager(private val filesDir: File) {
     }
 
     companion object {
+        private val KNOWN_MODELS = mapOf(
+            "SM-E426B" to "Galaxy F42 5G",
+            "SM-S918B" to "Galaxy S23 Ultra",
+            "SM-S928B" to "Galaxy S24 Ultra",
+            "SM-S921B" to "Galaxy S24",
+            "SM-S911B" to "Galaxy S23",
+            "SM-A546B" to "Galaxy A54 5G",
+            "SM-A556B" to "Galaxy A55 5G",
+            "SM-A346B" to "Galaxy A34 5G",
+            "SM-M346B" to "Galaxy M34 5G",
+            "SM-F946B" to "Galaxy Z Fold5",
+            "SM-F731B" to "Galaxy Z Flip5",
+            "CPH2449" to "OnePlus 11",
+            "CPH2573" to "OnePlus 12",
+            "NE2215" to "OnePlus 10 Pro"
+        )
+
+        fun friendlyDeviceName(raw: String?): String {
+            if (raw.isNullOrBlank()) return "Android Device"
+            val upper = raw.uppercase()
+            for ((code, label) in KNOWN_MODELS) {
+                if (upper.contains(code)) return label
+            }
+            return raw
+        }
+
         fun spkiFingerprint(cert: X509Certificate): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded)
             return digest.joinToString("") { "%02x".format(it) }

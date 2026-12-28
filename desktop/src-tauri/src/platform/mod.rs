@@ -166,6 +166,7 @@ pub trait PlatformBackend: Send + Sync {
         Vec::new()
     }
     fn start_clipboard_listener(&self, _on_change: std::sync::Arc<dyn Fn() + Send + Sync>) {}
+    fn start_power_resume_listener(&self, _on_resume: Box<dyn Fn() + Send + Sync>) {}
     fn start_foreground_hook(&self, _on_change: std::sync::Arc<dyn Fn(String) + Send + Sync>) {}
     fn is_fullscreen_game_active(&self) -> bool {
         false

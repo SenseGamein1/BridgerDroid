@@ -173,19 +173,51 @@ pub fn settings_path() -> PathBuf {
     app_data_dir().join("settings.json")
 }
 
-pub fn load_settings_from(path: &Path) -> AppSettings {
-    match fs::read_to_string(path) {
-        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
-        Err(_) => AppSettings::default(),
-    }
-}
-
-pub fn save_settings_to(path: &Path, settings: &AppSettings) -> Result<(), String> {
+pub fn atomic_write_string(path: &Path, data: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("create_dir_all failed: {e}"))?;
     }
+    let tmp = path.with_extension("tmp");
+    let bak = path.with_extension("bak");
+    {
+        use std::io::Write;
+        let mut f = fs::File::create(&tmp).map_err(|e| format!("create tmp failed: {e}"))?;
+        f.write_all(data.as_bytes()).map_err(|e| format!("write tmp failed: {e}"))?;
+        let _ = f.sync_all();
+    }
+    if path.exists() {
+        let _ = fs::copy(path, &bak);
+    }
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("atomic rename failed: {e}")
+    })?;
+    Ok(())
+}
+
+pub fn read_string_with_bak(path: &Path) -> Option<String> {
+    let valid = |p: &Path| {
+        fs::read_to_string(p).ok().filter(|s| !s.trim().is_empty())
+    };
+    valid(path).or_else(|| valid(&path.with_extension("bak")))
+}
+
+pub fn load_settings_from(path: &Path) -> AppSettings {
+    if let Some(raw) = read_string_with_bak(path) {
+        if let Ok(parsed) = serde_json::from_str(&raw) {
+            return parsed;
+        }
+    }
+    if let Ok(bak_raw) = fs::read_to_string(path.with_extension("bak")) {
+        if let Ok(parsed) = serde_json::from_str(&bak_raw) {
+            return parsed;
+        }
+    }
+    AppSettings::default()
+}
+
+pub fn save_settings_to(path: &Path, settings: &AppSettings) -> Result<(), String> {
     let json = serde_json::to_string_pretty(settings)
         .map_err(|e| format!("serialize settings failed: {e}"))?;
-    fs::write(path, json).map_err(|e| format!("write settings failed: {e}"))?;
-    Ok(())
+    atomic_write_string(path, &json)
 }

@@ -32,9 +32,13 @@ struct UdpBeacon {
     fp: String,
 }
 
+type MdnsContext = (ServiceDaemon, Arc<IdentityManager>, &'static str, u16);
+
 pub struct DiscoveryManager {
     peers: Arc<Mutex<HashMap<String, DiscoveredPeer>>>,
     diag: Arc<DiagnosticsStore>,
+    reannounce: Arc<tokio::sync::Notify>,
+    mdns_ctx: Arc<Mutex<Option<MdnsContext>>>,
 }
 
 impl DiscoveryManager {
@@ -42,6 +46,37 @@ impl DiscoveryManager {
         Self {
             peers: Arc::new(Mutex::new(HashMap::new())),
             diag,
+            reannounce: Arc::new(tokio::sync::Notify::new()),
+            mdns_ctx: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn reannounce_now(&self) {
+        self.reannounce.notify_one();
+        let ctx = self.mdns_ctx.lock().expect("mdns ctx lock").clone();
+        if let Some((mdns, id, plat, port)) = ctx {
+            let local_ip = local_ip_address::local_ip()
+                .map(|ip| ip.to_string())
+                .unwrap_or_else(|_| "127.0.0.1".to_string());
+            let host_label = format!("{}.local.", id.device_id);
+            let props = [
+                ("id", id.device_id.as_str()),
+                ("name", id.device_name.as_str()),
+                ("platform", plat),
+                ("fp", id.spki_sha256.as_str()),
+                ("v", "1"),
+            ];
+            if let Ok(info) = ServiceInfo::new(
+                MDNS_SERVICE_TYPE,
+                &id.device_name,
+                &host_label,
+                &local_ip,
+                port,
+                &props[..],
+            ) {
+                let _ = mdns.register(info);
+                self.diag.info("Discovery", format!("Re-announced mDNS after resume on {local_ip}:{port}"));
+            }
         }
     }
 
@@ -64,6 +99,12 @@ impl DiscoveryManager {
         std::thread::spawn(move || {
             match ServiceDaemon::new() {
                 Ok(mdns) => {
+                    *self_mdns.mdns_ctx.lock().expect("mdns ctx lock") = Some((
+                        mdns.clone(),
+                        Arc::clone(&id_mdns),
+                        platform_name,
+                        port,
+                    ));
                     let local_ip = local_ip_address::local_ip()
                         .map(|ip| ip.to_string())
                         .unwrap_or_else(|_| "127.0.0.1".to_string());
@@ -183,11 +224,15 @@ impl DiscoveryManager {
                     }
                 }
             }
+            let reannounce = Arc::clone(&self_udp.reannounce);
             loop {
                 for addr in &targets {
                     let _ = sock.send_to(&beacon_bytes, addr).await;
                 }
-                sleep(Duration::from_secs(3)).await;
+                tokio::select! {
+                    _ = sleep(Duration::from_secs(3)) => {}
+                    _ = reannounce.notified() => {}
+                }
             }
         });
     }

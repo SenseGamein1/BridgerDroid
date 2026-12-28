@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -160,8 +159,7 @@ impl DockAndPeripheralsModule {
         diag: Arc<DiagnosticsStore>,
     ) -> Arc<Self> {
         let config_path = app_data_dir().join("dock_config.json");
-        let config = fs::read_to_string(&config_path)
-            .ok()
+        let config = crate::core::config::read_string_with_bak(&config_path)
             .and_then(|s| serde_json::from_str::<DockConfig>(&s).ok())
             .unwrap_or_else(default_dock_config);
 
@@ -202,6 +200,10 @@ impl DockAndPeripheralsModule {
                 in_buf_48k: Vec::with_capacity(2048),
             })),
         })
+    }
+
+    pub fn invalidate_hw_poll(&self) {
+        self.inner.lock().expect("dock lock").last_hw_poll = None;
     }
 
     pub fn snapshot(&self) -> PeripheralsSnapshotDto {
@@ -287,7 +289,8 @@ impl DockAndPeripheralsModule {
             next.revision = g.config.revision + 1;
             let json = serde_json::to_string_pretty(&next)
                 .map_err(|e| format!("serialize dock: {e}"))?;
-            fs::write(&g.config_path, &json).map_err(|e| format!("save dock: {e}"))?;
+            crate::core::config::atomic_write_string(&g.config_path, &json)
+                .map_err(|e| format!("save dock: {e}"))?;
             g.config = next.clone();
             json
         };
@@ -328,6 +331,11 @@ impl DockAndPeripheralsModule {
 
     pub fn push_audio_mixer(&self) {
         let snap = self.platform.get_audio_mixer();
+        {
+            let mut g = self.inner.lock().expect("dock lock");
+            g.cached_mixer = snap.clone();
+            g.last_hw_poll = Some(std::time::Instant::now());
+        }
         let _ = self
             .session
             .send_payload_blocking(v1::envelope::Payload::AudioMixerState(
@@ -806,16 +814,23 @@ impl DockAndPeripheralsModule {
                     continue;
                 }
                 let proc_name = me_ctx.platform.foreground_process_name();
+                let proc_low = proc_name.to_lowercase();
+                // Ignore our own window so clicking inside BridgerDroid keeps the last real app's deck active
+                if proc_low.is_empty()
+                    || proc_low.contains("bridgerdroid")
+                    || proc_low == "applicationframehost"
+                {
+                    continue;
+                }
                 let switch_page = {
                     let mut g = me_ctx.inner.lock().expect("dock lock");
-                    if !proc_name.is_empty() && proc_name != g.last_fg_proc {
+                    if proc_name != g.last_fg_proc {
                         g.last_fg_proc = proc_name.clone();
                         if g.config.context_auto_switch {
-                            let lower = proc_name.to_lowercase();
                             g.config.pages.iter().find_map(|p| {
                                 p.match_process
                                     .as_deref()
-                                    .filter(|m| !m.is_empty() && lower.contains(&m.to_lowercase()))
+                                    .filter(|m| !m.is_empty() && proc_low.contains(&m.to_lowercase()))
                                     .map(|_| p.id.clone())
                             })
                         } else {

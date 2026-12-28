@@ -1,3 +1,28 @@
+# BridgerDroid v3.4.2 — Live Hardware QA Audit
+
+**Date:** 2026-12-28  
+**PC:** Windows 11 (`DESKTOP-SENSER`, x64) — `BridgerDroid_3.4.2_x64-setup.exe` (`5,711,649 bytes`, SHA-256 `9991D022EB11E3BAE7BD50FC3A1D8C324F2EE7B298A5EFDD7E1811ABCF6F392C`)  
+**Phone:** Samsung Galaxy F42 5G (`SM-E426B`, Android 13 / API 33 / One UI 5.1) — signed R8-minified `app-release.apk` (`4,466,266 bytes`, `versionCode = 11`, `versionName = "3.4.2"`, SHA-256 `7EB13FF3AC5556A8CACD52B021C459FDB56315BF9A165B8B5F558C0E86F4780E`)  
+**Chrome Extension:** `BridgerDroid-ChromeExt.zip` (`4,632 bytes`, SHA-256 `C24CF5A66CA9B9A2B73D3A63E4CE5643E125BBD6E29885AB30DF02B093793DF1`)
+
+## v3.4.2 Highlights & Live Verification
+- **BridgerBase Official Landing & Favicon (`https://bridgerbase.sensegamein.workers.dev`, Version ID `3ab4f9cf-0363-47f0-8d55-532973524370`):**
+  - Interlocking bridge logo served from `GET /favicon.svg` + `/favicon.ico` (`image/svg+xml; charset=utf-8`, `max-age=86400`) and linked across all 4 pages with inline fallback.
+  - Balanced 3×2 feature grid, 3-step setup strip, server-rendered D1 downloads (`42`) & stars (`3`), per-request `{{CSP_NONCE}}`, unified `bridgerbase_theme` key, `tsc --noEmit` + `8/8` Worker security tests PASS.
+  - Live `POST /api/admin/alerts/test` returned `{"sent":["ntfy"],"errors":[]}` on the dedicated `Sensegamein` Cloudflare account.
+- **Desktop Idle Headless Tray Metrics (`--minimized` on `DESKTOP-SENSER`):**
+  - **`VER=3.4.2`**, **`WS_MB=29.99`**, **`PRIV_MB=9.39`**, **`KIDS=0`** (`0` idle WebView2 procs), **`DCPU_10S=0.016`** (**`0.013%` CPU**), **`RESPONDING=True`**.
+- **Reliability & Architecture Upgrades:**
+  - Monotonic RTT timing (`Instant` nonce map in `session.rs`), honest `USB ADB` vs `ADB Wi-Fi` status pill (`is_wireless` serial detection in `adb.rs`), hidden top-level Win32 `WM_POWERBROADCAST` (`PBT_APMRESUMEAUTOMATIC` / `PBT_APMRESUMESUSPEND`) sleep/resume refresh (`mDNS` + `ADB` + `Core Audio`), atomic `.tmp → sync_all → .bak → rename` persistence (`config.rs`, `identity.rs`, `dock.rs`, `notifications.rs`, `scratchpad.json`, `hub_token.txt`), and Android `NotificationListenerService.requestRebind`.
+  - Auto-hydration on reconnect: `SM-E426B` auto-restarted on `MY_PACKAGE_REPLACED`, connected to `DESKTOP-SENSER` over LAN in **`0.36 s`**, re-synced notifications, auto-sent **`60/6,160` Gallery items in `273 ms`**, and auto-synced clipboard (`44 chars`) with zero button press and zero fatal exceptions.
+- **Desktop & Android Flagship UI Polish:**
+  - Desktop: `Calls & SMS` auto-sync on mount, dynamic Battery icon, real Ringer status, segmented `Normal | Vibrate | Silent`, toggleable Ring button; friendly Core Audio app names (`Chrome` instead of `chrome`), ignored self focus switch; aligned `Tailscale / WireGuard Remote` row.
+  - Android: redesigned `All Permissions Healthy` card (`8/8 active`, emerald tonal badge, `● Ready` dots, USB Boost card), distinct Material icons across all 5 PC Dock decks (`+`/`×`/`↻`/`|←`/`→|`/`Layers`), stop-dot-free sliders with fixed right-edge padding, real-sample gradient Desk Stand sparklines + `Volume %` + `Headphones` Output Switcher chip, unclipped `Live PC Keyboard`, segmented `Pad Size`, `Auto-Clipboard · Active`, top-right hero `Disconnect`, friendly device name on `About`, dimmed `Anonymous daily count` when auto-update is OFF.
+- **Automated Quality Gates:** `tsc --noEmit` (0 errors), Vite build (`406.7 kB` JS / `28.7 kB` CSS), `cargo clippy --release -- -D warnings` (0 warnings), Rust tests (`8/8`), Android `lintDebug` + `testDebugUnitTest` + `lintVitalRelease` + signed R8 `assembleRelease` PASS.
+- **Honest Transport Note:** `SM-E426B` was paired over Wi-Fi (`LAN · 64 ms` / wireless ADB `_adb-tls-connect._tcp`) because the PC's physical USB port previously returned Windows Code 43. Wired USB `<5 ms` latency requires a working data USB cable/port; BridgerDroid now accurately distinguishes `"ADB Wi-Fi"` from physical `"USB ADB"`. Note: `adb reverse --remove-all` only auto-restores on device re-attach, explicit probe, or sleep/resume (not continuous polling, preserving `<0.02%` idle CPU).
+
+---
+
 # BridgerDroid v3.3.0 — Live Hardware QA Audit
 
 **Date:** 2026-12-28  

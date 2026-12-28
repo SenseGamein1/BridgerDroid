@@ -417,7 +417,7 @@ export default function App() {
           <BridgerDroidLogo size={20} />
           <span>BridgerDroid</span>
           <span className="m3-muted m3-num" style={{ fontWeight: 400, fontSize: 11 }}>
-            v{dash?.app_version || "3.4.1"}
+            v{dash?.app_version || "3.4.2"}
           </span>
         </div>
         <div className="m3-titlebar-controls">
@@ -1388,8 +1388,8 @@ export default function App() {
                   </div>
 
                   <div className="m3-card">
-                    <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
-                      <div>
+                    <div className="m3-card-head" style={{ flexWrap: "nowrap", alignItems: "center", gap: 12 }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
                         <h2 className="m3-title"><Globe size={17} /> Tailscale / WireGuard Remote</h2>
                         <span className="m3-muted" style={{ fontSize: 12 }}>
                           Optional pinned IP so drops &amp; pings work away from home Wi-Fi.
@@ -1428,7 +1428,7 @@ export default function App() {
                   <div className="m3-card">
                     <h2 className="m3-title">Updates, Config &amp; Credits</h2>
                     <div className="m3-muted" style={{ fontSize: 12.5 }}>
-                      Built by <strong>Shreyansh Mishra</strong> · MIT Open Source · Zero Telemetry
+                      Built by <strong>Shreyansh Mishra</strong> · MIT Open Source · Zero IP Tracking · Optional Anonymous Count
                     </div>
                     <div className="m3-chips" style={{ flexWrap: "wrap" }}>
                       <button className="m3-btn outlined" onClick={() => setWizardOpen(true)}>

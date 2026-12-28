@@ -89,24 +89,18 @@ impl IdentityManager {
                 key_pkcs8_b64: base64_encode(&key_pkcs8),
                 spki_sha256,
             };
-            fs::create_dir_all(dir).map_err(|e| format!("mkdir identity: {e}"))?;
-            fs::write(
-                &id_path,
-                serde_json::to_string_pretty(&s).map_err(|e| format!("serialize id: {e}"))?,
-            )
-            .map_err(|e| format!("write identity: {e}"))?;
+            let json = serde_json::to_string_pretty(&s).map_err(|e| format!("serialize id: {e}"))?;
+            super::config::atomic_write_string(&id_path, &json)
+                .map_err(|e| format!("write identity: {e}"))?;
             s
         };
 
         let cert_bytes = base64_decode(&stored.cert_der_b64)?;
         let key_bytes = base64_decode(&stored.key_pkcs8_b64)?;
 
-        let peers_map: HashMap<String, TrustedPeer> = if peers_path.exists() {
-            let raw = fs::read_to_string(&peers_path).unwrap_or_default();
-            serde_json::from_str(&raw).unwrap_or_default()
-        } else {
-            HashMap::new()
-        };
+        let peers_map: HashMap<String, TrustedPeer> = super::config::read_string_with_bak(&peers_path)
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
 
         Ok(Self {
             device_id: stored.device_id,
@@ -167,7 +161,8 @@ impl IdentityManager {
         guard.insert(peer.device_id.clone(), peer);
         let json = serde_json::to_string_pretty(&*guard)
             .map_err(|e| format!("serialize peers: {e}"))?;
-        fs::write(&self.peers_path, json).map_err(|e| format!("write peers: {e}"))?;
+        super::config::atomic_write_string(&self.peers_path, &json)
+            .map_err(|e| format!("write peers: {e}"))?;
         Ok(())
     }
 
@@ -176,7 +171,8 @@ impl IdentityManager {
         guard.remove(device_id);
         let json = serde_json::to_string_pretty(&*guard)
             .map_err(|e| format!("serialize peers: {e}"))?;
-        fs::write(&self.peers_path, json).map_err(|e| format!("write peers: {e}"))?;
+        super::config::atomic_write_string(&self.peers_path, &json)
+            .map_err(|e| format!("write peers: {e}"))?;
         Ok(())
     }
 

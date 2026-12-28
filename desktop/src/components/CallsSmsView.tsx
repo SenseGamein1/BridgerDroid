@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  Battery,
   BatteryCharging,
   Bell,
   MessageSquare,
@@ -11,8 +12,10 @@ import {
   Smartphone,
   Thermometer,
   Volume2,
+  VolumeX,
   Wifi,
 } from "lucide-react";
+import { M3Segmented } from "./M3Controls";
 import type { CommsSnapshotDto } from "../types";
 
 type NotifyFn = (kind: "info" | "warn" | "err", text: string) => void;
@@ -24,6 +27,7 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
   const [smsBody, setSmsBody] = useState("");
   const [revTitle, setRevTitle] = useState("");
   const [revBody, setRevBody] = useState("");
+  const [ringing, setRinging] = useState(false);
 
   const load = () => {
     invoke<CommsSnapshotDto>("get_comms_snapshot").then(setComms).catch(() => {});
@@ -31,12 +35,22 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
 
   useEffect(() => {
     load();
+    // Auto-hydrate recent SMS threads immediately on opening Calls & SMS
+    invoke("request_sms_sync", { limit: 40 }).catch(() => {});
     const id = window.setInterval(load, 1600);
     return () => window.clearInterval(id);
   }, []);
 
   const tel = comms?.telemetry;
   const call = comms?.active_call;
+  const ringerSub =
+    tel?.ringer_mode === "silent"
+      ? "Sound muted"
+      : tel?.ringer_mode === "vibrate"
+      ? "Vibrate only"
+      : tel?.ringer_mode === "normal"
+      ? "Ring active"
+      : "Status";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -100,8 +114,8 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
           </div>
           <div className="m3-stat-grid">
             <div className="m3-stat-card">
-              <span className="m3-muted">
-                <BatteryCharging size={12} /> Battery
+              <span className="m3-muted" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                {tel?.is_charging ? <BatteryCharging size={13} /> : <Battery size={13} />} Battery
               </span>
               <strong className="m3-num" style={{ fontSize: 20 }}>
                 {tel ? `${tel.battery_pct}%` : "—"}
@@ -111,8 +125,8 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
               </span>
             </div>
             <div className="m3-stat-card">
-              <span className="m3-muted">
-                <Thermometer size={12} /> Temp
+              <span className="m3-muted" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <Thermometer size={13} /> Temp
               </span>
               <strong className="m3-num" style={{ fontSize: 20 }}>
                 {tel && tel.battery_temp_c > 0 ? `${tel.battery_temp_c.toFixed(1)}°C` : "—"}
@@ -122,8 +136,8 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
               </span>
             </div>
             <div className="m3-stat-card">
-              <span className="m3-muted">
-                <Wifi size={12} /> Signal
+              <span className="m3-muted" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <Wifi size={13} /> Signal
               </span>
               <strong className="m3-num" style={{ fontSize: 20 }}>
                 {tel ? `${tel.wifi_rssi_dbm}` : "—"}
@@ -131,47 +145,41 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
               <span className="m3-muted" style={{ fontSize: 11 }}>dBm Wi-Fi</span>
             </div>
             <div className="m3-stat-card">
-              <span className="m3-muted">
-                <Volume2 size={12} /> Ringer
+              <span className="m3-muted" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                {tel?.ringer_mode === "silent" ? <VolumeX size={13} /> : <Volume2 size={13} />} Ringer
               </span>
               <strong style={{ fontSize: 17, textTransform: "capitalize" }}>
                 {tel?.ringer_mode || "—"}
               </strong>
-              <span className="m3-muted" style={{ fontSize: 11 }}>
-                {tel && tel.storage_total_bytes > 0
-                  ? `${(tel.storage_free_bytes / 1e9).toFixed(0)} GB free`
-                  : "Storage"}
-              </span>
+              <span className="m3-muted" style={{ fontSize: 11 }}>{ringerSub}</span>
             </div>
           </div>
 
-          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
-            <button
-              className="m3-btn"
-              onClick={() =>
-                invoke("find_phone", { ringStart: true, ringerMode: null })
-                  .then(() => notify("info", "Ringing phone at max volume (bypasses silent)"))
-                  .catch((e) => notify("warn", String(e)))
-              }
-            >
-              Ring My Phone
-            </button>
-            <button
-              className="m3-btn outlined"
-              onClick={() => invoke("find_phone", { ringStart: false, ringerMode: null })}
-            >
-              Stop Ringing
-            </button>
-            {(["normal", "vibrate", "silent"] as const).map((mode) => (
+          <div className="m3-chips" style={{ flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+            <div className="m3-chips">
               <button
-                key={mode}
-                className={`m3-swatch ${tel?.ringer_mode === mode ? "active" : ""}`}
-                onClick={() => invoke("find_phone", { ringStart: false, ringerMode: mode }).then(load)}
-                style={{ textTransform: "capitalize" }}
+                className="m3-btn"
+                onClick={() =>
+                  invoke("find_phone", { ringStart: !ringing, ringerMode: null })
+                    .then(() => {
+                      setRinging(!ringing);
+                      notify("info", !ringing ? "Ringing phone at max volume (bypasses silent)" : "Stopped ringing");
+                    })
+                    .catch((e) => notify("warn", String(e)))
+                }
               >
-                {mode}
+                {ringing ? "Stop Ringing" : "Ring My Phone"}
               </button>
-            ))}
+            </div>
+            <M3Segmented
+              value={(tel?.ringer_mode || "normal") as "normal" | "vibrate" | "silent"}
+              onChange={(mode) => invoke("find_phone", { ringStart: false, ringerMode: mode }).then(load)}
+              options={[
+                { value: "normal", label: "Normal" },
+                { value: "vibrate", label: "Vibrate" },
+                { value: "silent", label: "Silent" },
+              ]}
+            />
           </div>
         </div>
 
@@ -216,7 +224,7 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
             className="m3-btn outlined"
             onClick={() => invoke("request_sms_sync", { limit: 40 }).then(() => notify("info", "Refreshing SMS threads…"))}
           >
-            <RefreshCw size={14} /> Sync SMS
+            <RefreshCw size={14} /> Refresh
           </button>
         </div>
 
@@ -262,7 +270,7 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
 
         <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 380, overflowY: "auto" }}>
           {(comms?.sms_messages ?? []).length === 0 ? (
-            <div className="m3-muted">No SMS synced yet — grant SMS permission on Android and click Sync SMS.</div>
+            <div className="m3-muted">No SMS loaded yet — grant SMS permission on Android to sync automatically.</div>
           ) : (
             (comms?.sms_messages ?? []).map((m) => (
               <div

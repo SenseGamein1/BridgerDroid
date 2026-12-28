@@ -694,11 +694,23 @@ private fun ConnectScreen(
                 )
             ) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        if (sessionState.connected) "Connected to ${sessionState.peerName}" else "Quick Pair",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (sessionState.connected) "Connected to ${sessionState.peerName}" else "Quick Pair",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (sessionState.connected) {
+                            TextButton(onClick = { service?.session?.disconnect() }) {
+                                Text("Disconnect", color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
+                        }
+                    }
                     if (sessionState.connected) {
                         Text(
                             "${sessionState.transport} · ${sessionState.rttMs?.let { "${it} ms" } ?: "measuring…"} · Live sync active",
@@ -723,9 +735,6 @@ private fun ConnectScreen(
                                     onBanner("Synced clipboard to PC")
                                 }
                             ) { Text("Push Clip", maxLines = 1) }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { service?.session?.disconnect() }) { Text("Disconnect") }
                         }
                     } else {
                         Text(
@@ -891,8 +900,14 @@ private fun ConnectScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            val clipLabel = if (
+                                clipEngine.contains("Auto", true) ||
+                                clipEngine.contains("ADB", true) ||
+                                clipEngine.contains("Accessibility", true) ||
+                                clipEngine.contains("Overlay", true)
+                            ) "Auto-Clipboard · Active" else "Clipboard · $clipEngine"
                             Text(
-                                "Clipboard: $clipEngine",
+                                clipLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )

@@ -1002,6 +1002,82 @@ impl PlatformBackend for WindowsBackend {
         });
     }
 
+    fn start_power_resume_listener(&self, on_resume: Box<dyn Fn() + Send + Sync>) {
+        // Hidden unowned top-level window (NOT HWND_MESSAGE) so Windows broadcasts WM_POWERBROADCAST!
+        use windows::core::w;
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
+            TranslateMessage, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, WM_POWERBROADCAST,
+            WNDCLASSW, WS_OVERLAPPED,
+        };
+
+        static RESUME_CB: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+        static LAST_RESUME: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        let _ = RESUME_CB.set(on_resume);
+
+        unsafe extern "system" fn pwr_wnd_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            if msg == WM_POWERBROADCAST {
+                let code = wparam.0 as u32;
+                if code == PBT_APMRESUMEAUTOMATIC || code == PBT_APMRESUMESUSPEND {
+                    let fire = {
+                        let mut g = LAST_RESUME.lock().unwrap_or_else(|e| e.into_inner());
+                        let now = std::time::Instant::now();
+                        if g.map(|prev| now.duration_since(prev).as_secs() >= 2).unwrap_or(true) {
+                            *g = Some(now);
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if fire {
+                        if let Some(cb) = RESUME_CB.get() {
+                            std::thread::spawn(cb);
+                        }
+                    }
+                }
+                return LRESULT(1);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+
+        std::thread::spawn(|| unsafe {
+            let class_name = w!("BridgerDroidPowerWatcher");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(pwr_wnd_proc),
+                lpszClassName: class_name,
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+            let Ok(hwnd) = CreateWindowExW(
+                Default::default(),
+                class_name,
+                w!(""),
+                WS_OVERLAPPED,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+            ) else {
+                return;
+            };
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, hwnd, 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        });
+    }
+
     fn is_fullscreen_game_active(&self) -> bool {
         use windows::Win32::UI::Shell::{
             SHQueryUserNotificationState, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
@@ -1835,11 +1911,38 @@ fn xml_escape(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 
+fn friendly_audio_app_name(raw: &str) -> String {
+    match raw.to_ascii_lowercase().as_str() {
+        "chrome" => "Chrome".to_string(),
+        "msedge" => "Edge".to_string(),
+        "firefox" => "Firefox".to_string(),
+        "brave" => "Brave".to_string(),
+        "spotify" => "Spotify".to_string(),
+        "discord" => "Discord".to_string(),
+        "code" => "VS Code".to_string(),
+        "vlc" => "VLC".to_string(),
+        "steam" => "Steam".to_string(),
+        "obs64" | "obs32" => "OBS".to_string(),
+        "teams" | "ms-teams" => "Teams".to_string(),
+        "zoom" => "Zoom".to_string(),
+        "telegram" => "Telegram".to_string(),
+        "whatsapp" => "WhatsApp".to_string(),
+        _ => {
+            let mut chars = raw.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => raw.to_string(),
+            }
+        }
+    }
+}
+
 fn read_core_audio_mixer() -> AudioMixerSnapshot {
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
-        eCapture, eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2,
-        IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        eCapture, eMultimedia, eRender, AudioSessionStateExpired, IAudioSessionControl2,
+        IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
+        DEVICE_STATE_ACTIVE,
     };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
@@ -1918,11 +2021,19 @@ fn read_core_audio_mixer() -> AudioMixerSnapshot {
                             if pid == 0 {
                                 continue;
                             }
+                            // Drop expired COM sessions while keeping active & recently paused audio apps
+                            if ctrl.GetState().ok() == Some(AudioSessionStateExpired) {
+                                continue;
+                            }
+                            let raw_name = process_name_for_pid(pid).unwrap_or_else(|| format!("PID {pid}"));
+                            if raw_name.to_ascii_lowercase().contains("bridgerdroid") {
+                                continue;
+                            }
+                            let app_name = friendly_audio_app_name(&raw_name);
                             let sid = ctrl2
                                 .GetSessionInstanceIdentifier()
                                 .map(|s| s.to_string().unwrap_or_default())
                                 .unwrap_or_else(|_| pid.to_string());
-                            let app_name = process_name_for_pid(pid).unwrap_or_else(|| format!("PID {pid}"));
                             snap.sessions.push(AudioSessionDto {
                                 session_id: sid,
                                 pid,

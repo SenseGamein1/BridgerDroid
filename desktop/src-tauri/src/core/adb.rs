@@ -20,6 +20,11 @@ pub struct AdbDevice {
     pub state: String,
     pub model: Option<String>,
     pub reverse_active: bool,
+    pub is_wireless: bool,
+}
+
+pub fn is_wireless_serial(serial: &str) -> bool {
+    serial.contains(':') || serial.contains("_adb-tls-connect")
 }
 
 pub struct AdbManager {
@@ -45,6 +50,14 @@ impl AdbManager {
 
     pub fn devices_snapshot(&self) -> Vec<AdbDevice> {
         self.devices.lock().expect("adb devices lock").clone()
+    }
+
+    /// Returns true only when at least one authorized ADB device is attached AND all of them
+    /// use wireless debugging (`ip:port` or `_adb-tls-connect`) rather than a physical USB cable.
+    pub fn active_devices_are_wireless_only(&self) -> bool {
+        let g = self.devices.lock().expect("adb devices lock");
+        let active: Vec<&AdbDevice> = g.iter().filter(|d| d.state == "device").collect();
+        !active.is_empty() && active.iter().all(|d| d.is_wireless)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -450,6 +463,7 @@ pub fn parse_adb_track_payload(text: &str) -> Vec<AdbDevice> {
             let serial = parts.next()?.to_string();
             let state = parts.next()?.to_string();
             Some(AdbDevice {
+                is_wireless: is_wireless_serial(&serial),
                 serial,
                 state,
                 model: None,
@@ -474,6 +488,7 @@ pub fn parse_adb_devices_l(text: &str) -> Vec<AdbDevice> {
                 .find(|p| p.starts_with("model:"))
                 .map(|p| p.trim_start_matches("model:").to_string());
             Some(AdbDevice {
+                is_wireless: is_wireless_serial(&serial),
                 serial,
                 state,
                 model,

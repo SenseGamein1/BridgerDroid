@@ -12,29 +12,41 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,6 +61,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -62,6 +76,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.bridgerdroid.app.BuildConfig
 import io.bridgerdroid.app.core.AndroidUpdateInfo
 import io.bridgerdroid.app.core.DiagnosticsLog
+import io.bridgerdroid.app.core.IdentityManager
 import io.bridgerdroid.app.core.OfflineQueue
 import io.bridgerdroid.app.core.UpdateChecker
 import io.bridgerdroid.app.core.WakeOnLan
@@ -408,42 +423,59 @@ fun PermissionHealthScreen(
                         }
                     }
 
-                    // Collapsible setup/permissions section so it stays out of the way once configured!
+                    // Collapsible setup/permissions section redesigned to match M3 surfaceContainer
                     item(key = "perms_header") {
+                        val badgeBg = if (allCoreHealthy) Color(0xFF0E2A20) else MaterialTheme.colorScheme.secondaryContainer
+                        val badgeTint = if (allCoreHealthy) Color(0xFF6EE7B7) else MaterialTheme.colorScheme.onSecondaryContainer
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { permsExpanded = !permsExpanded },
-                            shape = RoundedCornerShape(22.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (allCoreHealthy) androidx.compose.ui.graphics.Color(0xFF0E2A20)
-                                else MaterialTheme.colorScheme.primaryContainer
-                            )
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (allCoreHealthy) Color(0xFF1F543F) else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = badgeBg,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            if (allCoreHealthy) Icons.Default.CheckCircle else Icons.Default.WarningAmber,
+                                            contentDescription = null,
+                                            tint = badgeTint,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        if (allCoreHealthy) "All Permissions Healthy ✓ ($healthyCount/8)"
-                                        else "Permissions & Setup ($healthyCount/8 Enabled)",
+                                        if (allCoreHealthy) "All Permissions Healthy"
+                                        else "Permissions & Setup",
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = if (allCoreHealthy) androidx.compose.ui.graphics.Color(0xFF6EE7B7)
-                                        else MaterialTheme.colorScheme.onPrimaryContainer,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        if (permsExpanded) "Tap to collapse"
-                                        else "Tap to review Camera, Overlay, Gallery, Notifications & Battery",
+                                        if (permsExpanded) "$healthyCount/8 active · Tap to collapse"
+                                        else "$healthyCount/8 active · Review permissions or run USB boost",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 Icon(
                                     if (permsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -452,6 +484,32 @@ fun PermissionHealthScreen(
                     item(key = "perms_body") {
                         AnimatedVisibility(visible = permsExpanded) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Usb,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Run USB Permission Boost", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                "Connect USB or ADB Wi-Fi, then click 'Boost Phone Now' in Desktop → Health & Logs to grant READ_LOGS & Overlay in 1 click.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
                                 HealthRowCard(
                                     title = "Always-On & Boot Auto-Start",
                                     description = "Auto-starts on phone reboot and prevents Samsung One UI from sleeping BridgerDroid.",
@@ -736,15 +794,22 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text("Anonymous daily count", style = MaterialTheme.typography.bodySmall)
                             Text(
-                                "Zero IP, zero ID, zero cookies. OFF = 0 bytes sent to BridgerBase.",
+                                "Anonymous daily count",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (autoUpdateOn) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                            )
+                            Text(
+                                if (autoUpdateOn) "Zero IP, zero ID, zero cookies. OFF = 0 bytes sent to BridgerBase."
+                                else "Turn on Automatic update check to enable anonymous daily count.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (autoUpdateOn) 1f else 0.6f)
                             )
                         }
                         Switch(
-                            checked = telemetryOn,
+                            checked = autoUpdateOn && telemetryOn,
+                            enabled = autoUpdateOn,
                             onCheckedChange = {
                                 telemetryOn = it
                                 prefs.edit().putBoolean("telemetry_checkin_enabled", it).apply()
@@ -798,7 +863,11 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(service?.identity?.deviceName ?: "Android Device", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        IdentityManager.friendlyDeviceName(service?.identity?.deviceName),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     Text(
                         "TLS SPKI: ${service?.identity?.spkiSha256?.take(32).orEmpty()}...",
                         fontFamily = FontFamily.Monospace,
@@ -844,31 +913,50 @@ private fun HealthRowCard(
     actionLabel: String,
     onAction: () -> Unit
 ) {
+    val dotColor = if (ok) Color(0xFF34D399) else MaterialTheme.colorScheme.error
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(
                     description,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text(
-                    if (ok) "Status: Healthy" else "Status: Action Needed",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text(
+                        if (ok) "Ready" else "Action needed",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (ok) Color(0xFF6EE7B7) else MaterialTheme.colorScheme.error
+                    )
+                }
             }
-            Button(onClick = onAction) {
-                Text(actionLabel)
+            if (ok) {
+                FilledTonalButton(onClick = onAction) {
+                    Text(actionLabel, maxLines = 1)
+                }
+            } else {
+                Button(onClick = onAction) {
+                    Text(actionLabel, maxLines = 1)
+                }
             }
         }
     }
