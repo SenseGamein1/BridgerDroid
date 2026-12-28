@@ -36,7 +36,7 @@ export function securityHeaders(
   const frameSrc = turnstileEnabled ? " frame-src https://challenges.cloudflare.com;" : "";
   const h: Record<string, string> = {
     "Content-Security-Policy":
-      `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src ${scriptSrc}; connect-src 'self';${frameSrc} frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+      `default-src 'self'; img-src 'self' data: https://raw.githubusercontent.com; style-src 'self' 'unsafe-inline'; script-src ${scriptSrc}; connect-src 'self';${frameSrc} frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",

@@ -672,14 +672,25 @@ export default function App() {
                             )}
                           </div>
                         )}
-                        <div className="m3-num" style={{ opacity: 0.85, fontSize: 13 }}>
-                          {connected
-                            ? `${isUsb ? "USB Direct" : "Encrypted LAN"}${rtt != null ? ` · ${rtt} ms` : ""} · Live continuity active`
-                            : "Scan QR code below or plug in USB with Debugging enabled."}
+                        <div className="m3-num" style={{ opacity: 0.85, fontSize: 13, fontWeight: 450, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {connected ? (
+                            <>
+                              <span>{isUsb ? "USB Direct" : "Encrypted LAN"}</span>
+                              {rtt != null && (
+                                <>
+                                  {" · "}
+                                  <span style={{ display: "inline-block", minWidth: 48, textAlign: "center" }}>{rtt} ms</span>
+                                </>
+                              )}
+                              {" · Live continuity active"}
+                            </>
+                          ) : (
+                            "Scan QR code below or plug in USB with Debugging enabled."
+                          )}
                         </div>
                       </div>
                     </div>
-                    <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                    <div className="m3-chips" style={{ flexWrap: "nowrap", flexShrink: 0 }}>
                       {connected ? (
                         <>
                           <button
