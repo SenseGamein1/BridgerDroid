@@ -65,30 +65,22 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 ### Desktop (Windows 11 · Unified Material 3 · Phone Wallpaper Dynamic Theme)
 
 <p align="center">
-  <img src="docs/demo.gif" width="92%" alt="BridgerDroid v3.3.0 Desktop Walkthrough — 12-Second Tour" />
+  <img src="docs/demo.gif" width="92%" alt="BridgerDroid v3.4.0 Desktop Walkthrough" />
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/desktop-home.png" width="92%" alt="BridgerDroid v3.3 Material 3 Desktop — Active Daily Cockpit" />
+  <img src="docs/screenshots/desktop-dock.png" width="92%" alt="BridgerDroid v3.4.0 Material 3 Desktop — PC Dock & Audio Mixer" />
 </p>
 
-| Custom PC Dock (Keycaps + Live Mixer) | Segmented Mirror & Cam (Single-App + PiP) |
+| Calls, SMS & Find My Phone | Segmented Mirror & Cam (Single-App + PiP) |
 | :---: | :---: |
-| ![PC Dock & Audio Mixer](docs/screenshots/desktop-dock.png) | ![Mirror & Camera](docs/screenshots/desktop-mirror.png) |
+| ![Calls & SMS](docs/screenshots/desktop-calls.png) | ![Mirror & Camera](docs/screenshots/desktop-mirror.png) |
 
 | Windows Virtual Camera (Segmented Controls) | 1-Tap Wireless Headset Mode (Echo Guard) |
 | :---: | :---: |
 | ![Virtual Camera](docs/screenshots/desktop-camera.png) | ![Wireless Headset](docs/screenshots/desktop-headset.png) |
 
-| All Notifications (Ultra-Private Mode + Rules) | Popup Style Modes, Ultra-Private & Sticky Drawer |
-| :---: | :---: |
-| ![All Notifications](docs/screenshots/desktop-notifications.png) | ![Notification Rules](docs/screenshots/desktop-notifications-rules.png) |
-
-| Clipboard, Smart Chips & Custom Dropdowns | Native Phone Gallery (Auto-Hydrated + OCR) |
-| :---: | :---: |
-| ![Clipboard & OTP](docs/screenshots/desktop-clipboard.png) | ![Native Gallery](docs/screenshots/desktop-gallery.png) |
-
-| Balanced Settings, Wallpaper Sync & Remote IP | Universal Web ShareDrop (Zero-Install LAN) |
+| Settings, BridgerBase & Zero-PII Controls | Universal Web ShareDrop (Zero-Install LAN) |
 | :---: | :---: |
 | ![Desktop Settings](docs/screenshots/desktop-settings.png) | ![Web ShareDrop](docs/screenshots/desktop-sharedrop.png) |
 
