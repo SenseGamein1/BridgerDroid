@@ -50,8 +50,9 @@ function hexToHsl(hex: string): { h: number; s: number; l: number } {
 export function applyMaterialYouTheme(seedHex: string, mode: "light" | "dark" | "amoled") {
   const validHex = /^#[0-9a-fA-F]{6}$/.test(seedHex) ? seedHex : "#727CF5";
   const { h, s } = hexToHsl(validHex);
-  const sat = Math.max(38, Math.min(82, s));
-  const neutralSat = Math.max(8, Math.min(18, Math.round(sat * 0.24)));
+  const sat = Math.max(36, Math.min(78, s));
+  // Keep dark surfaces calm neutral charcoal with a subtle 3–6% tonal tint — never maroon bleed!
+  const neutralSat = Math.max(3, Math.min(6, Math.round(sat * 0.08)));
   const isDark = mode === "dark" || mode === "amoled";
   const isAmoled = mode === "amoled";
 
@@ -61,22 +62,22 @@ export function applyMaterialYouTheme(seedHex: string, mode: "light" | "dark" | 
   const tokens: Record<string, string> = isDark
     ? {
         "--md-bg": isAmoled ? "#000000" : `hsl(${h} ${neutralSat}% 7%)`,
-        "--md-surface": isAmoled ? "#08090c" : `hsl(${h} ${neutralSat}% 11%)`,
-        "--md-surface-high": isAmoled ? "#111318" : `hsl(${h} ${neutralSat + 4}% 16%)`,
-        "--md-surface-highest": isAmoled ? "#191c24" : `hsl(${h} ${neutralSat + 6}% 21%)`,
-        "--md-text": `hsl(${h} 14% 94%)`,
-        "--md-text-muted": `hsl(${h} 10% 66%)`,
-        "--md-outline": isAmoled ? "#222633" : `hsl(${h} ${neutralSat}% 24%)`,
-        "--md-primary": `hsl(${h} ${Math.min(88, sat + 10)}% 76%)`,
-        "--md-on-primary": `hsl(${h} ${sat}% 16%)`,
-        "--md-primary-container": `hsl(${h} ${Math.max(28, sat - 12)}% 25%)`,
-        "--md-on-primary-container": `hsl(${h} 90% 90%)`,
-        "--md-indicator": `hsl(${h} ${Math.max(28, sat - 14)}% 26%)`,
-        "--md-ok-bg": "rgba(16, 185, 129, 0.16)",
+        "--md-surface": isAmoled ? "#090a0d" : `hsl(${h} ${neutralSat}% 10.5%)`,
+        "--md-surface-high": isAmoled ? "#111318" : `hsl(${h} ${neutralSat + 1}% 14.5%)`,
+        "--md-surface-highest": isAmoled ? "#1a1d24" : `hsl(${h} ${neutralSat + 2}% 19%)`,
+        "--md-text": `hsl(${h} 8% 94%)`,
+        "--md-text-muted": `hsl(${h} 6% 66%)`,
+        "--md-outline": isAmoled ? "#242832" : `hsl(${h} ${neutralSat + 2}% 24%)`,
+        "--md-primary": `hsl(${h} ${Math.min(82, sat)}% 74%)`,
+        "--md-on-primary": `hsl(${h} 35% 13%)`,
+        "--md-primary-container": `hsl(${h} ${Math.min(44, Math.max(22, sat - 22))}% 22%)`,
+        "--md-on-primary-container": `hsl(${h} 78% 92%)`,
+        "--md-indicator": `hsl(${h} ${Math.min(40, Math.max(20, sat - 24))}% 21%)`,
+        "--md-ok-bg": "rgba(16, 185, 129, 0.14)",
         "--md-ok-text": "#6ee7b7",
-        "--md-warn-bg": "rgba(245, 158, 11, 0.16)",
+        "--md-warn-bg": "rgba(245, 158, 11, 0.14)",
         "--md-warn-text": "#fcd34d",
-        "--md-err-bg": "rgba(239, 68, 68, 0.16)",
+        "--md-err-bg": "rgba(239, 68, 68, 0.14)",
         "--md-err-text": "#fca5a5",
       }
     : {

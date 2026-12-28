@@ -10,6 +10,7 @@ import {
   Layers,
   Package,
   Play,
+  Plus,
   RefreshCw,
   ScanText,
   Send,
@@ -22,6 +23,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { KeycapRow } from "./M3Controls";
 import type {
   DockConfig,
   GalleryItemDto,
@@ -106,8 +108,18 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
   useEffect(() => {
     load();
     refreshList("", 90);
+    // Fast initial hydration while empty so Gallery never lingers on (0)!
+    let fastTicks = 0;
+    const fastId = window.setInterval(() => {
+      fastTicks += 1;
+      load();
+      if (fastTicks >= 8) window.clearInterval(fastId);
+    }, 350);
     const id = window.setInterval(load, 1500);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(fastId);
+      window.clearInterval(id);
+    };
   }, []);
 
   useEffect(() => {
@@ -281,7 +293,7 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
               Cache {((snap?.cache_size_bytes ?? 0) / (1024 * 1024)).toFixed(1)} MB
             </span>
             <button
-              className="m3-btn outlined"
+              className="m3-btn tonal"
               onClick={() => {
                 requestedThumbs.current.clear();
                 refreshList(activeBucket, limit);
@@ -290,7 +302,7 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
               <RefreshCw size={14} /> Refresh
             </button>
             <button
-              className="m3-btn text"
+              className="m3-btn outlined"
               onClick={() => {
                 requestedThumbs.current.clear();
                 invoke("gallery_clear_cache").then(load);
@@ -844,6 +856,11 @@ export function FilesShareDropView({
 export function DockAudioView({ notify }: { notify: NotifyFn }) {
   const [snap, setSnap] = useState<PeripheralsSnapshotDto | null>(null);
   const [activePageIdx, setActivePageIdx] = useState(0);
+  const [editMode, setEditMode] = useState(false);
+  const [addingTile, setAddingTile] = useState(false);
+  const [newLabel, setNewLabel] = useState("");
+  const [newPayload, setNewPayload] = useState("Ctrl+Alt+T");
+  const [newKind, setNewKind] = useState("hotkey");
   const [termuxScript, setTermuxScript] = useState("~/.shortcuts/tasks/backup.sh");
   const [termuxArgs, setTermuxArgs] = useState("");
 
@@ -859,6 +876,51 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
 
   const dock: DockConfig | undefined = snap?.dock;
   const page = dock?.pages[activePageIdx] ?? dock?.pages[0];
+
+  const handleAddTile = () => {
+    if (!dock || !page || !newLabel.trim() || !newPayload.trim()) return;
+    const nextPages = dock.pages.map((p) =>
+      p.id === page.id
+        ? {
+            ...p,
+            tiles: [
+              ...p.tiles,
+              {
+                id: `custom_${Date.now()}`,
+                label: newLabel.trim(),
+                icon: "zap",
+                color: "#727CF5",
+                action_kind: newKind,
+                payload: newPayload.trim(),
+                confirm: newKind === "power",
+              },
+            ],
+          }
+        : p
+    );
+    invoke("save_dock_config", { config: { ...dock, revision: dock.revision + 1, pages: nextPages } })
+      .then(() => {
+        setNewLabel("");
+        setAddingTile(false);
+        load();
+        notify("info", "Added custom tile & synced to phone!");
+      })
+      .catch((e) => notify("warn", String(e)));
+  };
+
+  const handleDeleteTile = (tileId: string) => {
+    if (!dock || !page) return;
+    const nextPages = dock.pages.map((p) =>
+      p.id === page.id ? { ...p, tiles: p.tiles.filter((t) => t.id !== tileId) } : p
+    );
+    invoke("save_dock_config", { config: { ...dock, revision: dock.revision + 1, pages: nextPages } })
+      .then(load)
+      .catch((e) => notify("warn", String(e)));
+  };
+
+  const focusName = snap?.active_foreground_process
+    ? snap.active_foreground_process.replace(/\.exe$/i, "").replace(/^./, (c) => c.toUpperCase())
+    : "";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -918,14 +980,36 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
 
       <div className="m3-bento">
         <div className="m3-card">
-          <div className="m3-card-head">
+          <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
             <h2 className="m3-title">
               <Sliders size={17} /> PC Dock Pages
             </h2>
-            <span className="m3-muted" style={{ fontSize: 12 }}>
-              Focus: {snap?.active_foreground_process || "—"}
-            </span>
+            <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+              {focusName && <span className="m3-mini-tag accent">Auto-switch: {focusName}</span>}
+              <button className="m3-btn outlined" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => setAddingTile((v) => !v)}>
+                <Plus size={13} /> Add Tile
+              </button>
+              <button className={`m3-btn ${editMode ? "tonal" : "outlined"}`} style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => setEditMode((v) => !v)}>
+                {editMode ? "Done" : "Edit"}
+              </button>
+            </div>
           </div>
+          {addingTile && (
+            <div className="m3-card tonal" style={{ padding: 12, gap: 8 }}>
+              <div className="m3-fields-row">
+                <input className="m3-select" placeholder="Tile label (e.g. Mute Mic)" value={newLabel} onChange={(e) => setNewLabel(e.target.value)} />
+                <input className="m3-select" placeholder="Payload (e.g. Ctrl+Shift+M)" value={newPayload} onChange={(e) => setNewPayload(e.target.value)} />
+              </div>
+              <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                {(["hotkey", "power", "media", "url"] as const).map((k) => (
+                  <button key={k} className={`m3-swatch ${newKind === k ? "active" : ""}`} style={{ textTransform: "capitalize" }} onClick={() => setNewKind(k)}>
+                    {k}
+                  </button>
+                ))}
+                <button className="m3-btn" style={{ padding: "5px 14px", fontSize: 12 }} onClick={handleAddTile}>Save Tile</button>
+              </div>
+            </div>
+          )}
           <div className="m3-chips" style={{ flexWrap: "wrap" }}>
             {(dock?.pages ?? []).map((p, idx) => (
               <button
@@ -940,11 +1024,16 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
           {page && (
             <div className="m3-dock-grid">
               {page.tiles.map((t) => (
-                <div key={t.id} className="m3-dock-tile" style={{ borderLeft: `4px solid ${t.color}` }}>
-                  <strong style={{ fontSize: 13 }}>{t.label}</strong>
-                  <span className="m3-muted m3-mono" style={{ fontSize: 11 }}>
-                    {t.action_kind}: {t.payload}
-                  </span>
+                <div key={t.id} className="m3-dock-tile" style={{ borderLeft: `4px solid ${t.color}`, position: "relative" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                    <strong style={{ fontSize: 13 }}>{t.label}</strong>
+                    {editMode && (
+                      <button className="m3-win-btn close" title="Remove tile" onClick={() => handleDeleteTile(t.id)}>
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                  <KeycapRow actionKind={t.action_kind} payload={t.payload} />
                 </div>
               ))}
             </div>
@@ -960,6 +1049,7 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
             <div style={{ display: "flex", alignItems: "center", gap: 8, width: "62%" }}>
               <button
                 className="m3-win-btn"
+                title={snap?.mixer.master_muted ? "Unmute Master" : "Mute Master"}
                 onClick={() =>
                   invoke("set_audio_volume", {
                     targetId: "__master__",
@@ -992,7 +1082,13 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
               </span>
             </div>
           </div>
-          {(snap?.mixer.sessions ?? []).map((s) => (
+          {(snap?.mixer.sessions ?? []).length === 0 ? (
+            <div className="m3-card tonal" style={{ padding: 12, textAlign: "center" }}>
+              <span className="m3-muted" style={{ fontSize: 12 }}>
+                No apps are playing audio right now — sliders appear here automatically when media starts.
+              </span>
+            </div>
+          ) : (snap?.mixer.sessions ?? []).map((s) => (
             <div className="m3-row" key={s.session_id}>
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 140 }}>
                 {s.app_name}

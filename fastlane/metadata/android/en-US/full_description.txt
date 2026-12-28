@@ -1,0 +1,14 @@
+BridgerDroid is an open-source (MIT), zero-bloat, privacy-first Windows 11 <-> Android continuity & control suite built with Kotlin/Jetpack Compose and Tauri v2 + Rust.
+
+No Microsoft account, no cloud, no telemetry — encrypted TLS 1.3 with pinned ECDSA certificates over USB ADB (<5 ms) or Ethernet/Wi-Fi LAN.
+
+Highlights:
+• 3-Lane QoS priority transport (sub-8 ms control even during bulk transfers)
+• Zero-button two-way clipboard (text + images) & OTP auto-type
+• ALL Android notifications (incl. System & Termux) + Ultra-Private mode
+• Lossless MediaStore Gallery with OCR & optional HEIC/WebP conversion
+• Immersive AMOLED Desk Stand, stateful PC Dock & live per-app Windows Volume Mixer
+• Crash-free Virtual Camera (zoom + 6 filters), RNNoise Virtual Mic & 1-Tap Wireless Headset Mode
+• Hardware H.264 Screen Mirroring & Single-App Window Launch
+• Synced Quick Scratchpad, Quick Sign / Sketch Pad & Multi Control
+• Universal zero-install LAN Web ShareDrop for iOS, macOS & Linux

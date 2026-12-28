@@ -43,6 +43,10 @@ pub struct AppSettings {
     pub remote_peer_ip: String,
     pub auto_update_check: bool,
     pub termux_hooks_enabled: bool,
+    pub convert_heic_webp: bool,
+    pub wireless_headset_echo_guard: bool,
+    pub desk_stand_auto_launch: bool,
+    pub device_friendly_names: BTreeMap<String, String>,
     pub modules: BTreeMap<String, bool>,
 }
 
@@ -124,6 +128,10 @@ impl Default for AppSettings {
             remote_peer_ip: String::new(),
             auto_update_check: true,
             termux_hooks_enabled: true,
+            convert_heic_webp: false,
+            wireless_headset_echo_guard: true,
+            desk_stand_auto_launch: false,
+            device_friendly_names: BTreeMap::new(),
             modules,
         }
     }

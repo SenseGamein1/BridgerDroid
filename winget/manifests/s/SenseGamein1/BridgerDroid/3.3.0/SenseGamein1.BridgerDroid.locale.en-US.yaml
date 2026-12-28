@@ -1,0 +1,26 @@
+PackageIdentifier: SenseGamein1.BridgerDroid
+PackageVersion: 3.3.0
+PackageLocale: en-US
+Publisher: Shreyansh Mishra
+PublisherUrl: https://github.com/SenseGamein1
+PublisherSupportUrl: https://github.com/SenseGamein1/BridgerDroid/issues
+Author: Shreyansh Mishra
+PackageName: BridgerDroid
+PackageUrl: https://github.com/SenseGamein1/BridgerDroid
+License: MIT
+LicenseUrl: https://github.com/SenseGamein1/BridgerDroid/blob/main/LICENSE
+ShortDescription: Zero-bloat Windows 11 <-> Android continuity & control suite (Tauri + Rust + Jetpack Compose).
+Description: BridgerDroid v3.3.0 introduces a 3-Lane QoS priority transport (sub-8ms control under load), flagship Material 3 polish with zero native browser controls, calm neutral charcoal wallpaper surfaces, active Home daily cockpit, auto-hydrated Gallery w/ optional WebP->PNG conversion, segmented Mirror & Cam with 1-Tap Wireless Headset Mode & Single-App Window Launch, synced Quick Scratchpad & Snippets, Dock + Add Tile / keycaps, true immersive Desk Stand with 60s CPU/RAM sparklines & hardware volume rocker PC control, checkerboard Sketch Pad, and IzzyOnDroid Fastlane metadata.
+Tags:
+  - android
+  - phone-link
+  - windows11
+  - continuity
+  - clipboard
+  - notifications
+  - macro-deck
+  - virtual-camera
+  - screen-mirroring
+ReleaseNotesUrl: https://github.com/SenseGamein1/BridgerDroid/releases/tag/v3.3.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

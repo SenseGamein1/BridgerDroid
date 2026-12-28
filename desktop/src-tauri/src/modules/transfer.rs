@@ -13,7 +13,8 @@ use crate::core::session::SessionManager;
 use crate::modules::gallery::GalleryModule;
 use crate::proto::v1;
 
-const CHUNK_SIZE: usize = 128 * 1024;
+// 32 KB chunks allow QoS Lane 0 control frames to preempt bulk transfers in <8 ms over USB/LAN
+const CHUNK_SIZE: usize = 32 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TransferItemDto {

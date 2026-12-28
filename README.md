@@ -17,7 +17,7 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
   <img src="https://img.shields.io/badge/Windows_11-Native_Tier_1-0078D4?style=flat-square&logo=windows11&logoColor=white" alt="Windows 11" />
   <img src="https://img.shields.io/badge/Android_8.0+-Native_Tier_1-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/iOS_&_macOS-ShareDrop_Web_+_Preview-121420?style=flat-square&logo=apple&logoColor=white" alt="macOS and iOS" />
-  <img src="https://img.shields.io/badge/Idle_RAM-28.6_MB_(7.9_MB_Priv)-16A34A?style=flat-square" alt="28.6 MB Idle RAM" />
+  <img src="https://img.shields.io/badge/Idle_RAM-26.7_MB_(7.9_MB_Priv)-16A34A?style=flat-square" alt="26.7 MB Idle RAM" />
   <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
 
@@ -53,35 +53,43 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 ### Desktop (Windows 11 · Unified Material 3 · Phone Wallpaper Dynamic Theme)
 
 <p align="center">
-  <img src="docs/screenshots/desktop-home.png" width="92%" alt="BridgerDroid v3.2 Material 3 Desktop — Live Phone Wallpaper Accent Sync" />
+  <img src="docs/demo.gif" width="92%" alt="BridgerDroid v3.3.0 Desktop Walkthrough — 12-Second Tour" />
 </p>
 
-| All Notifications (Ultra-Private Mode + Rules) | Custom PC Dock, RNNoise Mic & AudioRelay |
-| :---: | :---: |
-| ![All Notifications](docs/screenshots/desktop-notifications.png) | ![PC Dock & Audio Mixer](docs/screenshots/desktop-dock.png) |
+<p align="center">
+  <img src="docs/screenshots/desktop-home.png" width="92%" alt="BridgerDroid v3.3 Material 3 Desktop — Active Daily Cockpit" />
+</p>
 
-| Native Phone Gallery (Justified Grid + OCR) | Hardware Screen Mirroring & Virtual Cam PiP |
+| Custom PC Dock (Keycaps + Live Mixer) | Segmented Mirror & Cam (Single-App + PiP) |
 | :---: | :---: |
-| ![Native Gallery](docs/screenshots/desktop-gallery.png) | ![Mirror & Camera](docs/screenshots/desktop-mirror.png) |
+| ![PC Dock & Audio Mixer](docs/screenshots/desktop-dock.png) | ![Mirror & Camera](docs/screenshots/desktop-mirror.png) |
 
-| Clipboard, Smart Chips & OTP Auto-Type | Universal Web ShareDrop (Zero-Install LAN) |
+| Windows Virtual Camera (Segmented Controls) | 1-Tap Wireless Headset Mode (Echo Guard) |
 | :---: | :---: |
-| ![Clipboard & OTP](docs/screenshots/desktop-clipboard.png) | ![Web ShareDrop](docs/screenshots/desktop-sharedrop.png) |
+| ![Virtual Camera](docs/screenshots/desktop-camera.png) | ![Wireless Headset](docs/screenshots/desktop-headset.png) |
 
-| Settings, Wallpaper Sync, Remote IP & Updates | Popup Style Modes, Ultra-Private & App Matrix |
+| All Notifications (Ultra-Private Mode + Rules) | Popup Style Modes, Ultra-Private & Sticky Drawer |
 | :---: | :---: |
-| ![Desktop Settings](docs/screenshots/desktop-settings.png) | ![Notification Rules](docs/screenshots/desktop-notifications-rules.png) |
+| ![All Notifications](docs/screenshots/desktop-notifications.png) | ![Notification Rules](docs/screenshots/desktop-notifications-rules.png) |
 
-> *Screenshots captured live on Windows 11 + Samsung Galaxy F42 5G (`SM-E426B`, Android 13 / One UI 5.1) with personal content omitted. See [QA_AUDIT.md](QA_AUDIT.md) for verified v3.2.0 metrics.*
+| Clipboard, Smart Chips & Custom Dropdowns | Native Phone Gallery (Auto-Hydrated + OCR) |
+| :---: | :---: |
+| ![Clipboard & OTP](docs/screenshots/desktop-clipboard.png) | ![Native Gallery](docs/screenshots/desktop-gallery.png) |
+
+| Balanced Settings, Wallpaper Sync & Remote IP | Universal Web ShareDrop (Zero-Install LAN) |
+| :---: | :---: |
+| ![Desktop Settings](docs/screenshots/desktop-settings.png) | ![Web ShareDrop](docs/screenshots/desktop-sharedrop.png) |
+
+> *Screenshots captured live on Windows 11 + Samsung Galaxy F42 5G (`SM-E426B`) with personal content omitted. See [QA_AUDIT.md](QA_AUDIT.md) for verified v3.3.0 metrics.*
 
 ---
 
 ## Why BridgerDroid?
 
-| Capability | BridgerDroid v3.2 | Microsoft Phone Link |
+| Capability | BridgerDroid v3.3 | Microsoft Phone Link |
 | :--- | :---: | :---: |
-| **Desktop Idle Tray RAM** | **28.6 MB WS / 7.9 MB private** (`0` idle WebView2 procs!) | 180–350+ MB |
-| **Idle CPU** | **< 0.2%** (event-driven `WM_CLIPBOARDUPDATE`, zero polling) | Elevated background |
+| **Desktop Idle Tray RAM** | **26.7 MB WS / 7.9 MB private** (`0` idle WebView2 procs!) | 180–350+ MB |
+| **Idle CPU** | **0.02%** (`0.016 s` / 10 s; event-driven `WM_CLIPBOARDUPDATE`) | Elevated background |
 | **Account / Cloud Required** | **None** — 100% local TLS 1.3 + pinned ECDSA P-256 | Microsoft Account required |
 | **Ethernet-Only PC Support** | **Yes** — mDNS + UDP broadcast fallback | Limited |
 | **Wired USB Latency** | **3–5 ms** — automatic ADB reverse tunneling | No |
@@ -102,14 +110,17 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 
 ## Features
 
-### Tier 1 — Native Windows 11 & Android (`v3.2.0`, Live Hardware Verified)
+### Tier 1 — Native Windows 11 & Android (`v3.3.0`, Live Hardware Verified)
 
-- **Unified Material 3 Studio (Desktop ↔ Android)**
-  - **Dynamic Sidebar & First-Run Setup Wizard** — hide unused modules from the Navigation Rail via the visual **Modules** drawer, greet brand-new installs with a 3-step 30-second QR/USB setup wizard, and switch paired devices from the **Multi-Device Quick Switcher Pill**.
-  - **Phone Wallpaper → PC Dynamic Accent Sync** (pulls live `WallpaperManager` seed color from Android), plus Windows Accent, Light, Dark, and **Pure AMOLED Black** modes.
-  - **Lazy System Tray Quick-Flyout (`380×520`)** & **Borderless PiP Window** — float Screen Mirroring or Virtual Camera preview always-on-top with hover-only controls; **native Windows taskbar progress (`ITaskbarList3`)** fills during transfers.
-  - **Global Command Palette (`Ctrl+K`)**, **2-Second System Self-Test** (with **Copy Redacted Diagnostic Report**), **Tailscale / WireGuard Remote Mode**, **i18n scaffolding (`en.json`)**, auto-collapsing slim icon rail (`<820px`), `tabular-nums` everywhere, **zero idle breathing animations**.
-  - **Android Adaptive Polish** — **Android 14/15/16-safe `MirrorForegroundService`** (eliminates startup `mediaProjection` crashes), **Ambient Light Auto-Dimming (`Sensor.TYPE_LIGHT`)** on Desk Stand, **Material You `<monochrome>` themed icon**, **Predictive Back**, ongoing notification **1-tap `Stop Streams`**, **Dual-Pane tablet/foldable/DeX rail**, and local uncaught crash reporter (`last_crash.txt`).
+- **3-Lane QoS Transport & Peak Reliability**
+  - Priority writer across Rust & Kotlin (`CHANNEL_CONTROL > CHANNEL_REALTIME > CHANNEL_BULK` with `32 KB` bulk chunk pacing and drop-old media conflation) keeps Trackpad, Dock, and Ping responsive (`2–4 ms` LAN/USB) even during large file drops — **100% backward-compatible wire protocol**.
+  - **Self-healing reconnect**, strict **SemVer policy** ([VERSIONING.md](VERSIONING.md)), **IzzyOnDroid Fastlane metadata** (`fastlane/metadata/android/en-US/`), and **1-click Obtainium auto-updates** ([obtainium.json](obtainium.json)).
+- **Unified Flagship Material 3 Studio (Zero Raw Browser Controls)**
+  - **Calm Neutral Charcoal Dark Surfaces** (3–6% subtle wallpaper tint cap — zero saturated color bleed), custom `<M3Switch>`, `<M3Segmented>`, `<M3Select>`, tactile **Keycap Badges** (`Win` `Shift` `S`), real Windows accent swatch dot, bottom-left **connected device pill & switcher**, and friendly device names (`SM-E426B` → `Galaxy F42 5G` + click-to-rename).
+  - **Active Home Daily Cockpit** (Recent Phone Captures, Latest Clipboard, Audio Output Switcher, Unread Notifications, **Device & Setup** drawer) + **Synced Quick Scratchpad & Snippet Vault** (`ScratchpadSync`).
+  - **Dynamic Sidebar & First-Run Setup Wizard**, **Lazy Tray Quick-Flyout**, **Borderless PiP**, **`ITaskbarList3` Taskbar Progress**, **`Ctrl+K` Command Palette**, **2-Second System Self-Test** (w/ redacted report), and **Tailscale/WireGuard Remote Mode**.
+  - **Segmented `Mirror & Cam` Studio** (`Screen Mirroring · Virtual Camera · Mic & Wireless Headset`) with **1-Tap Wireless Headset Mode** (AudioRelay + RNNoise Mic w/ echo guard) and **Single-App Window Launch** (USB ADB or PiP fallback).
+  - **Overhauled Android UI** — True **immersive fullscreen `HorizontalPager` Desk Stand** (`WindowInsetsControllerCompat`, auto-fade chrome, 60s CPU/RAM `Canvas` sparklines, `12h/24h`, `Auto-Dim`, smart idle hero tiles, **hardware volume rocker → PC volume**), live auto-synced Volume Mixer w/ Material icons, segmented **Control Tab** (`Trackpad · Cam & Mic · Sketch`), **dark-slate checkerboard Sketch Pad** w/ Redo & S-Pen filter, status dots on Features, and collapsible **`All Permissions Healthy ✓`** banner on Health.
 - **Single-Alert Notifications (incl. Android System & Termux) + Ultra-Private Mode**
   - **1-Click Ultra-Private Popups Toggle** — suppress logos completely and show only `"1 new notification"` with granular toggles for app name, sender name, short snippet, and max character length (`0/15/24/40/80`).
   - Strict **single-choice Notification Style Mode** (never fires duplicates): **Concise / Short**, **Balanced**, **Rich** (inline hero images & threads), **Private**, and **Whisper Pill**, with a **Live Test Toast preview** inside the slide-over **Rules & Privacy Drawer**.
@@ -132,15 +143,15 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 | :--- | :---: | :--- |
 | **macOS Desktop (`platform/macos.rs`)** | CI Checked / Preview | Shared Tauri/Rust core; automated macOS `.dmg` workflow in `.github/workflows/release.yml` |
 | **iOS Companion (`/ios` SwiftUI)** | Community Preview | SwiftUI protocol scaffold (requires Xcode); iPhone/iPad works day-1 via **Web ShareDrop** |
-| **Chrome Extension (`browser-ext/`)** | Packaged (`v3.2.0`) | Manifest V3 `.zip` with right-click send link/image/text to phone + timestamp-preserving tab handoff |
+| **Chrome Extension (`browser-ext/`)** | Packaged (`v3.3.0`) | Manifest V3 `.zip` with right-click send link/image/text to phone + timestamp-preserving tab handoff |
 
 ---
 
 ## 3-Step Setup
 
 1. **Download from [Releases](https://github.com/SenseGamein1/BridgerDroid/releases/latest):**
-   - Windows: `BridgerDroid_3.2.0_x64-setup.exe` (configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll`).
-   - `winget` manifest: `winget/manifests/s/SenseGamein1/BridgerDroid/3.2.0/`.
+   - Windows: `BridgerDroid_3.3.0_x64-setup.exe` (configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll`).
+   - `winget` manifest: `winget/manifests/s/SenseGamein1/BridgerDroid/3.3.0/`.
    - Android: `app-release.apk` (signed, R8-minified, Android 8.0+ / API 26–35) — or import [`obtainium.json`](obtainium.json) into **[Obtainium](https://github.com/ImranR98/Obtainium)** for automatic APK updates straight from GitHub Releases!
    - Optional: `BridgerDroid-ChromeExt.zip` (load unpacked in `chrome://extensions`).
 2. **Install & Launch Both Apps:**
@@ -183,7 +194,7 @@ npm --prefix desktop run tauri build
 - `windows-vcam/` — MSVC COM `MFCreateVirtualCamera` DLL (`bridgerdroid_vcam.dll`) with zero-admin per-user `HKCU` registration.
 - `android/app/src/main/java/io/bridgerdroid/app/` — Kotlin + Jetpack Compose M3, `BridgeForegroundService` + Android 14+ `MirrorForegroundService`, `MirrorModule`, `CameraStreamModule`, `ClipboardModule` (3-tier), `OfflineQueue`, `BiometricApproval`, Home Widget & Quick Settings Tiles.
 - `installer/firewall-hooks.nsh` — NSIS Private-LAN firewall, Explorer context menu & clean uninstall hooks.
-- `browser-ext/` & `ios/` — Manifest V3 Chrome extension (`v3.2.0`) & community SwiftUI scaffold.
+- `browser-ext/` & `ios/` — Manifest V3 Chrome extension (`v3.3.0`) & community SwiftUI scaffold.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md), [PROTOCOL.md](PROTOCOL.md), and [QA_AUDIT.md](QA_AUDIT.md).
 

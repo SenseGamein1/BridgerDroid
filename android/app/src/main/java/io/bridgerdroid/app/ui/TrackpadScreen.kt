@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,7 +22,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Mic
@@ -75,9 +82,11 @@ fun TrackpadScreen(
     var lastLiveText by remember { mutableStateOf("") }
     var presentationMode by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("bridgerdroid_prefs", android.content.Context.MODE_PRIVATE) }
+    var subMode by remember { mutableIntStateOf(0) } // 0=Trackpad, 1=Cam & Mic, 2=Sketch & Power
     var padSize by remember { mutableStateOf(prefs.getString("trackpad_size", "normal") ?: "normal") }
     var camLens by remember { mutableStateOf("front") }
     var camTorch by remember { mutableStateOf(false) }
+    var camPreviewOff by remember { mutableStateOf(false) }
 
     val camActive by (service?.cameraStreamModule?.active?.collectAsState() ?: remember { mutableStateOf(false) })
     val camErr by (service?.cameraStreamModule?.lastError?.collectAsState() ?: remember { mutableStateOf<String?>(null) })
@@ -124,10 +133,26 @@ fun TrackpadScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "mod_bar") {
+        item(key = "control_switcher") {
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                listOf("Trackpad", "Cam & Mic", "Sketch").forEachIndexed { idx, lbl ->
+                    SegmentedButton(
+                        selected = subMode == idx,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            subMode = idx
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = 3),
+                        label = { Text(lbl, maxLines = 1) }
+                    )
+                }
+            }
+        }
+
+        if (subMode == 0) item(key = "mod_bar") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item {
                     FilterChip(
@@ -148,7 +173,7 @@ fun TrackpadScreen(
             }
         }
 
-        if (presentationMode) {
+        if (subMode == 0 && presentationMode) {
             item(key = "present_controls") {
                 Row(
                     modifier = Modifier.fillMaxWidth().height(150.dp),
@@ -174,7 +199,7 @@ fun TrackpadScreen(
             }
         }
 
-        item(key = "pad") {
+        if (subMode == 0) item(key = "pad") {
             val padHeight = when (padSize) {
                 "large" -> 360.dp
                 "huge" -> 500.dp
@@ -265,7 +290,7 @@ fun TrackpadScreen(
             }
         }
 
-        item(key = "buttons") {
+        if (subMode == 0) item(key = "buttons") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -285,7 +310,7 @@ fun TrackpadScreen(
             }
         }
 
-        item(key = "scroll_gestures") {
+        if (subMode == 0) item(key = "scroll_gestures") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -305,7 +330,7 @@ fun TrackpadScreen(
             }
         }
 
-        item(key = "sensitivity") {
+        if (subMode == 0) item(key = "sensitivity") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -322,7 +347,7 @@ fun TrackpadScreen(
             }
         }
 
-        item(key = "live_keyboard") {
+        if (subMode == 0) item(key = "live_keyboard") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -420,7 +445,55 @@ fun TrackpadScreen(
             }
         }
 
-        item(key = "mic_only") {
+        if (subMode == 1) item(key = "wireless_headset_combo") {
+            val relayState by (service?.audioRelayModule?.state?.collectAsState() ?: remember {
+                mutableStateOf(io.bridgerdroid.app.modules.AudioRelayUiState())
+            })
+            val comboOn = relayState.active && micState.streaming
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (comboOn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Wireless Headset Mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (comboOn) "PC Audio + RNNoise Mic both live (keep earphones plugged in)"
+                            else "1-tap AudioRelay + Mic combo — use wired earphones wirelessly",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Button(onClick = {
+                        if (comboOn) {
+                            service?.stopMicStream()
+                            service?.audioRelayModule?.requestRelay(scope, false)
+                            onBanner("Stopped Wireless Headset Mode")
+                        } else {
+                            val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            if (!ok) {
+                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                service?.startMicStream()
+                                service?.audioRelayModule?.requestRelay(scope, true)
+                                onBanner("Wireless Headset Mode ON — keep earphones plugged in to avoid echo!")
+                            }
+                        }
+                    }) {
+                        Text(if (comboOn) "Stop" else "Start", maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        if (subMode == 1) item(key = "mic_only") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -501,7 +574,7 @@ fun TrackpadScreen(
             }
         }
 
-        item(key = "use_as_camera") {
+        if (subMode == 1) item(key = "use_as_camera") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -568,7 +641,10 @@ fun TrackpadScreen(
                         Text("${"%.1f".format(camZoom)}×", style = MaterialTheme.typography.labelSmall)
                     }
 
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         val filters = listOf(
                             "none" to "Natural",
                             "warm" to "Warm",
@@ -577,24 +653,28 @@ fun TrackpadScreen(
                             "vivid" to "Vivid",
                             "cinema" to "Cinema"
                         )
-                        items(filters.size) { i ->
-                            val (fid, flbl) = filters[i]
+                        filters.forEach { (fid, flbl) ->
                             FilterChip(
                                 selected = camFilter == fid,
                                 onClick = { service?.cameraStreamModule?.setFilter(fid) },
-                                label = { Text(flbl, maxLines = 1) }
+                                label = { Text(flbl, maxLines = 1, softWrap = false) }
                             )
                         }
+                        FilterChip(
+                            selected = camPreviewOff,
+                            onClick = { camPreviewOff = !camPreviewOff },
+                            label = { Text(if (camPreviewOff) "Preview Off" else "Preview On", maxLines = 1, softWrap = false) }
+                        )
                     }
                 }
             }
         }
 
-        item(key = "sketch_pad") {
+        if (subMode == 2) item(key = "sketch_pad") {
             SketchPadCard(service = service, onBanner = onBanner)
         }
 
-        item(key = "power") {
+        if (subMode == 2) item(key = "power") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),

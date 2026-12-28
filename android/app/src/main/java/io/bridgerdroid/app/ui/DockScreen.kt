@@ -12,7 +12,17 @@ import android.hardware.SensorManager
 import android.os.BatteryManager
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,38 +35,51 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloseFullscreen
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WebAsset
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,9 +87,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -76,17 +104,39 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import io.bridgerdroid.app.core.BiometricApproval
 import io.bridgerdroid.app.modules.DockPageUi
 import io.bridgerdroid.app.modules.DockTileUi
 import io.bridgerdroid.app.modules.MixerStateUi
 import io.bridgerdroid.app.modules.PcMediaInfo
 import io.bridgerdroid.app.proto.MediaAction
+import io.bridgerdroid.app.proto.PowerAction
 import io.bridgerdroid.app.service.BridgeForegroundService
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+object DeskStandState {
+    @Volatile
+    var active: Boolean = false
+}
+
+private fun tileIcon(tile: DockTileUi): ImageVector = when {
+    tile.label.contains("Lock", true) -> Icons.Default.Lock
+    tile.label.contains("Sleep", true) || tile.label.contains("Monitor", true) -> Icons.Default.NightlightRound
+    tile.label.contains("Snip", true) || tile.label.contains("Shot", true) -> Icons.Default.CameraAlt
+    tile.label.contains("Mute", true) -> Icons.Default.MicOff
+    tile.label.contains("Tab", true) -> Icons.Default.Tab
+    tile.label.contains("Desk", true) || tile.label.contains("Snap", true) -> Icons.Default.WebAsset
+    tile.actionKind == "termux" || tile.label.contains("Term", true) -> Icons.Default.Terminal
+    tile.actionKind == "media" -> Icons.Default.PlayArrow
+    else -> Icons.Default.Bolt
+}
 
 @Composable
 fun DockScreen(
@@ -104,23 +154,44 @@ fun DockScreen(
     val mixer by (service?.dockModule?.mixer?.collectAsState() ?: remember { mutableStateOf(MixerStateUi()) })
     val pcMedia by (service?.commsModule?.pcMedia?.collectAsState() ?: remember { mutableStateOf(PcMediaInfo()) })
     val cpuRam by (service?.commsModule?.pcCpuRam?.collectAsState() ?: remember { mutableStateOf(0f to 0f) })
+    val sessionState by (service?.session?.state?.collectAsState() ?: remember { mutableStateOf(io.bridgerdroid.app.core.SessionState()) })
 
+    // Live auto-sync Windows Volume Mixer every 3s while Dock tab is visible (no manual Sync button needed!)
     LaunchedEffect(service) {
-        service?.dockModule?.requestMixerSync(scope)
+        while (true) {
+            service?.dockModule?.requestMixerSync(scope)
+            delay(3_000L)
+        }
     }
 
     BackHandler(enabled = deskStandActive) {
+        DeskStandState.active = false
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         onDeskStandChanged(false)
     }
 
     DisposableEffect(deskStandActive, activity) {
+        DeskStandState.active = deskStandActive
+        val win = activity?.window
+        if (win != null) {
+            val ctrl = WindowCompat.getInsetsController(win, win.decorView)
+            ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (deskStandActive) {
+                ctrl.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                ctrl.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
         activity?.requestedOrientation = if (deskStandActive) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         onDispose {
+            DeskStandState.active = false
+            if (win != null) {
+                WindowCompat.getInsetsController(win, win.decorView).show(WindowInsetsCompat.Type.systemBars())
+            }
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             if (deskStandActive) onDeskStandChanged(false)
         }
@@ -157,15 +228,22 @@ fun DockScreen(
     }
 
     if (deskStandActive) {
-        DeskStand2Display(
+        DeskStandDisplay(
             context = context,
             pages = pages,
             activePage = activePage,
             mixer = mixer,
             pcMedia = pcMedia,
             cpuRam = cpuRam,
+            linkLabel = if (sessionState.connected) {
+                "${if (sessionState.transport.contains("USB", true)) "USB" else "LAN"} · ${sessionState.rttMs ?: "—"}ms"
+            } else "Offline",
             onSelectPage = { service?.dockModule?.selectPage(it) },
             onTriggerTile = ::triggerTile,
+            onQuickPower = { act ->
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                service?.dockModule?.sendPower(scope, act)
+            },
             onMediaCmd = {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 service?.commsModule?.sendMediaCommand(scope, it)
@@ -174,7 +252,6 @@ fun DockScreen(
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 service?.dockModule?.setVolume(scope, id, v, m)
             },
-            onRefreshMixer = { service?.dockModule?.requestMixerSync(scope) },
             onExit = { onDeskStandChanged(false) }
         )
         return
@@ -182,7 +259,7 @@ fun DockScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "dock_header") {
@@ -206,7 +283,7 @@ fun DockScreen(
                 FilterChip(
                     selected = false,
                     onClick = { onDeskStandChanged(true) },
-                    leadingIcon = { Icon(Icons.Default.OpenInFull, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.Default.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text("Desk Stand", maxLines = 1) }
                 )
             }
@@ -229,7 +306,7 @@ fun DockScreen(
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
                             color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             onClick = { service?.dockModule?.selectPage(p.id) }
                         ) {
                             Text(
@@ -270,7 +347,7 @@ fun DockScreen(
                         DockTileButton(
                             tile = tile,
                             dimmed = false,
-                            tileHeight = 86,
+                            tileHeight = 92,
                             modifier = Modifier.weight(1f),
                             onClick = { triggerTile(tile) }
                         )
@@ -301,7 +378,7 @@ fun DockScreen(
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            pcMedia.artist.ifBlank { "Windows SMTC two-way sync" },
+                            pcMedia.artist.ifBlank { "Live SMTC control ready" },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall,
@@ -338,11 +415,15 @@ fun DockScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Windows Volume Mixer", style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = { service?.dockModule?.requestMixerSync(scope) }) {
-                            Icon(Icons.Default.Refresh, contentDescription = null)
-                            Text(" Sync")
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Windows Volume Mixer", style = MaterialTheme.typography.titleMedium)
                         }
+                        Text(
+                            "Live",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF6EE7B7)
+                        )
                     }
 
                     MixerSliderRow(
@@ -356,17 +437,25 @@ fun DockScreen(
                         onToggleMute = { service?.dockModule?.setVolume(scope, "__master__", null, !mixer.masterMuted) }
                     )
 
-                    mixer.sessions.forEach { app ->
-                        MixerSliderRow(
-                            name = app.appName,
-                            volume = app.volume,
-                            muted = app.muted,
-                            onVolumeChange = { v ->
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                service?.dockModule?.setVolume(scope, app.sessionId, v, null)
-                            },
-                            onToggleMute = { service?.dockModule?.setVolume(scope, app.sessionId, null, !app.muted) }
+                    if (mixer.sessions.isEmpty()) {
+                        Text(
+                            "Per-app faders appear automatically when apps play audio on Windows.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    } else {
+                        mixer.sessions.forEach { app ->
+                            MixerSliderRow(
+                                name = app.appName,
+                                volume = app.volume,
+                                muted = app.muted,
+                                onVolumeChange = { v ->
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    service?.dockModule?.setVolume(scope, app.sessionId, v, null)
+                                },
+                                onToggleMute = { service?.dockModule?.setVolume(scope, app.sessionId, null, !app.muted) }
+                            )
+                        }
                     }
                 }
             }
@@ -374,27 +463,48 @@ fun DockScreen(
     }
 }
 
+@Composable
+private fun Sparkline(values: List<Float>, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        if (values.size < 2) return@Canvas
+        val path = Path()
+        val stepX = size.width / (values.size - 1).coerceAtLeast(1)
+        values.forEachIndexed { i, v ->
+            val x = i * stepX
+            val y = size.height - ((v.coerceIn(0f, 100f) / 100f) * size.height)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawLine(Color(0xFF1F2430), Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1f)
+        drawPath(path, color = color, style = Stroke(width = 3.2f, cap = StrokeCap.Round))
+    }
+}
+
 /**
- * Horizontal AMOLED Desk Stand — 3 calm modes (ZERO breathing animations!):
- * 0: Clock & PC HUD  |  1: Vertical Audio Mixer  |  2: PC Dock Grid
- * Uses subtle 2px pixel-shift every 60s to protect OLED panels.
+ * True Immersive AMOLED Desk Stand — HorizontalPager across:
+ * 0: Clock, 60s Sparklines & Smart Idle Hero Tiles | 1: Vertical Audio Mixer | 2: PC Dock Grid
+ * Zero duplicate status-bar clock/battery, auto-fading chrome after 5s idle, 2px/60s pixel-shift.
  */
 @Composable
-private fun DeskStand2Display(
+private fun DeskStandDisplay(
     context: Context,
     pages: List<DockPageUi>,
     activePage: DockPageUi?,
     mixer: MixerStateUi,
     pcMedia: PcMediaInfo,
     cpuRam: Pair<Float, Float>,
+    linkLabel: String,
     onSelectPage: (String) -> Unit,
     onTriggerTile: (DockTileUi) -> Unit,
+    onQuickPower: (PowerAction) -> Unit,
     onMediaCmd: (MediaAction) -> Unit,
     onVolume: (String, Float?, Boolean?) -> Unit,
-    onRefreshMixer: () -> Unit,
     onExit: () -> Unit
 ) {
-    var mode by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
+    var use24h by remember { mutableStateOf(true) }
+    var chromeVisible by remember { mutableStateOf(true) }
+    var lastTapMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var timeStr by remember { mutableStateOf("") }
     var dateStr by remember { mutableStateOf("") }
     var batteryPct by remember { mutableIntStateOf(0) }
@@ -403,6 +513,23 @@ private fun DeskStand2Display(
     var dimmedMode by remember { mutableStateOf(false) }
     var autoDimMode by remember { mutableStateOf(true) }
     var ambientLux by remember { mutableStateOf<Float?>(null) }
+    val cpuHist = remember { mutableStateListOf<Float>().apply { repeat(24) { add(0f) } } }
+    val ramHist = remember { mutableStateListOf<Float>().apply { repeat(24) { add(0f) } } }
+
+    LaunchedEffect(cpuRam) {
+        cpuHist.add(cpuRam.first)
+        if (cpuHist.size > 24) cpuHist.removeAt(0)
+        ramHist.add(cpuRam.second)
+        if (ramHist.size > 24) ramHist.removeAt(0)
+    }
+
+    LaunchedEffect(lastTapMs, pagerState.currentPage) {
+        chromeVisible = true
+        if (pagerState.currentPage == 0) {
+            delay(5_000L)
+            chromeVisible = false
+        }
+    }
 
     DisposableEffect(autoDimMode, context) {
         if (!autoDimMode) {
@@ -414,8 +541,7 @@ private fun DeskStand2Display(
         if (sm == null || light == null) return@DisposableEffect onDispose {}
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent?) {
-                val lux = event?.values?.firstOrNull() ?: return
-                ambientLux = lux
+                ambientLux = event?.values?.firstOrNull()
             }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         }
@@ -455,8 +581,8 @@ private fun DeskStand2Display(
     val shiftOffsets = remember { listOf(0 to 0, 2 to 0, 2 to 2, 0 to 2, -2 to 0, -2 to -2) }
     val (sx, sy) = shiftOffsets[shiftIdx % shiftOffsets.size]
 
-    LaunchedEffect(Unit) {
-        val tf = SimpleDateFormat("HH:mm", Locale.getDefault())
+    LaunchedEffect(use24h) {
+        val tf = SimpleDateFormat(if (use24h) "HH:mm" else "h:mm", Locale.getDefault())
         val df = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         var ticks = 0
@@ -473,268 +599,311 @@ private fun DeskStand2Display(
         }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .offset { IntOffset(sx, sy) }
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() }
+            ) {
+                lastTapMs = System.currentTimeMillis()
+            }
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset { IntOffset(sx, sy) }
+                .padding(horizontal = 22.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("HUD & Clock", "Audio Mixer", "PC Dock").forEachIndexed { idx, label ->
-                    FilterChip(
-                        selected = mode == idx,
-                        onClick = {
-                            mode = idx
-                            if (idx == 1) onRefreshMixer()
-                        },
-                        label = { Text(label, maxLines = 1, softWrap = false) }
-                    )
-                }
-                FilterChip(
-                    selected = autoDimMode,
-                    onClick = { autoDimMode = !autoDimMode },
-                    label = { Text(if (autoDimMode) "Auto-Dim" else "Auto", maxLines = 1, softWrap = false) }
-                )
-                FilterChip(
-                    selected = dimmedMode,
-                    onClick = { dimmedMode = !dimmedMode },
-                    label = { Text(if (dimmedMode) "Dim ON" else "Dim", maxLines = 1, softWrap = false) }
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "$batteryPct% · ${"%.1f".format(tempC)}°C",
-                    color = Color(0xFF94A3B8),
-                    style = MaterialTheme.typography.labelMedium.merge(TextStyle(fontFeatureSettings = "tnum"))
-                )
-                IconButton(onClick = onExit) {
-                    Icon(Icons.Default.CloseFullscreen, contentDescription = "Exit Desk Stand", tint = Color.White)
-                }
-            }
-        }
-
-        when (mode) {
-            0 -> {
+            AnimatedVisibility(visible = chromeVisible, enter = fadeIn(tween(180)), exit = fadeOut(tween(260))) {
                 Row(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(
-                        modifier = Modifier.weight(0.55f),
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            timeStr,
-                            color = Color(0xFFEDF0FF),
-                            fontSize = 84.sp,
-                            fontWeight = FontWeight.Light,
-                            style = TextStyle(fontFeatureSettings = "tnum")
-                        )
-                        Text(
-                            dateStr,
-                            color = Color(0xFF8B93AB),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF101218)) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    "PC CPU ${cpuRam.first.toInt()}%",
-                                    color = Color(0xFFCBD5E1),
-                                    style = MaterialTheme.typography.labelLarge.merge(TextStyle(fontFeatureSettings = "tnum"))
-                                )
-                                LinearProgressIndicator(
-                                    progress = { (cpuRam.first / 100f).coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp))
-                                )
-                                Text(
-                                    "PC RAM ${cpuRam.second.toInt()}%",
-                                    color = Color(0xFFCBD5E1),
-                                    style = MaterialTheme.typography.labelLarge.merge(TextStyle(fontFeatureSettings = "tnum"))
-                                )
-                                LinearProgressIndicator(
-                                    progress = { (cpuRam.second / 100f).coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp))
-                                )
-                            }
+                    SingleChoiceSegmentedButtonRow {
+                        listOf("HUD", "Mixer", "Dock").forEachIndexed { idx, lbl ->
+                            SegmentedButton(
+                                selected = pagerState.currentPage == idx,
+                                onClick = {
+                                    lastTapMs = System.currentTimeMillis()
+                                    scope.launch { pagerState.animateScrollToPage(idx) }
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = 3),
+                                label = { Text(lbl, maxLines = 1) }
+                            )
                         }
                     }
 
-                    Surface(
-                        modifier = Modifier.weight(0.45f),
-                        shape = RoundedCornerShape(22.dp),
-                        color = Color(0xFF101218)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text("Now Playing", color = Color(0xFF727CF5), style = MaterialTheme.typography.labelMedium)
-                            Text(
-                                pcMedia.title.ifBlank { "Idle" },
-                                color = Color.White,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                pcMedia.artist.ifBlank { "Ready on Windows SMTC" },
-                                color = Color(0xFF94A3B8),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly
-                            ) {
-                                IconButton(onClick = { onMediaCmd(MediaAction.MEDIA_PREV) }) {
-                                    Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = Color.White)
-                                }
-                                IconButton(onClick = { onMediaCmd(MediaAction.MEDIA_PLAY_PAUSE) }) {
-                                    Icon(
-                                        if (pcMedia.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                        contentDescription = "Play/Pause",
-                                        tint = Color(0xFF727CF5)
-                                    )
-                                }
-                                IconButton(onClick = { onMediaCmd(MediaAction.MEDIA_NEXT) }) {
-                                    Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White)
-                                }
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { onVolume("__master__", null, !mixer.masterMuted) }) {
-                                    Icon(
-                                        if (mixer.masterMuted) Icons.AutoMirrored.Filled.VolumeOff
-                                        else Icons.AutoMirrored.Filled.VolumeUp,
-                                        contentDescription = "Mute",
-                                        tint = Color.White
-                                    )
-                                }
-                                var vol by remember(mixer.masterVolume) { mutableStateOf(mixer.masterVolume) }
-                                Slider(
-                                    modifier = Modifier.weight(1f),
-                                    value = vol,
-                                    onValueChange = { vol = it },
-                                    onValueChangeFinished = { onVolume("__master__", vol, null) }
-                                )
-                            }
+                        Text(
+                            "$linkLabel · $batteryPct% · ${"%.0f".format(tempC)}°C",
+                            color = Color(0xFF94A3B8),
+                            style = MaterialTheme.typography.labelMedium.merge(TextStyle(fontFeatureSettings = "tnum"))
+                        )
+                        FilterChip(
+                            selected = !use24h,
+                            onClick = { use24h = !use24h; lastTapMs = System.currentTimeMillis() },
+                            label = { Text(if (use24h) "24h" else "12h", maxLines = 1) }
+                        )
+                        FilterChip(
+                            selected = autoDimMode,
+                            onClick = { autoDimMode = !autoDimMode; lastTapMs = System.currentTimeMillis() },
+                            label = { Text("Auto-Dim", maxLines = 1) }
+                        )
+                        FilterChip(
+                            selected = dimmedMode,
+                            onClick = { dimmedMode = !dimmedMode; lastTapMs = System.currentTimeMillis() },
+                            label = { Text("Dim", maxLines = 1) }
+                        )
+                        IconButton(onClick = onExit) {
+                            Icon(Icons.Default.CloseFullscreen, contentDescription = "Exit Desk Stand", tint = Color.White)
                         }
                     }
                 }
             }
 
-            1 -> {
-                // Physical Vertical Touch Audio Mixer
-                val channels = remember(mixer) {
-                    buildList {
-                        add(Triple("__master__", "Master", mixer.masterVolume to mixer.masterMuted))
-                        mixer.sessions.take(5).forEach {
-                            add(Triple(it.sessionId, it.appName, it.volume to it.muted))
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    channels.forEach { (id, name, vm) ->
-                        var localV by remember(id, vm.first) { mutableStateOf(vm.first) }
-                        Surface(
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF101218)
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { pageIdx ->
+                when (pageIdx) {
+                    0 -> {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(22.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(
-                                modifier = Modifier.fillMaxSize().padding(10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.SpaceBetween
+                                modifier = Modifier.weight(0.52f),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Text(
-                                    name.take(10),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelLarge
+                                    timeStr,
+                                    color = Color(0xFFF1F5F9),
+                                    fontSize = 86.sp,
+                                    fontWeight = FontWeight.Light,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
                                 )
-                                Box(
-                                    modifier = Modifier.weight(1f).width(56.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Slider(
-                                        value = localV,
-                                        onValueChange = { localV = it },
-                                        onValueChangeFinished = { onVolume(id, localV, null) },
-                                        modifier = Modifier
-                                            .width(150.dp)
-                                            .graphicsLayer {
-                                                rotationZ = 270f
-                                                transformOrigin = TransformOrigin(0.5f, 0.5f)
-                                            }
-                                    )
+                                Text(
+                                    dateStr,
+                                    color = Color(0xFF8B93AB),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFF0E1117)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                "PC CPU ${cpuRam.first.toInt()}%",
+                                                color = Color(0xFFCBD5E1),
+                                                style = MaterialTheme.typography.labelLarge.merge(TextStyle(fontFeatureSettings = "tnum"))
+                                            )
+                                            Sparkline(cpuHist, Color(0xFF60A5FA), Modifier.fillMaxWidth().height(34.dp))
+                                        }
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                "PC RAM ${cpuRam.second.toInt()}%",
+                                                color = Color(0xFFCBD5E1),
+                                                style = MaterialTheme.typography.labelLarge.merge(TextStyle(fontFeatureSettings = "tnum"))
+                                            )
+                                            Sparkline(ramHist, Color(0xFF34D399), Modifier.fillMaxWidth().height(34.dp))
+                                        }
+                                    }
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "${(localV * 100).toInt()}%",
-                                        color = Color(0xFF94A3B8),
-                                        style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum"))
-                                    )
-                                    IconButton(onClick = { onVolume(id, null, !vm.second) }) {
-                                        Icon(
-                                            if (vm.second) Icons.AutoMirrored.Filled.VolumeOff
-                                            else Icons.AutoMirrored.Filled.VolumeUp,
-                                            contentDescription = "Mute",
-                                            tint = if (vm.second) Color(0xFFEF4444) else Color.White
-                                        )
+                            }
+
+                            // Smart Idle Shift: 6 Hero Dock tiles when idle, live SMTC card when playing!
+                            AnimatedContent(
+                                targetState = pcMedia.title.isNotBlank() && pcMedia.isPlaying,
+                                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(160)) },
+                                modifier = Modifier.weight(0.48f),
+                                label = "desk_right"
+                            ) { mediaActive ->
+                                Surface(shape = RoundedCornerShape(22.dp), color = Color(0xFF0E1117)) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        if (mediaActive) {
+                                            Text("Now Playing", color = Color(0xFF60A5FA), style = MaterialTheme.typography.labelMedium)
+                                            Text(
+                                                pcMedia.title,
+                                                color = Color.White,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                            Text(
+                                                pcMedia.artist.ifBlank { "Windows Media" },
+                                                color = Color(0xFF94A3B8),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                                IconButton(onClick = { onMediaCmd(MediaAction.MEDIA_PREV) }) {
+                                                    Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = Color.White)
+                                                }
+                                                IconButton(onClick = { onMediaCmd(MediaAction.MEDIA_PLAY_PAUSE) }) {
+                                                    Icon(Icons.Default.Pause, contentDescription = "Pause", tint = Color(0xFF60A5FA))
+                                                }
+                                                IconButton(onClick = { onMediaCmd(MediaAction.MEDIA_NEXT) }) {
+                                                    Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White)
+                                                }
+                                            }
+                                        } else {
+                                            Text("Quick Actions", color = Color(0xFF94A3B8), style = MaterialTheme.typography.labelMedium)
+                                            val quickPairs = listOf(
+                                                listOf(
+                                                    Triple("Lock PC", Icons.Default.Lock) { onQuickPower(PowerAction.POWER_LOCK) },
+                                                    Triple("Display Off", Icons.Default.NightlightRound) { onQuickPower(PowerAction.POWER_MONITOR_OFF) },
+                                                    Triple("Sleep PC", Icons.Default.Bolt) { onQuickPower(PowerAction.POWER_SLEEP) },
+                                                ),
+                                                listOf(
+                                                    Triple("Play / Pause", Icons.Default.PlayArrow) { onMediaCmd(MediaAction.MEDIA_PLAY_PAUSE) },
+                                                    Triple("Prev Track", Icons.Default.SkipPrevious) { onMediaCmd(MediaAction.MEDIA_PREV) },
+                                                    Triple("Next Track", Icons.Default.SkipNext) { onMediaCmd(MediaAction.MEDIA_NEXT) },
+                                                )
+                                            )
+                                            quickPairs.forEach { row ->
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    row.forEach { (lbl, ico, fn) ->
+                                                        Surface(
+                                                            modifier = Modifier.weight(1f).height(58.dp),
+                                                            shape = RoundedCornerShape(14.dp),
+                                                            color = Color(0xFF171B24),
+                                                            onClick = fn
+                                                        ) {
+                                                            Column(
+                                                                modifier = Modifier.fillMaxSize().padding(4.dp),
+                                                                verticalArrangement = Arrangement.Center,
+                                                                horizontalAlignment = Alignment.CenterHorizontally
+                                                            ) {
+                                                                Icon(ico, contentDescription = null, tint = Color(0xFFCBD5E1), modifier = Modifier.size(18.dp))
+                                                                Text(lbl, color = Color(0xFFCBD5E1), fontSize = 10.5.sp, maxLines = 1)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(onClick = { onVolume("__master__", null, !mixer.masterMuted) }) {
+                                                Icon(
+                                                    if (mixer.masterMuted) Icons.AutoMirrored.Filled.VolumeOff
+                                                    else Icons.AutoMirrored.Filled.VolumeUp,
+                                                    contentDescription = "Mute",
+                                                    tint = if (mixer.masterMuted) Color(0xFFEF4444) else Color.White
+                                                )
+                                            }
+                                            var vol by remember(mixer.masterVolume) { mutableStateOf(mixer.masterVolume) }
+                                            Slider(
+                                                modifier = Modifier.weight(1f),
+                                                value = vol,
+                                                onValueChange = { vol = it },
+                                                onValueChangeFinished = { onVolume("__master__", vol, null) }
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            else -> {
-                // Stateful 4-column PC Dock Grid
-                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(pages, key = { it.id }) { p ->
-                            FilterChip(
-                                selected = p.id == activePage?.id,
-                                onClick = { onSelectPage(p.id) },
-                                label = { Text(p.name, maxLines = 1) }
-                            )
+                    1 -> {
+                        val channels = remember(mixer) {
+                            buildList {
+                                add(Triple("__master__", "Master", mixer.masterVolume to mixer.masterMuted))
+                                mixer.sessions.take(5).forEach {
+                                    add(Triple(it.sessionId, it.appName, it.volume to it.muted))
+                                }
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            channels.forEach { (id, name, vm) ->
+                                var localV by remember(id, vm.first) { mutableStateOf(vm.first) }
+                                Surface(
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = Color(0xFF0E1117)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().padding(10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(name.take(10), color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                                        Box(modifier = Modifier.weight(1f).width(56.dp), contentAlignment = Alignment.Center) {
+                                            Slider(
+                                                value = localV,
+                                                onValueChange = { localV = it },
+                                                onValueChangeFinished = { onVolume(id, localV, null) },
+                                                modifier = Modifier
+                                                    .width(150.dp)
+                                                    .graphicsLayer {
+                                                        rotationZ = 270f
+                                                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                                    }
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                "${(localV * 100).toInt()}%",
+                                                color = Color(0xFF94A3B8),
+                                                style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum"))
+                                            )
+                                            IconButton(onClick = { onVolume(id, null, !vm.second) }) {
+                                                Icon(
+                                                    if (vm.second) Icons.AutoMirrored.Filled.VolumeOff
+                                                    else Icons.AutoMirrored.Filled.VolumeUp,
+                                                    contentDescription = "Mute",
+                                                    tint = if (vm.second) Color(0xFFEF4444) else Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                    if (activePage != null) {
-                        val rows = activePage.tiles.chunked(4)
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(rows.indices.toList(), key = { "land_${activePage.id}_$it" }) { rowIdx ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    rows[rowIdx].forEach { tile ->
-                                        DockTileButton(
-                                            tile = tile,
-                                            dimmed = true,
-                                            tileHeight = 76,
-                                            modifier = Modifier.weight(1f),
-                                            onClick = { onTriggerTile(tile) }
-                                        )
-                                    }
-                                    repeat(4 - rows[rowIdx].size) {
-                                        Surface(modifier = Modifier.weight(1f), color = Color.Transparent) {}
+
+                    else -> {
+                        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(pages, key = { it.id }) { p ->
+                                    FilterChip(
+                                        selected = p.id == activePage?.id,
+                                        onClick = { onSelectPage(p.id) },
+                                        label = { Text(p.name, maxLines = 1) }
+                                    )
+                                }
+                            }
+                            if (activePage != null) {
+                                val rows = activePage.tiles.chunked(4)
+                                LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    items(rows.indices.toList(), key = { "land_${activePage.id}_$it" }) { rowIdx ->
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            rows[rowIdx].forEach { tile ->
+                                                DockTileButton(
+                                                    tile = tile,
+                                                    dimmed = true,
+                                                    tileHeight = 76,
+                                                    modifier = Modifier.weight(1f),
+                                                    onClick = { onTriggerTile(tile) }
+                                                )
+                                            }
+                                            repeat(4 - rows[rowIdx].size) {
+                                                Surface(modifier = Modifier.weight(1f), color = Color.Transparent) {}
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -755,12 +924,13 @@ private fun DockTileButton(
     onClick: () -> Unit
 ) {
     val parsedColor = remember(tile.color) {
-        runCatching { Color(AndroidColor.parseColor(tile.color)) }.getOrDefault(Color(0xFF4F5DE8))
+        runCatching { Color(AndroidColor.parseColor(tile.color)) }.getOrDefault(Color(0xFF727CF5))
     }
     Surface(
         modifier = modifier.height(tileHeight.dp),
         shape = RoundedCornerShape(18.dp),
-        color = if (dimmed) Color(0xFF14151C) else parsedColor.copy(alpha = 0.16f),
+        color = if (dimmed) Color(0xFF141821) else parsedColor.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, parsedColor.copy(alpha = if (dimmed) 0.25f else 0.30f)),
         onClick = onClick
     ) {
         Column(
@@ -768,16 +938,24 @@ private fun DockTileButton(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Icon(
+                tileIcon(tile),
+                contentDescription = null,
+                tint = parsedColor,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(Modifier.height(4.dp))
             Text(
                 tile.label,
-                maxLines = 2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = if (dimmed) parsedColor else MaterialTheme.colorScheme.onSurface
+                color = if (dimmed) Color(0xFFE2E8F0) else MaterialTheme.colorScheme.onSurface
             )
             Text(
-                tile.payload.take(14),
+                tile.payload.replace("power:", "").trim().take(14),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelSmall,

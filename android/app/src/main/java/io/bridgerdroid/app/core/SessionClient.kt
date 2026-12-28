@@ -9,6 +9,8 @@ import io.bridgerdroid.app.proto.TransportKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import org.json.JSONObject
 import java.net.InetSocketAddress
 import java.net.URLDecoder
@@ -68,6 +71,37 @@ class SessionClient(private val identity: IdentityManager) {
 
     private var autoLoopJob: Job? = null
     private var usbProbeJob: Job? = null
+    private var writerJob: Job? = null
+
+    // 3-Lane QoS priority writer queues (eliminates synchronized(sock) contention & 107ms spikes!)
+    private val rtQueue = Channel<Envelope>(capacity = 128, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val mediaQueue = Channel<Envelope>(capacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val bulkQueue = Channel<Envelope>(capacity = 64, onBufferOverflow = BufferOverflow.SUSPEND)
+
+    private fun classifyChannel(env: Envelope): Int = when {
+        env.hasMirrorVideo() || env.hasCameraVideo() || env.hasAudioPacket() -> WireFrame.CHANNEL_REALTIME
+        env.hasTransferChunk() || env.hasGalleryThumbRes() -> WireFrame.CHANNEL_BULK
+        else -> WireFrame.CHANNEL_CONTROL
+    }
+
+    private fun enqueue(env: Envelope, blockingBulk: Boolean = false): Boolean {
+        return when (classifyChannel(env)) {
+            WireFrame.CHANNEL_REALTIME -> {
+                mediaQueue.trySend(env).isSuccess
+            }
+            WireFrame.CHANNEL_BULK -> {
+                if (blockingBulk) {
+                    runCatching {
+                        kotlinx.coroutines.runBlocking { bulkQueue.send(env) }
+                        true
+                    }.getOrDefault(false)
+                } else {
+                    bulkQueue.trySend(env).isSuccess
+                }
+            }
+            else -> rtQueue.trySend(env).isSuccess
+        }
+    }
 
     fun startAutoReconnect(scope: CoroutineScope, discovery: DiscoveryManager) {
         autoLoopJob?.cancel()
@@ -233,47 +267,24 @@ class SessionClient(private val identity: IdentityManager) {
     }
 
     fun sendPingNow(scope: CoroutineScope) {
-        val sock = activeSocket ?: return
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                val nowNs = System.nanoTime()
-                val env = nextEnvelopeBuilder()
-                    .setPing(Ping.newBuilder().setNonce(nowNs).setClientTsNs(nowNs))
-                    .build()
-                synchronized(sock) {
-                    WireFrame.writeFrame(sock.outputStream, WireFrame.CHANNEL_CONTROL, 0, env)
-                }
-            }
-        }
+        if (activeSocket == null) return
+        val nowNs = System.nanoTime()
+        val env = nextEnvelopeBuilder()
+            .setPing(Ping.newBuilder().setNonce(nowNs).setClientTsNs(nowNs))
+            .build()
+        rtQueue.trySend(env)
     }
 
     fun sendEnvelopeBlocking(flags: Int = 0, block: Envelope.Builder.() -> Unit): Boolean {
-        val sock = activeSocket ?: return false
+        if (activeSocket == null) return false
         val env = nextEnvelopeBuilder().apply(block).build()
-        return runCatching {
-            synchronized(sock) {
-                WireFrame.writeFrame(sock.outputStream, WireFrame.CHANNEL_CONTROL, flags, env)
-            }
-            true
-        }.getOrElse { err ->
-            DiagnosticsLog.warn("Session", "Blocking send failed: ${err.message}")
-            false
-        }
+        return enqueue(env, blockingBulk = true)
     }
 
     fun sendEnvelope(scope: CoroutineScope, flags: Int = 0, block: Envelope.Builder.() -> Unit): Boolean {
-        val sock = activeSocket ?: return false
+        if (activeSocket == null) return false
         val env = nextEnvelopeBuilder().apply(block).build()
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                synchronized(sock) {
-                    WireFrame.writeFrame(sock.outputStream, WireFrame.CHANNEL_CONTROL, flags, env)
-                }
-            }.onFailure { err ->
-                DiagnosticsLog.warn("Session", "Send failed: ${err.message}")
-            }
-        }
-        return true
+        return enqueue(env, blockingBulk = false)
     }
 
     private fun connectSync(
@@ -363,6 +374,37 @@ class SessionClient(private val identity: IdentityManager) {
         )
         DiagnosticsLog.info("Session", "Connected to ${ack.deviceName} via $transportLabel ($host:$port)")
 
+        writerJob?.cancel()
+        writerJob = scope.launch(Dispatchers.IO) {
+            val out = socket.outputStream
+            try {
+                while (isActive && activeSocket === socket && !socket.isClosed) {
+                    // Drain Lane 0 (Real-Time Control) aggressively before touching media/bulk
+                    val rtFirst = rtQueue.tryReceive().getOrNull()
+                    if (rtFirst != null) {
+                        WireFrame.writeFrame(out, WireFrame.CHANNEL_CONTROL, 0, rtFirst)
+                        continue
+                    }
+                    val mediaFirst = mediaQueue.tryReceive().getOrNull()
+                    if (mediaFirst != null) {
+                        WireFrame.writeFrame(out, WireFrame.CHANNEL_REALTIME, 0, mediaFirst)
+                        continue
+                    }
+                    val bulkFirst = bulkQueue.tryReceive().getOrNull()
+                    if (bulkFirst != null) {
+                        WireFrame.writeFrame(out, WireFrame.CHANNEL_BULK, 0, bulkFirst)
+                        continue
+                    }
+                    select<Unit> {
+                        rtQueue.onReceive { env -> WireFrame.writeFrame(out, WireFrame.CHANNEL_CONTROL, 0, env) }
+                        mediaQueue.onReceive { env -> WireFrame.writeFrame(out, WireFrame.CHANNEL_REALTIME, 0, env) }
+                        bulkQueue.onReceive { env -> WireFrame.writeFrame(out, WireFrame.CHANNEL_BULK, 0, env) }
+                    }
+                }
+            } catch (_: Exception) {
+                // Socket closed — reader handles state reset
+            }
+        }
         scope.launch(Dispatchers.IO) {
             readLoop(socket, ack.deviceName, transportLabel)
         }
@@ -389,9 +431,7 @@ class SessionClient(private val identity: IdentityManager) {
                                     .setServerTsNs(System.nanoTime())
                             )
                             .build()
-                        synchronized(socket) {
-                            WireFrame.writeFrame(socket.outputStream, WireFrame.CHANNEL_CONTROL, 0, pong)
-                        }
+                        rtQueue.trySend(pong)
                     }
                     env.hasPong() -> {
                         val p = env.pong

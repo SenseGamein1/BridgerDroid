@@ -100,7 +100,18 @@ export interface AppSettings {
   remote_peer_ip: string;
   auto_update_check: boolean;
   termux_hooks_enabled: boolean;
+  convert_heic_webp: boolean;
+  wireless_headset_echo_guard: boolean;
+  desk_stand_auto_launch: boolean;
+  device_friendly_names: Record<string, string>;
   modules: Record<string, boolean>;
+}
+
+export interface ScratchpadState {
+  content: string;
+  revision: number;
+  updated_unix_ms: number;
+  snippets: string[];
 }
 
 export interface UpdateCheckResult {

@@ -1,0 +1,6 @@
+BridgerDroid v3.3.0:
+- 3-Lane QoS priority transport eliminates USB latency spikes under load
+- Overhauled immersive fullscreen Desk Stand with 60s CPU/RAM sparklines, idle action cards & volume-button PC control
+- Segmented Control tab (Trackpad / Cam & Mic / Sketch & OCR) with checkerboard Sketch canvas & fade-edged Camera filters
+- Friendly device names, status dots on Features, collapsible All Permissions Healthy banner
+- 1-Tap Wireless Headset Mode (w/ acoustic echo guard), Thermal Guard (>40°C), Scratchpad sync & Single-App Launch

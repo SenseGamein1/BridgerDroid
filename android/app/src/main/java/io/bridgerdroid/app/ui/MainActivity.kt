@@ -10,6 +10,7 @@ import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -161,6 +162,18 @@ class MainActivity : ComponentActivity() {
             // Seamlessly sync any newly copied phone clipboard item -> PC whenever app regains focus
             serviceState?.clipboardModule?.pushCurrentClipboard(lifecycleScope, silentIfEmpty = true)
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        // Hardware Volume Rocker -> PC Master Volume while Desk Stand is active!
+        if (DeskStandState.active && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            val svc = serviceState ?: return super.onKeyDown(keyCode, event)
+            val cur = svc.dockModule.mixer.value.masterVolume
+            val delta = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) 0.05f else -0.05f
+            svc.dockModule.setVolume(lifecycleScope, "__master__", (cur + delta).coerceIn(0f, 1f), null)
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onDestroy() {
@@ -513,10 +526,10 @@ private fun onBannerHint(tab: NavTab, openScanner: () -> Unit) {
 
 @Composable
 private fun StatusChip(connected: Boolean, label: String, onClick: () -> Unit) {
-    // Calm, zero-idle-animation telemetry pill with tabular numerals
+    // Sleek dark-emerald USB pill matching Desktop Material 3 studio (zero harsh bright mint!)
     val isUsb = connected && label.contains("USB", ignoreCase = true)
     val dotColor = when {
-        isUsb -> Color(0xFF16A34A)
+        isUsb -> Color(0xFF34D399)
         connected -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
@@ -525,11 +538,12 @@ private fun StatusChip(connected: Boolean, label: String, onClick: () -> Unit) {
         shape = RoundedCornerShape(999.dp),
         colors = AssistChipDefaults.assistChipColors(
             containerColor = when {
-                isUsb -> Color(0xFFDCFCE7)
+                isUsb -> Color(0xFF0E2A20)
                 connected -> MaterialTheme.colorScheme.primaryContainer
                 else -> MaterialTheme.colorScheme.surfaceContainerHigh
             }
         ),
+        border = if (isUsb) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E5C45)) else null,
         leadingIcon = {
             Box(
                 modifier = Modifier
@@ -544,7 +558,7 @@ private fun StatusChip(connected: Boolean, label: String, onClick: () -> Unit) {
                 style = MaterialTheme.typography.labelLarge.merge(
                     TextStyle(fontFeatureSettings = "tnum")
                 ),
-                color = if (isUsb) Color(0xFF14532D) else MaterialTheme.colorScheme.onSurface
+                color = if (isUsb) Color(0xFF6EE7B7) else MaterialTheme.colorScheme.onSurface
             )
         }
     )
@@ -680,7 +694,6 @@ private fun ConnectScreen(
                             ) { Text("Push Clip", maxLines = 1) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { service?.commsModule?.stopRinging() }) { Text("Stop Ring") }
                             TextButton(onClick = { service?.session?.disconnect() }) { Text("Disconnect") }
                         }
                     } else {
@@ -815,6 +828,40 @@ private fun ConnectScreen(
                                 style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+            }
+
+            item(key = "home_quick_actions") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Quick Actions", style = MaterialTheme.typography.titleMedium)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(modifier = Modifier.weight(1f), onClick = onOpenDock) {
+                                Text("Desk Stand", maxLines = 1)
+                            }
+                            OutlinedButton(modifier = Modifier.weight(1f), onClick = onOpenTrackpad) {
+                                Text("Trackpad", maxLines = 1)
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(modifier = Modifier.weight(1f), onClick = onOpenFeatures) {
+                                Text("Modules", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    service?.dockModule?.sendPower(scope, io.bridgerdroid.app.proto.PowerAction.POWER_SLEEP)
+                                    onBanner("Sent Sleep PC command")
+                                }
+                            ) {
+                                Text("Sleep PC", maxLines = 1)
+                            }
                         }
                     }
                 }

@@ -193,7 +193,7 @@ fun PermissionHealthScreen(
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 36.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item(key = "notif_pref_card") {
@@ -416,7 +416,7 @@ fun PermissionHealthScreen(
                                 .clickable { permsExpanded = !permsExpanded },
                             shape = RoundedCornerShape(22.dp),
                             colors = CardDefaults.cardColors(
-                                containerColor = if (healthyCount == 8) MaterialTheme.colorScheme.surfaceContainerLow
+                                containerColor = if (allCoreHealthy) androidx.compose.ui.graphics.Color(0xFF0E2A20)
                                 else MaterialTheme.colorScheme.primaryContainer
                             )
                         ) {
@@ -427,9 +427,11 @@ fun PermissionHealthScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        if (healthyCount == 8) "Permissions & Setup (All Healthy ✓)"
+                                        if (allCoreHealthy) "All Permissions Healthy ✓ ($healthyCount/8)"
                                         else "Permissions & Setup ($healthyCount/8 Enabled)",
                                         style = MaterialTheme.typography.titleSmall,
+                                        color = if (allCoreHealthy) androidx.compose.ui.graphics.Color(0xFF6EE7B7)
+                                        else MaterialTheme.colorScheme.onPrimaryContainer,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(

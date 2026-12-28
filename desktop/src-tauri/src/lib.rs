@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 use core::adb::{AdbDevice, AdbManager};
 use core::config::{load_settings_from, save_settings_to, settings_path, AppSettings};
@@ -665,6 +665,29 @@ fn save_gallery_original(state: State<'_, AppState>, media_id: String) -> Result
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| format!("{media_id}.bin"));
+    let convert = state
+        .settings
+        .lock()
+        .map(|s| s.convert_heic_webp)
+        .unwrap_or(false);
+    let ext = src_pb
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if convert && ext == "webp" {
+        let png_name = src_pb
+            .file_stem()
+            .map(|s| format!("{}.png", s.to_string_lossy()))
+            .unwrap_or_else(|| format!("{media_id}.png"));
+        let dst = state.transfer.download_dir().join(&png_name);
+        if let Some(parent) = dst.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let img = image::open(&src_pb).map_err(|e| format!("decode webp: {e}"))?;
+        img.save(&dst).map_err(|e| format!("save png: {e}"))?;
+        state.diag.info("Gallery", format!("Converted WebP -> PNG: {}", dst.display()));
+        return Ok(dst.to_string_lossy().to_string());
+    }
     let dst = state.transfer.download_dir().join(&fname);
     if let Some(parent) = dst.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -672,6 +695,134 @@ fn save_gallery_original(state: State<'_, AppState>, media_id: String) -> Result
     std::fs::copy(&src_pb, &dst).map_err(|e| format!("copy original: {e}"))?;
     state.diag.info("Gallery", format!("Saved uncompressed original -> {}", dst.display()));
     Ok(dst.to_string_lossy().to_string())
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize, Default)]
+struct ScratchpadState {
+    content: String,
+    revision: u64,
+    updated_unix_ms: i64,
+    snippets: Vec<String>,
+}
+
+fn scratchpad_path() -> std::path::PathBuf {
+    core::config::app_data_dir().join("scratchpad.json")
+}
+
+fn load_scratchpad_disk() -> ScratchpadState {
+    std::fs::read_to_string(scratchpad_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<ScratchpadState>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_scratchpad_disk(st: &ScratchpadState) {
+    if let Ok(json) = serde_json::to_string_pretty(st) {
+        let _ = std::fs::write(scratchpad_path(), json);
+    }
+}
+
+#[tauri::command]
+fn get_scratchpad() -> ScratchpadState {
+    load_scratchpad_disk()
+}
+
+#[tauri::command]
+fn save_scratchpad(state: State<'_, AppState>, content: String, snippets: Option<Vec<String>>) -> ScratchpadState {
+    let mut sp = load_scratchpad_disk();
+    sp.content = content.clone();
+    sp.revision += 1;
+    sp.updated_unix_ms = chrono::Utc::now().timestamp_millis();
+    if let Some(snips) = snippets {
+        sp.snippets = snips;
+    }
+    save_scratchpad_disk(&sp);
+    let _ = state.session.send_payload_blocking(proto::v1::envelope::Payload::ScratchpadSync(
+        proto::v1::ScratchpadSync {
+            content,
+            revision: sp.revision,
+            updated_unix_ms: sp.updated_unix_ms,
+            source_device_id: state.identity.device_id.clone(),
+        },
+    ));
+    sp
+}
+
+#[tauri::command]
+fn set_device_friendly_name(
+    state: State<'_, AppState>,
+    device_id: String,
+    name: String,
+) -> Result<(), String> {
+    let mut s = state.settings.lock().expect("settings lock");
+    let clean = name.trim().to_string();
+    if clean.is_empty() {
+        s.device_friendly_names.remove(&device_id);
+    } else {
+        s.device_friendly_names.insert(device_id, clean);
+    }
+    save_settings_to(&settings_path(), &s)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn set_wireless_headset_mode(state: State<'_, AppState>, start: bool) -> Result<(), String> {
+    let echo_guard = state
+        .settings
+        .lock()
+        .map(|s| s.wireless_headset_echo_guard)
+        .unwrap_or(true);
+    state.dock.set_audio_relay(start, 48000)?;
+    state.dock.control_mic(start, 48000, if echo_guard { 0.9 } else { 1.1 }, false)?;
+    if echo_guard && start {
+        state.dock.set_mic_noise_suppress(true);
+    }
+    state.diag.info(
+        "Headset",
+        if start {
+            "Wireless Headset Mode ON (AudioRelay + RNNoise Mic)"
+        } else {
+            "Wireless Headset Mode OFF"
+        },
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn launch_phone_app_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    package_name: String,
+) -> Result<String, String> {
+    let pkg = package_name.trim().to_string();
+    if pkg.is_empty() || !pkg.contains('.') {
+        return Err("Enter a valid Android package name (e.g. com.whatsapp)".to_string());
+    }
+    let adb_devs = state.adb.devices_snapshot();
+    let mode = if let Some(dev) = adb_devs.first() {
+        let mut cmd = std::process::Command::new("adb");
+        cmd.args(["-s", &dev.serial, "shell", "monkey", "-p", &pkg, "-c", "android.intent.category.LAUNCHER", "1"]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let _ = cmd.output();
+        "adb_launch_pip"
+    } else {
+        let _ = state.session.send_payload_blocking(proto::v1::envelope::Payload::AppLaunchReq(
+            proto::v1::AppLaunchRequest {
+                package_name: pkg.clone(),
+                virtual_display: false,
+                width: 540,
+                height: 960,
+            },
+        ));
+        "pip_fallback"
+    };
+    let _ = state.dock.control_mirror(true, 540, 30, 2_000_000, false, true);
+    open_pip_window(app, Some("mirror".to_string()));
+    Ok(format!("Launched {pkg} ({mode}) — accept screen capture on phone if prompted."))
 }
 
 #[tauri::command]
@@ -1835,10 +1986,28 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 Arc::clone(&session).start_listener();
                 Arc::clone(&clipboard).start();
+                let prewarm_gallery = Arc::clone(&gallery);
                 Arc::clone(&gallery).start();
                 Arc::clone(&transfer).start();
                 Arc::clone(&notifications).start();
                 Arc::clone(&dock).start();
+                // Listen for incoming ScratchpadSync payloads from phone
+                let mut sp_rx = session.subscribe_inbound();
+                let sp_handle = app_link_handle.clone();
+                tokio::spawn(async move {
+                    while let Ok(env) = sp_rx.recv().await {
+                        if let Some(proto::v1::envelope::Payload::ScratchpadSync(msg)) = env.payload {
+                            let mut cur = load_scratchpad_disk();
+                            if msg.updated_unix_ms >= cur.updated_unix_ms {
+                                cur.content = msg.content;
+                                cur.revision = msg.revision;
+                                cur.updated_unix_ms = msg.updated_unix_ms;
+                                save_scratchpad_disk(&cur);
+                                let _ = sp_handle.emit("bridgerdroid-scratchpad", &cur);
+                            }
+                        }
+                    }
+                });
                 if auto_usb {
                     Arc::clone(&adb).start_tracker(listen_port);
                 }
@@ -1867,6 +2036,9 @@ pub fn run() {
                                 .unwrap_or((true, false, 30));
                             if ev.connected {
                                 *link_deadline.lock().expect("autolock lock") = None;
+                                // Pre-warm Gallery page 1 immediately so opening Gallery NEVER shows (0)!
+                                let _ = prewarm_gallery.request_list(String::new(), 0, 60, true);
+                                let _ = app_link_handle.emit("bridgerdroid-link", &ev);
                                 if alerts_on && !ev.is_transport_switch {
                                     link_platform.show_native_toast(
                                         &format!("Connected · {}", ev.peer_name),
@@ -1874,6 +2046,7 @@ pub fn run() {
                                     );
                                 }
                             } else {
+                                let _ = app_link_handle.emit("bridgerdroid-link", &ev);
                                 if alerts_on {
                                     link_platform.show_native_toast(
                                         &format!("Disconnected · {}", ev.peer_name),
@@ -2145,6 +2318,11 @@ pub fn run() {
             import_deck_file,
             trigger_termux_command,
             save_gallery_original,
+            get_scratchpad,
+            save_scratchpad,
+            set_device_friendly_name,
+            set_wireless_headset_mode,
+            launch_phone_app_window,
             toggle_multi_control,
             multi_control_adb_input,
             cancel_auto_lock,

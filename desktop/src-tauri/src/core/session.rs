@@ -12,7 +12,8 @@ use tokio_rustls::{TlsAcceptor, TlsConnector};
 use uuid::Uuid;
 
 use crate::proto::{
-    self, read_frame, v1, write_frame, CHANNEL_CONTROL, MIN_SUPPORTED_VERSION, PROTOCOL_VERSION,
+    self, read_frame, v1, write_frame, CHANNEL_BULK, CHANNEL_CONTROL, CHANNEL_REALTIME,
+    MIN_SUPPORTED_VERSION, PROTOCOL_VERSION,
 };
 
 use super::diagnostics::DiagnosticsStore;
@@ -44,6 +45,44 @@ pub struct ConnectionSnapshot {
     pub last_error: Option<String>,
 }
 
+#[derive(Clone)]
+struct QosSenders {
+    rt: mpsc::Sender<v1::Envelope>,
+    media: mpsc::Sender<v1::Envelope>,
+    bulk: mpsc::Sender<v1::Envelope>,
+}
+
+impl QosSenders {
+    fn classify_channel(payload: &Option<v1::envelope::Payload>) -> u8 {
+        match payload {
+            Some(v1::envelope::Payload::MirrorVideo(_))
+            | Some(v1::envelope::Payload::CameraVideo(_))
+            | Some(v1::envelope::Payload::AudioPacket(_)) => CHANNEL_REALTIME,
+            Some(v1::envelope::Payload::TransferChunk(_))
+            | Some(v1::envelope::Payload::GalleryThumbRes(_)) => CHANNEL_BULK,
+            _ => CHANNEL_CONTROL,
+        }
+    }
+
+    fn try_send(&self, env: v1::Envelope) -> Result<(), String> {
+        match Self::classify_channel(&env.payload) {
+            CHANNEL_REALTIME => {
+                // Drop stale media packet cleanly instead of stalling real-time input or building lag
+                let _ = self.media.try_send(env);
+                Ok(())
+            }
+            CHANNEL_BULK => self
+                .bulk
+                .try_send(env)
+                .map_err(|e| format!("Bulk queue busy or closed: {e}")),
+            _ => self
+                .rt
+                .try_send(env)
+                .map_err(|e| format!("Control queue busy or closed: {e}")),
+        }
+    }
+}
+
 struct ActiveLink {
     link_id: u64,
     session_id: String,
@@ -52,7 +91,7 @@ struct ActiveLink {
     peer_platform: String,
     transport: i32,
     capabilities: u64,
-    tx: mpsc::Sender<v1::Envelope>,
+    tx: QosSenders,
     rtt_ms: Option<u32>,
 }
 
@@ -142,7 +181,6 @@ impl SessionManager {
         };
         let env = self.build_envelope(payload);
         tx.try_send(env)
-            .map_err(|e| format!("Control queue busy or closed: {e}"))
     }
 
     pub fn generate_pairing_qr(&self) -> Result<PairingPayloadInfo, String> {
@@ -241,7 +279,8 @@ impl SessionManager {
             nonce: now_ns as u64,
             client_ts_ns: now_ns,
         }));
-        tx.send(env)
+        tx.rt
+            .send(env)
             .await
             .map_err(|_| "Control channel closed".to_string())?;
         tokio::time::sleep(Duration::from_millis(120)).await;
@@ -565,7 +604,15 @@ impl SessionManager {
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
         let (mut reader, mut writer) = tokio::io::split(tls);
-        let (tx, mut rx) = mpsc::channel::<v1::Envelope>(128);
+        // 3-Lane QoS priority channels: Lane 0 Control (preempts all) > Lane 1 Live Media (drop-old) > Lane 2 Bulk (32KB paced)
+        let (tx_rt, mut rx_rt) = mpsc::channel::<v1::Envelope>(128);
+        let (tx_media, mut rx_media) = mpsc::channel::<v1::Envelope>(16);
+        let (tx_bulk, mut rx_bulk) = mpsc::channel::<v1::Envelope>(64);
+        let tx = QosSenders {
+            rt: tx_rt,
+            media: tx_media,
+            bulk: tx_bulk,
+        };
 
         let (link_id, replay_items, was_same_peer_connected) = {
             let mut g = self.state.lock().expect("session lock");
@@ -623,14 +670,22 @@ impl SessionManager {
             }
         }
 
-        // Writer + heartbeat task
+        // 3-Lane Biased QoS Writer + heartbeat task
         let mgr_writer = Arc::clone(&self);
         let writer_handle = tokio::spawn(async move {
             let mut ping_tick = interval(Duration::from_secs(3));
             loop {
+                // Always check Lane 0 (Real-Time Control) first so input/ping/dock stay <8ms even under 2GB drops
+                if let Ok(env) = rx_rt.try_recv() {
+                    if write_frame(&mut writer, CHANNEL_CONTROL, 0, &env).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
                 tokio::select! {
-                    maybe_env = rx.recv() => {
-                        let Some(env) = maybe_env else { break; };
+                    biased;
+                    maybe_rt = rx_rt.recv() => {
+                        let Some(env) = maybe_rt else { break; };
                         if write_frame(&mut writer, CHANNEL_CONTROL, 0, &env).await.is_err() {
                             break;
                         }
@@ -642,6 +697,18 @@ impl SessionManager {
                             client_ts_ns: now_ns,
                         }));
                         if write_frame(&mut writer, CHANNEL_CONTROL, 0, &ping).await.is_err() {
+                            break;
+                        }
+                    }
+                    maybe_media = rx_media.recv() => {
+                        let Some(env) = maybe_media else { break; };
+                        if write_frame(&mut writer, CHANNEL_REALTIME, 0, &env).await.is_err() {
+                            break;
+                        }
+                    }
+                    maybe_bulk = rx_bulk.recv() => {
+                        let Some(env) = maybe_bulk else { break; };
+                        if write_frame(&mut writer, CHANNEL_BULK, 0, &env).await.is_err() {
                             break;
                         }
                     }
@@ -667,7 +734,7 @@ impl SessionManager {
                                 client_ts_ns: p.client_ts_ns,
                                 server_ts_ns: chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0),
                             }));
-                            let _ = tx.send(pong).await;
+                            let _ = tx.rt.try_send(pong);
                         }
                         Some(v1::envelope::Payload::Pong(p)) => {
                             let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);

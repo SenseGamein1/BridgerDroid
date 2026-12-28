@@ -183,8 +183,9 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
         </div>
       )}
 
-      <div className="m3-card" style={{ gap: 12 }}>
-        <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+      <div className="m3-card" style={{ gap: 10 }}>
+        {/* Tighter 2-row toolbar */}
+        <div className="m3-card-head" style={{ flexWrap: "wrap", gap: 8 }}>
           <div className="m3-chips" style={{ flexWrap: "wrap" }}>
             <button
               className={`m3-swatch ${view === "active" ? "active" : ""}`}
@@ -216,6 +217,7 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
             </button>
             <button
               className="m3-btn outlined"
+              title="Sync active notifications"
               onClick={() => invoke("sync_notifications_from_phone").then(() => notify("info", "Synced active notifications"))}
             >
               <RefreshCw size={14} />
@@ -227,7 +229,7 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
             ) : (
               <>
                 <button
-                  className="m3-btn text"
+                  className="m3-btn outlined"
                   onClick={() =>
                     invoke<string>("export_notification_history_json").then((json) => {
                       navigator.clipboard?.writeText(json);
@@ -245,10 +247,10 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
           </div>
         </div>
 
-        <div className="m3-fields-row" style={{ alignItems: "center" }}>
+        <div className="m3-fields-row" style={{ alignItems: "center", gap: 8 }}>
           <input
             className="m3-select"
-            style={{ maxWidth: 280 }}
+            style={{ maxWidth: 250 }}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search app, sender, text…"
@@ -498,16 +500,18 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
       {drawerOpen && comms && (
         <div className="m3-drawer-backdrop" onClick={() => setDrawerOpen(false)}>
           <div className="m3-drawer" onClick={(e) => e.stopPropagation()}>
-            <div className="m3-card-head">
-              <div>
-                <h2 className="m3-title">Rules &amp; Privacy</h2>
-                <span className="m3-muted" style={{ fontSize: 12 }}>
-                  Single-choice popup mode — guarantees 1 alert = 1 toast.
-                </span>
+            <div className="m3-drawer-sticky-head">
+              <div className="m3-card-head">
+                <div>
+                  <h2 className="m3-title">Rules &amp; Privacy</h2>
+                  <span className="m3-muted" style={{ fontSize: 12 }}>
+                    Single-choice popup mode — guarantees 1 alert = 1 toast.
+                  </span>
+                </div>
+                <button className="m3-win-btn" onClick={() => setDrawerOpen(false)}>
+                  <X size={16} />
+                </button>
               </div>
-              <button className="m3-win-btn" onClick={() => setDrawerOpen(false)}>
-                <X size={16} />
-              </button>
             </div>
 
             <div className="m3-card tonal" style={{ gap: 8, border: comms.prefs.ultra_privacy_mode ? "1.5px solid var(--md-primary)" : undefined }}>
@@ -614,15 +618,6 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
                   </div>
                 </div>
               </div>
-              <button
-                className="m3-btn"
-                onClick={() => {
-                  invoke("send_test_notification", { style: activeStyle });
-                  notify("info", `Triggered ${activeStyleMeta.label} toast preview`);
-                }}
-              >
-                Send Live Test Toast
-              </button>
             </div>
 
             <div className="m3-card tonal" style={{ gap: 6 }}>
@@ -739,6 +734,19 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
                   );
                 })}
               </div>
+            </div>
+
+            <div className="m3-drawer-sticky-foot">
+              <button
+                className="m3-btn"
+                style={{ width: "100%", justifyContent: "center" }}
+                onClick={() => {
+                  invoke("send_test_notification", { style: activeStyle });
+                  notify("info", `Triggered ${activeStyleMeta.label} toast preview`);
+                }}
+              >
+                <Bell size={14} /> Send Live Test Toast
+              </button>
             </div>
           </div>
         </div>

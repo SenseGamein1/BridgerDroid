@@ -33,6 +33,10 @@ This document governs all development, verification, and release engineering acr
 5. **Android Lifecycle Discipline:**
    - `BridgeForegroundService` owns a lazy `ModuleManager`: disabled modules allocate zero threads, zero `ContentObserver`s, zero `AudioRecord`/`Camera2`/`MediaCodec` instances.
    - Always target `minSdk = 26`, `targetSdk = 35`, and test R8/ProGuard release minification before declaring any phase finished.
+6. **Strict SemVer Versioning (see `VERSIONING.md`):**
+   - `PATCH` (`3.3.1`): Bug fixes, crash patches, tiny polish.
+   - `MINOR` (`3.3.0`, `3.4.0`): New modules, UI overhauls, QoS/perf upgrades (backward-compatible wire protocol).
+   - `MAJOR` (`4.0.0`): Reserved strictly for breaking wire-protocol redesigns or Tier-1 native macOS/iOS launches.
 
 ---
 

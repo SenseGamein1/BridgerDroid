@@ -78,6 +78,23 @@ class AudioRelayModule(private val session: SessionClient) {
         }
     }
 
+    fun requestRelay(scope: CoroutineScope, start: Boolean, sampleRate: Int = 48000) {
+        if (!start) {
+            stopPlayback()
+        } else {
+            ensureTrack(sampleRate)
+            _state.value = _state.value.copy(active = true, sampleRateHz = sampleRate)
+        }
+        session.sendEnvelope(scope) {
+            setAudioControl(
+                io.bridgerdroid.app.proto.AudioStreamControl.newBuilder()
+                    .setDirection(AudioStreamDirection.AUDIO_PC_SYS_TO_PHONE)
+                    .setStart(start)
+                    .setSampleRate(sampleRate)
+            )
+        }
+    }
+
     fun stopPlayback() {
         releaseTrack()
         _state.value = _state.value.copy(active = false)

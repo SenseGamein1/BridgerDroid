@@ -1,16 +1,19 @@
 package io.bridgerdroid.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -24,6 +27,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.bridgerdroid.app.service.BridgeForegroundService
@@ -46,7 +51,7 @@ fun FeaturesScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "feat_header") {
@@ -123,17 +128,31 @@ private fun FeatureCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AssistChip(
-                    onClick = {},
-                    label = { Text(if (info.enabled) "Active" else "Unloaded (Zero RAM)") }
-                )
+                // Clean status dot instead of button-like outlined box!
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (info.enabled) Color(0xFF34D399) else MaterialTheme.colorScheme.outline)
+                    )
+                    Text(
+                        if (info.enabled) "Active" else "Unloaded · Zero RAM",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (info.enabled) Color(0xFF6EE7B7) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (onOpen != null) {
                     Button(onClick = onOpen) {
                         Text(
                             when (info.key) {
                                 "notifications", "otp_bridge", "calls_sms", "gallery" -> "Permissions"
                                 else -> "Open"
-                            }
+                            },
+                            maxLines = 1
                         )
                     }
                 }

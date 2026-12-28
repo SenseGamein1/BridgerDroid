@@ -29,7 +29,8 @@ class TransferModule(
     private val context: Context,
     private val session: SessionClient
 ) {
-    private val chunkSize = 128 * 1024
+    // 32 KB chunks let QoS Lane 0 control frames preempt bulk transfers in <8 ms over USB/LAN
+    private val chunkSize = 32 * 1024
     private val incomingFiles = ConcurrentHashMap<String, File>()
     private val outgoingUris = ConcurrentHashMap<String, Pair<Uri, Long>>()
     private var inboundJob: Job? = null

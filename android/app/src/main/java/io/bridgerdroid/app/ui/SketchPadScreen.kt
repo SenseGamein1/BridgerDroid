@@ -33,16 +33,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -57,6 +59,7 @@ private data class SketchStroke(
 
 /**
  * Finger / Samsung S-Pen Sketch & Signature Pad.
+ * Dark-slate transparency checkerboard canvas so Black, Blue, Red & White ink all read clearly.
  * Exports a transparent PNG straight to the Windows clipboard in 1 tap.
  */
 @Composable
@@ -67,9 +70,11 @@ fun SketchPadCard(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val strokes = remember { mutableStateListOf<SketchStroke>() }
+    val redoStack = remember { mutableStateListOf<SketchStroke>() }
     var activePoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
-    var inkColor by remember { mutableStateOf(Color(0xFF111827)) }
+    var inkColor by remember { mutableStateOf(Color.White) }
     var strokeW by remember { mutableIntStateOf(6) }
+    var stylusOnly by remember { mutableStateOf(false) }
     var canvasSize by remember { mutableStateOf(IntSize(800, 400)) }
 
     Column(
@@ -86,44 +91,48 @@ fun SketchPadCard(
             fontWeight = FontWeight.SemiBold
         )
         Text(
-            "Sign with finger or S-Pen → transparent PNG lands directly in your Windows clipboard.",
+            "Draw with finger or S-Pen → transparent PNG lands directly in your Windows clipboard.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(
-                "Black" to Color(0xFF111827),
-                "Blue" to Color(0xFF1D4ED8),
-                "Red" to Color(0xFFDC2626),
-                "White" to Color.White
+                "White" to Color.White,
+                "Blue" to Color(0xFF60A5FA),
+                "Red" to Color(0xFFF87171),
+                "Black" to Color(0xFF090D16)
             ).forEach { (label, c) ->
                 FilterChip(
                     selected = inkColor == c,
                     onClick = { inkColor = c },
-                    label = { Text(label) }
+                    label = { Text(label, maxLines = 1) }
                 )
             }
         }
 
+        // Dark-slate transparency checkerboard canvas so every ink color reads clearly!
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(190.dp)
+                .height(210.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(if (inkColor == Color.White) Color(0xFF181B26) else Color.White)
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
                 .onSizeChanged { canvasSize = it }
-                .pointerInput(inkColor, strokeW) {
+                .pointerInput(inkColor, strokeW, stylusOnly) {
                     detectDragGestures(
                         onDragStart = { start -> activePoints = listOf(start) },
                         onDrag = { change, _ ->
+                            if (stylusOnly && change.type != PointerType.Stylus && change.type != PointerType.Eraser) {
+                                return@detectDragGestures
+                            }
                             change.consume()
                             activePoints = activePoints + change.position
                         },
                         onDragEnd = {
                             if (activePoints.size > 1) {
                                 strokes.add(SketchStroke(inkColor, strokeW.toFloat(), activePoints))
+                                redoStack.clear()
                             }
                             activePoints = emptyList()
                         }
@@ -131,6 +140,20 @@ fun SketchPadCard(
                 }
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val cell = 24f
+                val cols = (size.width / cell).toInt() + 1
+                val rows = (size.height / cell).toInt() + 1
+                val darkA = Color(0xFF282E3A)
+                val darkB = Color(0xFF333B4A)
+                for (r in 0 until rows) {
+                    for (c in 0 until cols) {
+                        drawRect(
+                            color = if ((r + c) % 2 == 0) darkA else darkB,
+                            topLeft = Offset(c * cell, r * cell),
+                            size = Size(cell, cell)
+                        )
+                    }
+                }
                 val drawStroke: (SketchStroke) -> Unit = { st ->
                     if (st.points.size > 1) {
                         val p = Path().apply {
@@ -155,26 +178,62 @@ fun SketchPadCard(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = strokeW == 4,
+                onClick = { strokeW = 4 },
+                label = { Text("Thin", maxLines = 1) }
+            )
+            FilterChip(
+                selected = strokeW == 6,
+                onClick = { strokeW = 6 },
+                label = { Text("Med", maxLines = 1) }
+            )
+            FilterChip(
+                selected = strokeW == 12,
+                onClick = { strokeW = 12 },
+                label = { Text("Bold", maxLines = 1) }
+            )
+            FilterChip(
+                selected = stylusOnly,
+                onClick = { stylusOnly = !stylusOnly },
+                label = { Text("S-Pen", maxLines = 1) }
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedButton(
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    if (strokes.isNotEmpty()) strokes.removeAt(strokes.lastIndex)
+                    if (strokes.isNotEmpty()) {
+                        redoStack.add(strokes.removeAt(strokes.lastIndex))
+                    }
                 },
                 enabled = strokes.isNotEmpty()
             ) { Text("Undo", maxLines = 1) }
             OutlinedButton(
                 modifier = Modifier.weight(1f),
-                onClick = { strokes.clear() },
+                onClick = {
+                    if (redoStack.isNotEmpty()) {
+                        strokes.add(redoStack.removeAt(redoStack.lastIndex))
+                    }
+                },
+                enabled = redoStack.isNotEmpty()
+            ) { Text("Redo", maxLines = 1) }
+            OutlinedButton(
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    strokes.clear()
+                    redoStack.clear()
+                },
                 enabled = strokes.isNotEmpty()
             ) { Text("Clear", maxLines = 1) }
-            FilterChip(
-                selected = strokeW == 10,
-                onClick = { strokeW = if (strokeW == 6) 10 else 6 },
-                label = { Text(if (strokeW == 10) "Bold" else "Fine", maxLines = 1) }
-            )
         }
+
         Button(
             modifier = Modifier.fillMaxWidth(),
             enabled = strokes.isNotEmpty(),
