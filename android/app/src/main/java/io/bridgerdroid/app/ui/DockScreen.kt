@@ -5,6 +5,10 @@ import android.content.Context
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.BatteryManager
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
@@ -397,13 +401,47 @@ private fun DeskStand2Display(
     var tempC by remember { mutableStateOf(0f) }
     var shiftIdx by remember { mutableIntStateOf(0) }
     var dimmedMode by remember { mutableStateOf(false) }
+    var autoDimMode by remember { mutableStateOf(true) }
+    var ambientLux by remember { mutableStateOf<Float?>(null) }
 
-    DisposableEffect(dimmedMode) {
+    DisposableEffect(autoDimMode, context) {
+        if (!autoDimMode) {
+            ambientLux = null
+            return@DisposableEffect onDispose {}
+        }
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val light = sm?.getDefaultSensor(Sensor.TYPE_LIGHT)
+        if (sm == null || light == null) return@DisposableEffect onDispose {}
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent?) {
+                val lux = event?.values?.firstOrNull() ?: return
+                ambientLux = lux
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+        sm.registerListener(listener, light, SensorManager.SENSOR_DELAY_NORMAL)
+        onDispose { sm.unregisterListener(listener) }
+    }
+
+    val effectiveBrightness = remember(dimmedMode, autoDimMode, ambientLux) {
+        when {
+            dimmedMode -> 0.06f
+            autoDimMode && ambientLux != null -> when {
+                ambientLux!! < 5f -> 0.06f
+                ambientLux!! < 25f -> 0.16f
+                ambientLux!! < 100f -> 0.42f
+                else -> -1f
+            }
+            else -> -1f
+        }
+    }
+
+    DisposableEffect(effectiveBrightness) {
         val win = (context as? Activity)?.window
         val lp = win?.attributes
         val orig = lp?.screenBrightness ?: -1f
         if (win != null && lp != null) {
-            lp.screenBrightness = if (dimmedMode) 0.08f else -1f
+            lp.screenBrightness = effectiveBrightness
             win.attributes = lp
         }
         onDispose {
@@ -459,6 +497,11 @@ private fun DeskStand2Display(
                         label = { Text(label, maxLines = 1, softWrap = false) }
                     )
                 }
+                FilterChip(
+                    selected = autoDimMode,
+                    onClick = { autoDimMode = !autoDimMode },
+                    label = { Text(if (autoDimMode) "Auto-Dim" else "Auto", maxLines = 1, softWrap = false) }
+                )
                 FilterChip(
                     selected = dimmedMode,
                     onClick = { dimmedMode = !dimmedMode },

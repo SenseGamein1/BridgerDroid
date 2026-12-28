@@ -114,7 +114,13 @@ pub struct NotificationPrefs {
     pub show_big_picture_in_hub: bool,
     pub inline_reply_in_toasts: bool,
     pub privacy_hide_body_in_toasts: bool,
-    pub toast_privacy_style: String, // "full" | "compact" | "discreet" | "whisper"
+    pub ultra_privacy_mode: bool,
+    pub privacy_hide_logo: bool,
+    pub privacy_show_app_name: bool,
+    pub privacy_show_sender: bool,
+    pub privacy_show_snippet: bool,
+    pub privacy_snippet_chars: u32,
+    pub toast_privacy_style: String, // "concise" | "balanced" | "rich" | "private" | "whisper"
     pub toast_show_source_icon: bool,
     pub toast_show_attribution: bool,
     pub toast_show_actions: bool,
@@ -146,6 +152,12 @@ impl Default for NotificationPrefs {
             show_big_picture_in_hub: true,
             inline_reply_in_toasts: true,
             privacy_hide_body_in_toasts: false,
+            ultra_privacy_mode: false,
+            privacy_hide_logo: false,
+            privacy_show_app_name: false,
+            privacy_show_sender: false,
+            privacy_show_snippet: true,
+            privacy_snippet_chars: 24,
             toast_privacy_style: "concise".to_string(),
             toast_show_source_icon: true,
             toast_show_attribution: false,
@@ -335,43 +347,63 @@ impl NotificationsModule {
     }
 
     pub fn send_test_toast(&self, style_override: Option<String>) {
-        let style = style_override
-            .unwrap_or_else(|| self.inner.lock().expect("notif lock").prefs.toast_privacy_style.clone());
-        let (title, body, silent) = match style.as_str() {
-            "private" => ("WhatsApp".to_string(), "New message".to_string(), false),
-            "concise" | "compact" => ("WhatsApp: Alex".to_string(), "Hey, are we still on for 7 PM?".to_string(), false),
-            "rich" | "full" => (
-                "Alex · Group Chat".to_string(),
-                "Hey, are we still on for 7 PM?\nShared 2 photos in the thread.".to_string(),
-                false,
-            ),
-            "whisper" => {
-                let mut g = self.inner.lock().expect("notif lock");
-                let seq = g.whisper_seq;
-                g.whisper_seq += 1;
-                g.whisper_pill = Some(WhisperPillDto {
-                    id: seq,
-                    app_name: "WhatsApp".to_string(),
-                    title: "Alex".to_string(),
-                    body: "Hey, still on for 7 PM?".to_string(),
-                    icon_data_url: None,
-                    width_px: g.prefs.toast_pill_width_px.clamp(200, 420),
-                    expires_unix_ms: chrono::Utc::now().timestamp_millis() + 4500,
-                });
-                return;
-            }
-            _ => ("WhatsApp: Alex".to_string(), "Test alert preview".to_string(), false),
+        let p = self.inner.lock().expect("notif lock").prefs.clone();
+        let style = style_override.unwrap_or_else(|| p.toast_privacy_style.clone());
+        let (title, body, no_logo) = if p.ultra_privacy_mode {
+            let t = if p.privacy_show_app_name {
+                "WhatsApp · 1 new notification".to_string()
+            } else {
+                "1 new notification".to_string()
+            };
+            let parts: Vec<String> = [
+                if p.privacy_show_sender { Some("Alex".to_string()) } else { None },
+                if p.privacy_show_snippet && p.privacy_snippet_chars > 0 {
+                    Some(truncate_chars("Are we still on for 7 PM tonight?", p.privacy_snippet_chars as usize))
+                } else {
+                    None
+                },
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            (t, parts.join(": "), true)
+        } else {
+            let (t, b) = match style.as_str() {
+                "private" => ("1 new notification".to_string(), if p.privacy_show_app_name { "WhatsApp".to_string() } else { "New message".to_string() }),
+                "concise" | "compact" => ("WhatsApp · Alex".to_string(), "Hey, are we still on for 7 PM?".to_string()),
+                "rich" | "full" => (
+                    "Alex · Group Chat".to_string(),
+                    "Hey, are we still on for 7 PM?\nShared 2 photos in the thread.".to_string(),
+                ),
+                "whisper" => {
+                    let mut g = self.inner.lock().expect("notif lock");
+                    let seq = g.whisper_seq;
+                    g.whisper_seq += 1;
+                    g.whisper_pill = Some(WhisperPillDto {
+                        id: seq,
+                        app_name: "WhatsApp".to_string(),
+                        title: if p.privacy_show_sender || !p.privacy_hide_body_in_toasts { "Alex".to_string() } else { "1 new notification".to_string() },
+                        body: if p.privacy_hide_body_in_toasts { "New alert".to_string() } else { "Still on for 7 PM?".to_string() },
+                        icon_data_url: None,
+                        width_px: g.prefs.toast_pill_width_px.clamp(200, 420),
+                        expires_unix_ms: chrono::Utc::now().timestamp_millis() + 4500,
+                    });
+                    return;
+                }
+                _ => ("WhatsApp · Alex".to_string(), "Test alert preview".to_string()),
+            };
+            (t, b, p.privacy_hide_logo)
         };
         self.platform.show_rich_toast(
             RichToastPayload {
                 notif_key: format!("test_{}", chrono::Utc::now().timestamp_millis()),
                 tag: "bd_test".to_string(),
                 group: "bd_test".to_string(),
-                attribution: if style == "rich" || style == "full" { "WhatsApp · Messages".to_string() } else { String::new() },
+                attribution: if !p.ultra_privacy_mode && (style == "rich" || style == "full") { "WhatsApp · Messages".to_string() } else { String::new() },
                 title,
                 body,
-                silent,
-                is_phone_notification: false,
+                silent: p.toast_silent,
+                is_phone_notification: !no_logo,
                 ..Default::default()
             },
             None,
@@ -948,12 +980,44 @@ impl NotificationsModule {
                     ev.text.clone()
                 };
 
+                let ultra_priv = g.prefs.ultra_privacy_mode;
                 let hide_content = (g.prefs.privacy_hide_body_in_toasts || g.auto_privacy_app.is_some()) && !is_priority;
-                let (title, body) = match style {
-                    "private" => (app_label.to_string(), "New notification".to_string()),
+                let (title, body) = if ultra_priv {
+                    let t = if g.prefs.privacy_show_app_name {
+                        format!("{app_label} · 1 new notification")
+                    } else {
+                        "1 new notification".to_string()
+                    };
+                    let parts: Vec<String> = [
+                        if g.prefs.privacy_show_sender && !raw_title.is_empty() && raw_title != *app_label {
+                            Some(truncate_chars(&raw_title, 24))
+                        } else {
+                            None
+                        },
+                        if g.prefs.privacy_show_snippet && g.prefs.privacy_snippet_chars > 0 && !hide_content {
+                            let first_line = raw_body.lines().next().unwrap_or("").trim();
+                            if !first_line.is_empty() {
+                                Some(truncate_chars(first_line, g.prefs.privacy_snippet_chars as usize))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        },
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                    (t, parts.join(": "))
+                } else {
+                    match style {
+                    "private" => (
+                        if g.prefs.privacy_show_app_name { app_label.to_string() } else { "1 new notification".to_string() },
+                        "New notification".to_string(),
+                    ),
                     "whisper" => {
-                        let w_title = if hide_content {
-                            app_label.to_string()
+                        let w_title = if hide_content || !g.prefs.privacy_show_sender {
+                            if g.prefs.privacy_show_app_name { app_label.to_string() } else { "1 new notification".to_string() }
                         } else {
                             truncate_chars(&raw_title, 28)
                         };
@@ -970,7 +1034,7 @@ impl NotificationsModule {
                             app_name: app_label.to_string(),
                             title: w_title,
                             body: w_body,
-                            icon_data_url: if g.prefs.toast_show_source_icon {
+                            icon_data_url: if g.prefs.toast_show_source_icon && !g.prefs.privacy_hide_logo {
                                 dto.app_icon_data_url.clone().or_else(|| dto.small_icon_data_url.clone())
                             } else {
                                 None
@@ -1009,16 +1073,17 @@ impl NotificationsModule {
                             truncate_chars(&raw_body, 180)
                         },
                     ),
+                    }
                 };
 
-                let progress_value = if style == "private" || style == "concise" {
+                let progress_value = if ultra_priv || style == "private" || style == "concise" {
                     None
                 } else if ev.progress_max > 0 {
                     Some(ev.progress_current as f32 / ev.progress_max as f32)
                 } else {
                     None
                 };
-                let toast_actions = if !g.prefs.toast_show_actions || style == "private" || style == "concise" {
+                let toast_actions = if ultra_priv || !g.prefs.toast_show_actions || style == "private" || style == "concise" {
                     Vec::new()
                 } else if g.prefs.inline_reply_in_toasts {
                     ev.actions
@@ -1043,8 +1108,8 @@ impl NotificationsModule {
                         .collect()
                 };
 
-                // Guaranteed icon fallback chain: app icon file -> large icon -> None (never drop icon in concise!)
-                let logo_choice = if g.prefs.toast_show_source_icon {
+                // Strictly remove ALL logos when Ultra-Private or Hide Logo is ON!
+                let logo_choice = if !ultra_priv && !g.prefs.privacy_hide_logo && g.prefs.toast_show_source_icon {
                     if style == "concise" || style == "private" {
                         app_icon_path.or(large_icon_path)
                     } else {
@@ -1058,11 +1123,12 @@ impl NotificationsModule {
                     notif_key: ev.key.clone(),
                     tag: toast_tag(&ev.key),
                     group: toast_group(&ev.package_name),
-                    attribution,
+                    attribution: if ultra_priv { String::new() } else { attribution },
                     title,
                     body,
                     app_logo_path: logo_choice,
-                    hero_image_path: if style == "rich"
+                    hero_image_path: if !ultra_priv
+                        && style == "rich"
                         && g.prefs.show_images_in_toasts
                         && !hide_content
                     {
@@ -1071,7 +1137,7 @@ impl NotificationsModule {
                         None
                     },
                     silent: g.prefs.toast_silent || ev.is_silent || ev.is_ongoing || (in_quiet && !is_priority),
-                    progress_title: if progress_value.is_some() || ev.progress_indeterminate {
+                    progress_title: if !ultra_priv && (progress_value.is_some() || ev.progress_indeterminate) {
                         Some(if ev.sub_text.is_empty() {
                             app_label.to_string()
                         } else {
@@ -1081,9 +1147,9 @@ impl NotificationsModule {
                         None
                     },
                     progress_value,
-                    progress_indeterminate: ev.progress_indeterminate,
+                    progress_indeterminate: !ultra_priv && ev.progress_indeterminate,
                     actions: toast_actions,
-                    is_phone_notification: true,
+                    is_phone_notification: !ultra_priv && !g.prefs.privacy_hide_logo,
                     show_open_action: false,
                 })
             } else {

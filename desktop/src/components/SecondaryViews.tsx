@@ -89,6 +89,7 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
   const [selected, setSelected] = useState<GalleryItemDto | null>(null);
   const [multiIds, setMultiIds] = useState<string[]>([]);
   const [lastClickedIdx, setLastClickedIdx] = useState<number | null>(null);
+  const [focusIdx, setFocusIdx] = useState<number>(0);
   const [ocrText, setOcrText] = useState("");
   const requestedThumbs = useRef<Set<string>>(new Set());
 
@@ -140,6 +141,68 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
     }
     return Array.from(map.entries());
   }, [filtered]);
+
+  // Full keyboard navigation: Arrows, Space quick-look, Ctrl+C copy original, O OCR, Del trash, Esc close
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (filtered.length === 0) return;
+
+      const active = selected ?? filtered[Math.min(focusIdx, filtered.length - 1)];
+      if (e.key === "Escape") {
+        setSelected(null);
+        setMultiIds([]);
+        return;
+      }
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        const next = Math.min(filtered.length - 1, (selected ? filtered.findIndex((x) => x.media_id === selected.media_id) : focusIdx) + 1);
+        setFocusIdx(next);
+        if (selected) setSelected(filtered[next]);
+        return;
+      }
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        const next = Math.max(0, (selected ? filtered.findIndex((x) => x.media_id === selected.media_id) : focusIdx) - 1);
+        setFocusIdx(next);
+        if (selected) setSelected(filtered[next]);
+        return;
+      }
+      if (e.key === " ") {
+        e.preventDefault();
+        setOcrText("");
+        setSelected((cur) => (cur ? null : filtered[Math.min(focusIdx, filtered.length - 1)]));
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && active) {
+        invoke("gallery_copy_or_drag", { mediaId: active.media_id })
+          .then(() => notify("info", `Copied ${active.filename} (original)`))
+          .catch((err) => notify("warn", String(err)));
+        return;
+      }
+      if (e.key.toLowerCase() === "o" && active) {
+        invoke<string>("ocr_gallery_item", { mediaId: active.media_id })
+          .then((txt) => {
+            setOcrText(txt);
+            navigator.clipboard?.writeText(txt);
+            notify("info", `OCR extracted ${txt.length} chars`);
+          })
+          .catch((err) => notify("warn", String(err)));
+        return;
+      }
+      if (e.key === "Delete" && active) {
+        invoke("gallery_action", { mediaId: active.media_id, action: "delete" })
+          .then(() => {
+            notify("info", "Requested delete on phone");
+            setSelected(null);
+          })
+          .catch((err) => notify("warn", String(err)));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [filtered, focusIdx, notify, selected]);
 
   const handleTileClick = (item: GalleryItemDto, idx: number, shift: boolean) => {
     if (shift && lastClickedIdx !== null) {
@@ -285,19 +348,42 @@ export function GalleryView({ notify }: { notify: NotifyFn }) {
         <div className="m3-gallery-wrap">
           <div style={{ flex: 1, minWidth: 0 }}>
             {filtered.length === 0 ? (
-              <div className="m3-muted" style={{ padding: 28, textAlign: "center" }}>
-                No items match this view. Grant &quot;Photos &amp; Videos&quot; permission on Android and click Refresh.
+              <div style={{ padding: 36, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+                <ImageIcon size={36} style={{ opacity: 0.35 }} />
+                <div style={{ fontWeight: 600 }}>No photos in this view yet</div>
+                <div className="m3-muted" style={{ fontSize: 12.5, maxWidth: 360 }}>
+                  Grant &quot;Photos &amp; Videos&quot; permission on your phone, then refresh to stream thumbnails lazily.
+                </div>
+                <button
+                  className="m3-btn tonal"
+                  onClick={() => {
+                    requestedThumbs.current.clear();
+                    refreshList(activeBucket, limit);
+                  }}
+                >
+                  <RefreshCw size={14} /> Refresh Gallery
+                </button>
               </div>
             ) : (
-              <div className="m3-gallery-grid">
+              <div className="m3-gallery-justified">
                 {filtered.map((item, idx) => {
                   const checked = multiIds.includes(item.media_id);
+                  const focused = focusIdx === idx;
+                  const ratio = item.width > 0 && item.height > 0 ? Math.max(0.55, Math.min(2.1, item.width / item.height)) : 1.0;
                   return (
                     <div
                       key={item.media_id}
                       id={`gal_${item.media_id}`}
-                      className={`m3-gallery-tile ${checked ? "selected" : ""}`}
-                      onClick={(e) => handleTileClick(item, idx, e.shiftKey)}
+                      className={`m3-gallery-justified-tile ${checked ? "selected" : ""}`}
+                      style={{
+                        flexGrow: ratio,
+                        flexBasis: `${Math.round(158 * ratio)}px`,
+                        outline: focused && !checked ? "2px solid color-mix(in srgb, var(--md-primary) 55%, transparent)" : undefined,
+                      }}
+                      onClick={(e) => {
+                        setFocusIdx(idx);
+                        handleTileClick(item, idx, e.shiftKey);
+                      }}
                     >
                       {item.thumb_data_url ? (
                         <img src={item.thumb_data_url} alt={item.filename} loading="lazy" />
@@ -689,7 +775,21 @@ export function FilesShareDropView({
             <FileArchive size={17} /> Active &amp; Recent Transfers ({transfers.length})
           </h2>
           {transfers.length === 0 ? (
-            <span className="m3-muted">No transfers yet — send from ShareDrop, Gallery, or right-click any file in Explorer.</span>
+            <div style={{ padding: 22, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
+              <Share2 size={28} style={{ opacity: 0.35 }} />
+              <span className="m3-muted" style={{ fontSize: 12.5 }}>
+                No transfers yet — start ShareDrop QR for iPhone/Mac/Linux or right-click any file in Explorer.
+              </span>
+              {!sd?.running && (
+                <button
+                  className="m3-btn tonal"
+                  style={{ padding: "6px 14px", fontSize: 12 }}
+                  onClick={() => invoke("start_sharedrop", { port: 53318 }).then(load)}
+                >
+                  Open ShareDrop QR
+                </button>
+              )}
+            </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 280, overflowY: "auto" }}>
               {transfers.map((t) => (

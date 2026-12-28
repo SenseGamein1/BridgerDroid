@@ -1,0 +1,26 @@
+PackageIdentifier: SenseGamein1.BridgerDroid
+PackageVersion: 3.2.0
+PackageLocale: en-US
+Publisher: Shreyansh Mishra
+PublisherUrl: https://github.com/SenseGamein1
+PublisherSupportUrl: https://github.com/SenseGamein1/BridgerDroid/issues
+Author: Shreyansh Mishra
+PackageName: BridgerDroid
+PackageUrl: https://github.com/SenseGamein1/BridgerDroid
+License: MIT
+LicenseUrl: https://github.com/SenseGamein1/BridgerDroid/blob/main/LICENSE
+ShortDescription: Zero-bloat Windows 11 <-> Android continuity & control suite (Tauri + Rust + Jetpack Compose).
+Description: BridgerDroid v3.2 fixes Android 14/15/16 foreground-service crashes (dedicated MirrorForegroundService), adds 1-click Ultra-Private notification mode (no logo, customizable app/sender/snippet limits), dynamic sidebar w/ Modules drawer, first-run 3-step Setup Wizard, borderless always-on-top PiP for Mirroring & Camera, native Windows taskbar progress (ITaskbarList3), justified keyboard-driven Gallery, 2-second System Self-Test w/ redacted diagnostics, Tailscale/WireGuard Remote Mode, Ambient Light Auto-Dim Desk Stand, Material You monochrome icon, Predictive Back, tablet/DeX NavigationRail, and Obtainium auto-updates.
+Tags:
+  - android
+  - phone-link
+  - windows11
+  - continuity
+  - clipboard
+  - notifications
+  - macro-deck
+  - virtual-camera
+  - screen-mirroring
+ReleaseNotesUrl: https://github.com/SenseGamein1/BridgerDroid/releases/tag/v3.2.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

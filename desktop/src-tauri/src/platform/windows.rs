@@ -1073,6 +1073,31 @@ impl PlatformBackend for WindowsBackend {
         }
     }
 
+    fn set_taskbar_progress(&self, hwnd_ptr: isize, completed: u64, total: u64) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+        };
+        use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList, TBPF_NOPROGRESS, TBPF_NORMAL};
+
+        if hwnd_ptr == 0 {
+            return;
+        }
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            if let Ok(tb) = CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_ALL) {
+                let _ = tb.HrInit();
+                let hwnd = HWND(hwnd_ptr as *mut core::ffi::c_void);
+                if total == 0 || completed >= total {
+                    let _ = tb.SetProgressState(hwnd, TBPF_NOPROGRESS);
+                } else {
+                    let _ = tb.SetProgressState(hwnd, TBPF_NORMAL);
+                    let _ = tb.SetProgressValue(hwnd, completed, total);
+                }
+            }
+        }
+    }
+
     fn start_extra_hotkeys(
         &self,
         on_screenshot_to_phone: Box<dyn Fn() + Send + Sync>,

@@ -60,6 +60,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -81,11 +83,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 import io.bridgerdroid.app.core.DiscoveredHost
 import io.bridgerdroid.app.core.SessionState
 import io.bridgerdroid.app.core.UpdateChecker
@@ -106,6 +114,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installCrashRecorder(applicationContext)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
@@ -124,6 +133,26 @@ class MainActivity : ComponentActivity() {
                 BridgerDroidApp(service = serviceState, initialIntentTab = initialTab)
             }
         }
+    }
+
+    private fun installCrashRecorder(appCtx: Context) {
+        if (crashRecorderInstalled) return
+        crashRecorderInstalled = true
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                val text = "BridgerDroid crash (${Build.MANUFACTURER} ${Build.MODEL}, API ${Build.VERSION.SDK_INT}, thread=${thread.name})\n$sw"
+                File(appCtx.filesDir, "last_crash.txt").writeText(text.take(6000))
+            }
+            prev?.uncaughtException(thread, throwable)
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var crashRecorderInstalled = false
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -152,7 +181,17 @@ private enum class NavTab(val label: String) {
 @Composable
 private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab: String? = null) {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    val isExpanded = LocalConfiguration.current.screenWidthDp >= 720
     val scope = rememberCoroutineScope()
+    var lastCrashReport by remember {
+        mutableStateOf(
+            runCatching {
+                val f = File(context.filesDir, "last_crash.txt")
+                if (f.exists()) f.readText().takeIf { it.isNotBlank() } else null
+            }.getOrNull()
+        )
+    }
     var tab by remember {
         mutableStateOf(
             when (initialIntentTab) {
@@ -269,7 +308,7 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
             }
         },
         bottomBar = {
-            if (!deskStandActive) {
+            if (!deskStandActive && !isExpanded) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                     NavigationBarItem(
                         selected = tab == NavTab.CONNECT,
@@ -305,8 +344,81 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
             }
         }
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            AnimatedVisibility(visible = bannerMessage != null) {
+        Row(modifier = Modifier.fillMaxSize().padding(padding)) {
+            if (!deskStandActive && isExpanded) {
+                NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    Spacer(Modifier.height(12.dp))
+                    NavigationRailItem(
+                        selected = tab == NavTab.CONNECT,
+                        onClick = { navigateTo(NavTab.CONNECT) },
+                        icon = { Icon(Icons.Default.Link, contentDescription = null) },
+                        label = { Text(NavTab.CONNECT.label) }
+                    )
+                    NavigationRailItem(
+                        selected = tab == NavTab.DOCK,
+                        onClick = { navigateTo(NavTab.DOCK) },
+                        icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
+                        label = { Text(NavTab.DOCK.label) }
+                    )
+                    NavigationRailItem(
+                        selected = tab == NavTab.TRACKPAD,
+                        onClick = { navigateTo(NavTab.TRACKPAD) },
+                        icon = { Icon(Icons.Default.TouchApp, contentDescription = null) },
+                        label = { Text(NavTab.TRACKPAD.label) }
+                    )
+                    NavigationRailItem(
+                        selected = tab == NavTab.FEATURES,
+                        onClick = { navigateTo(NavTab.FEATURES) },
+                        icon = { Icon(Icons.Default.Apps, contentDescription = null) },
+                        label = { Text(NavTab.FEATURES.label) }
+                    )
+                    NavigationRailItem(
+                        selected = tab == NavTab.MORE,
+                        onClick = { navigateTo(NavTab.MORE, 0) },
+                        icon = { Icon(Icons.Default.HealthAndSafety, contentDescription = null) },
+                        label = { Text(NavTab.MORE.label) }
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                AnimatedVisibility(visible = lastCrashReport != null && !deskStandActive) {
+                    lastCrashReport?.let { crashTxt ->
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer
+                            )
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    "Previous crash log saved locally",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    crashTxt.lineSequence().take(2).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = {
+                                        clipboardManager.setText(AnnotatedString(crashTxt))
+                                        bannerMessage = "Crash report copied to clipboard"
+                                    }) { Text("Copy Report", maxLines = 1) }
+                                    TextButton(onClick = {
+                                        runCatching { File(context.filesDir, "last_crash.txt").delete() }
+                                        lastCrashReport = null
+                                    }) { Text("Dismiss") }
+                                }
+                            }
+                        }
+                    }
+                }
+                AnimatedVisibility(visible = bannerMessage != null) {
                 bannerMessage?.let { msg ->
                     Card(
                         modifier = Modifier
@@ -390,6 +502,7 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
                     )
                 }
             }
+        }
         }
     }
 }

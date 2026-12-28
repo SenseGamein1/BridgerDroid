@@ -291,11 +291,29 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
       </div>
 
       {filtered.length === 0 ? (
-        <div className="m3-card tonal" style={{ textAlign: "center", padding: 36 }}>
-          <div style={{ fontWeight: 600 }}>All quiet right now</div>
-          <span className="m3-muted">
+        <div className="m3-card tonal" style={{ textAlign: "center", padding: 38, alignItems: "center", gap: 10 }}>
+          <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="var(--md-primary)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.7 }}>
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
+          <div style={{ fontWeight: 600, fontSize: 15 }}>All quiet right now</div>
+          <span className="m3-muted" style={{ maxWidth: 380 }}>
             Incoming Android notifications appear here strictly once — zero duplicate iconless twins.
           </span>
+          <div className="m3-chips">
+            <button
+              className="m3-btn tonal"
+              onClick={() => {
+                invoke("send_test_notification", { style: activeStyle });
+                notify("info", `Sent live ${activeStyleMeta.label} test toast`);
+              }}
+            >
+              <Bell size={14} /> Send Test Toast
+            </button>
+            <button className="m3-btn outlined" onClick={() => setDrawerOpen(true)}>
+              <SlidersHorizontal size={14} /> Privacy Controls
+            </button>
+          </div>
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -492,6 +510,66 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
               </button>
             </div>
 
+            <div className="m3-card tonal" style={{ gap: 8, border: comms.prefs.ultra_privacy_mode ? "1.5px solid var(--md-primary)" : undefined }}>
+              <div className="m3-row" style={{ padding: 0 }}>
+                <div>
+                  <strong style={{ fontSize: 13 }}>Ultra-Private Popups (1-Click Shield)</strong>
+                  <div className="m3-muted" style={{ fontSize: 11.5 }}>
+                    No logo, no avatar, minimal text — just &quot;1 new notification&quot; + only what you allow below.
+                  </div>
+                </div>
+                <button
+                  className={`m3-switch ${comms.prefs.ultra_privacy_mode ? "on" : ""}`}
+                  onClick={() => updatePrefs({ ultra_privacy_mode: !comms.prefs.ultra_privacy_mode })}
+                />
+              </div>
+              {comms.prefs.ultra_privacy_mode && (
+                <>
+                  <div className="m3-row" style={{ padding: "2px 0" }}>
+                    <span style={{ fontSize: 12 }}>Show app name (e.g. WhatsApp)</span>
+                    <button
+                      className={`m3-switch ${comms.prefs.privacy_show_app_name ? "on" : ""}`}
+                      onClick={() => updatePrefs({ privacy_show_app_name: !comms.prefs.privacy_show_app_name })}
+                    />
+                  </div>
+                  <div className="m3-row" style={{ padding: "2px 0" }}>
+                    <span style={{ fontSize: 12 }}>Show sender name</span>
+                    <button
+                      className={`m3-switch ${comms.prefs.privacy_show_sender ? "on" : ""}`}
+                      onClick={() => updatePrefs({ privacy_show_sender: !comms.prefs.privacy_show_sender })}
+                    />
+                  </div>
+                  <div className="m3-row" style={{ padding: "2px 0" }}>
+                    <span style={{ fontSize: 12 }}>Show short preview snippet</span>
+                    <button
+                      className={`m3-switch ${comms.prefs.privacy_show_snippet ? "on" : ""}`}
+                      onClick={() => updatePrefs({ privacy_show_snippet: !comms.prefs.privacy_show_snippet })}
+                    />
+                  </div>
+                  {comms.prefs.privacy_show_snippet && (
+                    <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                      {[0, 15, 24, 40, 80].map((len) => (
+                        <button
+                          key={len}
+                          className={`m3-mini-tag ${comms.prefs.privacy_snippet_chars === len ? "accent" : ""}`}
+                          onClick={() => updatePrefs({ privacy_snippet_chars: len })}
+                        >
+                          {len === 0 ? "No text" : `${len} chars`}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+              <div className="m3-row" style={{ padding: "2px 0" }}>
+                <span style={{ fontSize: 12 }}>Hide logo on ALL popups</span>
+                <button
+                  className={`m3-switch ${comms.prefs.privacy_hide_logo ? "on" : ""}`}
+                  onClick={() => updatePrefs({ privacy_hide_logo: !comms.prefs.privacy_hide_logo })}
+                />
+              </div>
+            </div>
+
             <div className="m3-card tonal" style={{ gap: 8 }}>
               <strong style={{ fontSize: 12.5 }}>Popup Style Mode</strong>
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -510,15 +588,28 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
               <div className="m3-toast-preview">
                 <div style={{ fontSize: 10.5, opacity: 0.7, marginBottom: 4 }}>LIVE PREVIEW</div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  {comms.prefs.toast_show_source_icon && (
+                  {!comms.prefs.ultra_privacy_mode && !comms.prefs.privacy_hide_logo && comms.prefs.toast_show_source_icon && (
                     <div style={{ width: 28, height: 28, borderRadius: 8, background: "var(--md-primary-container)", display: "grid", placeItems: "center", flexShrink: 0 }}>
                       <Bell size={14} />
                     </div>
                   )}
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, fontSize: 12.5 }}>{activeStyleMeta.previewTitle}</div>
+                    <div style={{ fontWeight: 600, fontSize: 12.5 }}>
+                      {comms.prefs.ultra_privacy_mode
+                        ? comms.prefs.privacy_show_app_name ? "WhatsApp · 1 new notification" : "1 new notification"
+                        : activeStyleMeta.previewTitle}
+                    </div>
                     <div className="m3-muted" style={{ fontSize: 11.5, whiteSpace: "pre-line" }}>
-                      {comms.prefs.privacy_hide_body_in_toasts ? "Hidden by Privacy Shield" : activeStyleMeta.previewBody}
+                      {comms.prefs.ultra_privacy_mode
+                        ? [
+                            comms.prefs.privacy_show_sender ? "Alex" : "",
+                            comms.prefs.privacy_show_snippet && comms.prefs.privacy_snippet_chars > 0
+                              ? "Are we still on for 7 PM tonight?".slice(0, comms.prefs.privacy_snippet_chars)
+                              : "",
+                          ].filter(Boolean).join(": ") || "(No content shown)"
+                        : comms.prefs.privacy_hide_body_in_toasts
+                        ? "Hidden by Privacy Shield"
+                        : activeStyleMeta.previewBody}
                     </div>
                   </div>
                 </div>

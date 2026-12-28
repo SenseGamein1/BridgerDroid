@@ -171,6 +171,7 @@ pub trait PlatformBackend: Send + Sync {
         Err("Screen capture is currently Windows-only".to_string())
     }
     fn trim_working_set(&self) {}
+    fn set_taskbar_progress(&self, _hwnd_ptr: isize, _completed: u64, _total: u64) {}
     fn start_extra_hotkeys(
         &self,
         _on_screenshot_to_phone: Box<dyn Fn() + Send + Sync>,

@@ -6,10 +6,12 @@ import {
   Camera,
   Check,
   ClipboardCopy,
+  Globe,
   HeartPulse,
   Image as ImageIcon,
   Layers,
   Laptop,
+  LayoutGrid,
   Mail,
   Minus,
   MonitorSmartphone,
@@ -25,6 +27,7 @@ import {
   Shield,
   Sliders,
   Smartphone,
+  Sparkles,
   Square,
   Trash2,
   Undo2,
@@ -38,6 +41,8 @@ import { NotificationsView } from "./components/NotificationsView";
 import { CallsSmsView } from "./components/CallsSmsView";
 import { MirrorPeripheralsView } from "./components/MirrorPeripheralsView";
 import { DockAudioView, FilesShareDropView, GalleryView } from "./components/SecondaryViews";
+import { SetupWizard } from "./components/SetupWizard";
+import { t } from "./i18n";
 import { detectClipChips } from "./utils/smartClip";
 import type {
   AppSettings,
@@ -101,6 +106,12 @@ export default function App() {
   const [manualPort, setManualPort] = useState("53317");
   const [manualPin, setManualPin] = useState("");
   const [showPairCard, setShowPairCard] = useState(false);
+  const [modulesDrawerOpen, setModulesDrawerOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardDismissed, setWizardDismissed] = useState(false);
+  const [selfTest, setSelfTest] = useState<{ checks: Array<{ name: string; ok: boolean; detail: string }>; redacted_report: string } | null>(null);
+  const [runningSelfTest, setRunningSelfTest] = useState(false);
+  const [remoteIpDraft, setRemoteIpDraft] = useState("");
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [banner, setBanner] = useState<{ kind: "info" | "warn" | "err"; text: string } | null>(null);
@@ -176,12 +187,16 @@ export default function App() {
   useEffect(() => {
     if (!dash || autoUpdateRan.current || !dash.settings.auto_update_check) return;
     autoUpdateRan.current = true;
+    setRemoteIpDraft(dash.settings.remote_peer_ip || "");
+    if (!dash.settings.onboarding_done && dash.trusted_peers.length === 0 && !wizardDismissed) {
+      setWizardOpen(true);
+    }
     invoke<UpdateCheckResult>("check_for_updates")
       .then((res) => {
         if (res.update_available) setUpdateInfo(res);
       })
       .catch(() => {});
-  }, [dash]);
+  }, [dash, wizardDismissed]);
 
   const saveSettings = useCallback(
     (patch: Partial<AppSettings>) => {
@@ -304,32 +319,52 @@ export default function App() {
     [comms?.notifications]
   );
 
-  const navGroups: Array<{ label: string; items: Array<{ id: NavTab; text: string; icon: typeof Laptop; badge?: number }> }> = [
-    {
-      label: "Core",
-      items: [
-        { id: "home", text: "Home", icon: Laptop },
-        { id: "notifications", text: "Notifications", icon: Bell, badge: comms?.notifications.length || undefined },
-        { id: "calls", text: "Calls & SMS", icon: PhoneCall },
-        { id: "clipboard", text: "Clipboard & OTP", icon: ClipboardCopy },
-      ],
-    },
-    {
-      label: "Studio",
-      items: [
-        { id: "gallery", text: "Gallery", icon: ImageIcon },
-        { id: "files", text: "Files & ShareDrop", icon: Share2 },
-        { id: "dock", text: "PC Dock & Audio", icon: Sliders },
-        { id: "mirror", text: "Mirror & Cam", icon: MonitorSmartphone },
-      ],
-    },
-    {
-      label: "System",
-      items: [
-        { id: "health", text: "Health & Logs", icon: HeartPulse },
-        { id: "settings", text: "Settings", icon: SettingsIcon },
-      ],
-    },
+  const navGroups = useMemo(() => {
+    const mods = dash?.settings.modules ?? {};
+    const on = (k?: string) => !k || mods[k] !== false;
+    const raw: Array<{
+      label: string;
+      items: Array<{ id: NavTab; text: string; icon: typeof Laptop; badge?: number; modKey?: string }>;
+    }> = [
+      {
+        label: "Core",
+        items: [
+          { id: "home", text: t("nav.home"), icon: Laptop },
+          { id: "notifications", text: t("nav.notifications"), icon: Bell, badge: comms?.notifications.length || undefined, modKey: "notifications" },
+          { id: "calls", text: t("nav.calls"), icon: PhoneCall, modKey: "calls_sms" },
+          { id: "clipboard", text: t("nav.clipboard"), icon: ClipboardCopy, modKey: "clipboard" },
+        ],
+      },
+      {
+        label: "Studio",
+        items: [
+          { id: "gallery", text: t("nav.gallery"), icon: ImageIcon, modKey: "gallery" },
+          { id: "files", text: t("nav.files"), icon: Share2, modKey: "sharedrop" },
+          { id: "dock", text: t("nav.dock"), icon: Sliders, modKey: "pc_dock" },
+          { id: "mirror", text: t("nav.mirror"), icon: MonitorSmartphone, modKey: "peripherals" },
+        ],
+      },
+      {
+        label: "System",
+        items: [
+          { id: "health", text: t("nav.health"), icon: HeartPulse },
+          { id: "settings", text: t("nav.settings"), icon: SettingsIcon },
+        ],
+      },
+    ];
+    return raw
+      .map((g) => ({ ...g, items: g.items.filter((it) => on(it.modKey)) }))
+      .filter((g) => g.items.length > 0);
+  }, [comms?.notifications.length, dash?.settings.modules]);
+
+  const RAIL_MODULE_LIST: Array<[string, string]> = [
+    ["notifications", "Notifications"],
+    ["calls_sms", "Calls & SMS"],
+    ["clipboard", "Clipboard & OTP"],
+    ["gallery", "Gallery"],
+    ["sharedrop", "Files & ShareDrop"],
+    ["pc_dock", "PC Dock & Audio"],
+    ["peripherals", "Mirror & Cam"],
   ];
 
   return (
@@ -340,7 +375,7 @@ export default function App() {
           <BridgerDroidLogo size={20} />
           <span>BridgerDroid</span>
           <span className="m3-muted m3-num" style={{ fontWeight: 400, fontSize: 11 }}>
-            v{dash?.app_version || "3.0.0"}
+            v{dash?.app_version || "3.2.0"}
           </span>
         </div>
         <div className="m3-titlebar-controls">
@@ -350,7 +385,7 @@ export default function App() {
             onClick={() => setPaletteOpen(true)}
             title="Command Palette (Ctrl+K)"
           >
-            <Search size={12} /> Search <span className="m3-kbd">Ctrl+K</span>
+            <Search size={12} /> {t("common.search")} <span className="m3-kbd">Ctrl+K</span>
           </button>
           <button className="m3-win-btn" onClick={() => invoke("window_minimize")} title="Minimize">
             <Minus size={14} />
@@ -364,8 +399,35 @@ export default function App() {
         </div>
       </div>
 
-      {/* Navigation Rail (auto-collapses <820px) */}
+      {/* Navigation Rail (auto-collapses <820px; hides disabled modules) */}
       <aside className="m3-rail" style={{ paddingTop: 10 }}>
+        {(dash?.trusted_peers.length ?? 0) > 1 && (
+          <div style={{ padding: "0 8px 8px" }}>
+            <select
+              className="m3-select"
+              style={{ fontSize: 11.5, padding: "5px 8px" }}
+              value={dash?.connection.peer_device_id || ""}
+              onChange={(e) => {
+                const target = dash?.discovered_peers.find((p) => p.device_id === e.target.value);
+                if (target) {
+                  invoke("connect_to_peer", { ip: target.ip, port: target.port, fp: target.fp, pin: null })
+                    .then(() => notify("info", `Switched to ${target.device_name}`))
+                    .catch((err) => notify("warn", String(err)));
+                } else {
+                  notify("info", "Selected device profile (waiting for it on LAN/USB)");
+                }
+              }}
+              title="Switch Paired Device"
+            >
+              {dash?.trusted_peers.map((p) => (
+                <option key={p.device_id} value={p.device_id}>
+                  {p.device_name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {navGroups.map((group) => (
           <div key={group.label}>
             <div className="m3-rail-section">{group.label}</div>
@@ -385,6 +447,16 @@ export default function App() {
             })}
           </div>
         ))}
+
+        <button
+          className="m3-rail-item"
+          style={{ marginTop: 4 }}
+          onClick={() => setModulesDrawerOpen(true)}
+          title="Show or hide sidebar modules"
+        >
+          <LayoutGrid size={16} />
+          <span>Modules</span>
+        </button>
 
         <div className="m3-rail-foot">
           <strong>{dash?.device_name || "Windows 11 PC"}</strong>
@@ -990,6 +1062,48 @@ export default function App() {
                   </div>
                 </div>
                 <div className="m3-card">
+                  <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+                    <h2 className="m3-title"><Sparkles size={17} /> 2-Second System Self-Test</h2>
+                    <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                      <button
+                        className="m3-btn"
+                        disabled={runningSelfTest}
+                        onClick={() => {
+                          setRunningSelfTest(true);
+                          invoke<{ checks: Array<{ name: string; ok: boolean; detail: string }>; redacted_report: string }>("run_system_self_test")
+                            .then((res) => setSelfTest(res))
+                            .catch((e) => notify("warn", String(e)))
+                            .finally(() => setRunningSelfTest(false));
+                        }}
+                      >
+                        <Activity size={14} /> {runningSelfTest ? "Testing…" : "Run Self-Test"}
+                      </button>
+                      {selfTest && (
+                        <button
+                          className="m3-btn outlined"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(selfTest.redacted_report);
+                            notify("info", "Copied redacted diagnostic report!");
+                          }}
+                        >
+                          Copy Redacted Report
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {selfTest && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                      {selfTest.checks.map((c) => (
+                        <div className="m3-row" key={c.name} style={{ padding: "4px 0" }}>
+                          <span style={{ fontSize: 12.5 }}>{c.name}</span>
+                          <span className={`m3-mini-tag ${c.ok ? "ok" : "warn"}`}>{c.detail}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="m3-card">
                   <div className="m3-card-head">
                     <h2 className="m3-title">Live Diagnostic Logs ({logs.length})</h2>
                     <button className="m3-btn text" onClick={() => invoke("clear_diagnostics_logs").then(refreshExtra)}>
@@ -1103,12 +1217,66 @@ export default function App() {
                 <div className="m3-card">
                   <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
                     <div>
+                      <h2 className="m3-title"><Globe size={17} /> Tailscale / WireGuard Remote Mode</h2>
+                      <span className="m3-muted" style={{ fontSize: 12 }}>
+                        Optional pinned remote IP/subnet so file drops, Wake-on-LAN &amp; build pings work away from home Wi-Fi.
+                      </span>
+                    </div>
+                    <button
+                      className={`m3-switch ${dash.settings.remote_mode_enabled ? "on" : ""}`}
+                      onClick={() => saveSettings({ remote_mode_enabled: !dash.settings.remote_mode_enabled })}
+                    />
+                  </div>
+                  {dash.settings.remote_mode_enabled && (
+                    <div className="m3-fields-row">
+                      <div className="m3-field">
+                        <label>Tailscale / WireGuard Phone IP</label>
+                        <input
+                          value={remoteIpDraft}
+                          onChange={(e) => setRemoteIpDraft(e.target.value)}
+                          placeholder="100.x.y.z"
+                        />
+                      </div>
+                      <button
+                        className="m3-btn tonal"
+                        style={{ alignSelf: "flex-end" }}
+                        onClick={() => saveSettings({ remote_peer_ip: remoteIpDraft.trim() })}
+                      >
+                        Save IP
+                      </button>
+                      <button
+                        className="m3-btn"
+                        style={{ alignSelf: "flex-end" }}
+                        disabled={!remoteIpDraft.trim()}
+                        onClick={() =>
+                          invoke("connect_to_peer", {
+                            ip: remoteIpDraft.trim(),
+                            port: dash.listen_port,
+                            fp: null,
+                            pin: null,
+                          })
+                            .then(() => notify("info", "Connected via Remote IP!"))
+                            .catch((e) => notify("warn", String(e)))
+                        }
+                      >
+                        Connect Remote
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="m3-card">
+                  <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+                    <div>
                       <h2 className="m3-title">Updates, Config &amp; Credits</h2>
                       <div className="m3-muted" style={{ fontSize: 12.5 }}>
                         Built by <strong>Shreyansh Mishra</strong> · MIT Open Source · Zero Telemetry
                       </div>
                     </div>
                     <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                      <button className="m3-btn outlined" onClick={() => setWizardOpen(true)}>
+                        <Sparkles size={14} /> Setup Wizard
+                      </button>
                       <button
                         className="m3-btn tonal"
                         disabled={checkingUpdate}
@@ -1188,6 +1356,52 @@ export default function App() {
             <Undo2 size={14} /> Undo
           </button>
         </div>
+      )}
+
+      {/* Visual Sidebar Modules Drawer */}
+      {modulesDrawerOpen && dash && (
+        <div className="m3-drawer-backdrop" onClick={() => setModulesDrawerOpen(false)}>
+          <div className="m3-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="m3-card-head">
+              <div>
+                <h2 className="m3-title"><LayoutGrid size={17} /> Sidebar Modules</h2>
+                <span className="m3-muted" style={{ fontSize: 12 }}>Hide unused tools to keep BridgerDroid razor-clean.</span>
+              </div>
+              <button className="m3-win-btn" onClick={() => setModulesDrawerOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {RAIL_MODULE_LIST.map(([key, label]) => {
+                const enabled = dash.settings.modules[key] !== false;
+                return (
+                  <div className="m3-row" key={key} style={{ padding: "8px 12px", borderRadius: 12, background: "var(--md-surface-high)" }}>
+                    <span style={{ fontWeight: 500, fontSize: 13 }}>{label}</span>
+                    <button
+                      className={`m3-switch ${enabled ? "on" : ""}`}
+                      onClick={() =>
+                        saveSettings({ modules: { ...dash.settings.modules, [key]: !enabled } })
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {wizardOpen && dash && (
+        <SetupWizard
+          settings={dash.settings}
+          connected={connected}
+          onSaveSettings={saveSettings}
+          onClose={() => {
+            setWizardOpen(false);
+            setWizardDismissed(true);
+          }}
+          notify={notify}
+        />
       )}
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={paletteActions} />

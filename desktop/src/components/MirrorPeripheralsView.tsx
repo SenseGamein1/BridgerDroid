@@ -9,6 +9,7 @@ import {
   Mic,
   MicOff,
   MonitorSmartphone,
+  PictureInPicture2,
   Play,
   Send,
   Square,
@@ -331,6 +332,13 @@ export function MirrorPeripheralsView({
               {snap?.webcam_active ? <Square size={13} /> : <Play size={13} />}
               {snap?.webcam_active ? " Stop Camera" : " Start Virtual Camera"}
             </button>
+            <button
+              className="m3-btn tonal"
+              onClick={() => invoke("open_pip_window", { mode: "cam" }).catch((e) => notify("warn", String(e)))}
+              title="Float camera preview in borderless always-on-top corner PiP"
+            >
+              <PictureInPicture2 size={13} /> Pop-Out PiP
+            </button>
           </div>
 
           <H264OrJpegCanvas
@@ -546,6 +554,13 @@ export function MirrorPeripheralsView({
           >
             {snap?.mirroring_active ? <Square size={13} /> : <Play size={13} />}
             {snap?.mirroring_active ? " Stop Mirroring" : " Start Mirroring"}
+          </button>
+          <button
+            className="m3-btn tonal"
+            onClick={() => invoke("open_pip_window", { mode: "mirror" }).catch((e) => notify("warn", String(e)))}
+            title="Float screen mirror in borderless always-on-top corner PiP"
+          >
+            <PictureInPicture2 size={13} /> Pop-Out PiP
           </button>
         </div>
 

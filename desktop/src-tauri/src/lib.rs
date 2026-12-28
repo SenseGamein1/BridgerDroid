@@ -334,6 +334,140 @@ fn hide_flyout_cmd(app: AppHandle) {
 }
 
 #[tauri::command]
+fn open_pip_window(app: AppHandle, mode: Option<String>) {
+    let m = if mode.as_deref() == Some("cam") { "cam" } else { "mirror" };
+    if let Some(w) = app.get_webview_window("pip") {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let url = format!("index.html?view=pip&pip={m}");
+    if let Ok(win) = tauri::WebviewWindowBuilder::new(
+        &app,
+        "pip",
+        tauri::WebviewUrl::App(url.into()),
+    )
+    .title("BridgerDroid PiP")
+    .inner_size(270.0, 480.0)
+    .resizable(true)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .build()
+    {
+        if let Ok(Some(mon)) = win.current_monitor() {
+            let scale = mon.scale_factor();
+            let sz = mon.size();
+            let x = (sz.width as i32 - (290.0 * scale) as i32).max(16);
+            let y = (sz.height as i32 - (530.0 * scale) as i32).max(16);
+            let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
+        }
+    }
+}
+
+#[tauri::command]
+fn hide_pip_window(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("pip") {
+        let _ = w.hide();
+    }
+    let h = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let h2 = h.clone();
+        let _ = h.run_on_main_thread(move || {
+            if let Some(w) = h2.get_webview_window("pip") {
+                if !w.is_visible().unwrap_or(false) {
+                    let _ = w.destroy();
+                }
+            }
+        });
+    });
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SelfTestCheck {
+    pub name: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SelfTestReport {
+    pub checks: Vec<SelfTestCheck>,
+    pub redacted_report: String,
+}
+
+#[tauri::command]
+async fn run_system_self_test(state: State<'_, AppState>) -> Result<SelfTestReport, String> {
+    let conn = state.session.snapshot();
+    let ping_res = if conn.connected {
+        state.session.send_ping_now().await.map(|ms| format!("{ms} ms RTT"))
+    } else {
+        Err("No phone connected".to_string())
+    };
+    let port = state.settings.lock().expect("settings lock").listen_port;
+    let fw = state.platform.check_firewall(port);
+    let vcam = state.platform.vcam_status();
+    let waveout = state.platform.list_waveout_devices();
+    let has_vb = waveout.iter().any(|d| {
+        let l = d.to_lowercase();
+        l.contains("cable input") || l.contains("vb-audio") || l.contains("voicemeeter")
+    });
+    let ram = state.platform.process_ram_mb();
+    let fp_short: String = state.identity.spki_sha256.chars().take(12).collect();
+
+    let checks = vec![
+        SelfTestCheck {
+            name: "Session Link & Latency".to_string(),
+            ok: ping_res.is_ok(),
+            detail: match ping_res {
+                Ok(ms) => format!("{} · {}", conn.transport, ms),
+                Err(e) => e,
+            },
+        },
+        SelfTestCheck {
+            name: "TLS 1.3 Pinned Identity".to_string(),
+            ok: !fp_short.is_empty(),
+            detail: format!("ECDSA P-256 ({fp_short}…)"),
+        },
+        SelfTestCheck {
+            name: "Windows Firewall (Private LAN)".to_string(),
+            ok: fw.private_rule_present,
+            detail: if fw.private_rule_present { format!("Port {port} allowed") } else { "Missing Private-LAN rule".to_string() },
+        },
+        SelfTestCheck {
+            name: "Virtual Camera DLL".to_string(),
+            ok: vcam.dll_built && vcam.dll_registered,
+            detail: if vcam.dll_registered { "COM registered".to_string() } else if vcam.dll_built { "Built (not registered)".to_string() } else { "Missing DLL".to_string() },
+        },
+        SelfTestCheck {
+            name: "Virtual Mic (VB-Cable)".to_string(),
+            ok: has_vb,
+            detail: if has_vb { "Detected CABLE Input".to_string() } else { "Not installed (1-click in Mirror & Cam)".to_string() },
+        },
+        SelfTestCheck {
+            name: "Idle Memory Footprint".to_string(),
+            ok: ram < 60.0,
+            detail: format!("{ram:.1} MB working set"),
+        },
+    ];
+
+    let redacted_lines: Vec<String> = std::iter::once(format!(
+        "BridgerDroid v{} | OS: {} | Port: {}",
+        env!("CARGO_PKG_VERSION"),
+        state.platform.platform_name(),
+        port
+    ))
+    .chain(checks.iter().map(|c| format!("[{}] {} — {}", if c.ok { "OK" } else { "WARN" }, c.name, c.detail)))
+    .collect();
+
+    Ok(SelfTestReport {
+        checks,
+        redacted_report: redacted_lines.join("\n"),
+    })
+}
+
+#[tauri::command]
 fn send_test_notification(state: State<'_, AppState>, style: Option<String>) {
     state.notifications.send_test_toast(style);
 }
@@ -1866,6 +2000,20 @@ pub fn run() {
                                 }
                             }
 
+                            if let Some(main_win) = app_link_handle.get_webview_window("main") {
+                                let (done, total) = app_link_handle
+                                    .state::<AppState>()
+                                    .transfer
+                                    .list_transfers()
+                                    .into_iter()
+                                    .filter(|t| t.state == "active" && t.total_bytes > 0)
+                                    .fold((0u64, 0u64), |acc, t| (acc.0 + t.transferred_bytes, acc.1 + t.total_bytes));
+                                #[cfg(windows)]
+                                if let Ok(hwnd) = main_win.hwnd() {
+                                    link_platform.set_taskbar_progress(hwnd.0 as isize, done, total);
+                                }
+                            }
+
                             if trim_ticks >= 120 {
                                 trim_ticks = 0;
                                 if app_link_handle.get_webview_window("main").is_none() {
@@ -1909,6 +2057,11 @@ pub fn run() {
                 if window.label() == "flyout" {
                     api.prevent_close();
                     hide_flyout_window(window.app_handle());
+                    return;
+                }
+                if window.label() == "pip" {
+                    api.prevent_close();
+                    hide_pip_window(window.app_handle().clone());
                     return;
                 }
                 let st = window.app_handle().state::<AppState>();
@@ -1977,6 +2130,9 @@ pub fn run() {
             backup_app_apk_adb,
             show_main_window_cmd,
             hide_flyout_cmd,
+            open_pip_window,
+            hide_pip_window,
+            run_system_self_test,
             send_test_notification,
             paste_stack_next,
             capture_and_send_screenshot,

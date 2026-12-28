@@ -1,3 +1,24 @@
+# BridgerDroid v3.2.0 — Live Hardware QA Audit
+
+**Date:** 2026-12-28  
+**PC:** Windows 11 (`DESKTOP-SENSER`, x64) — `BridgerDroid_3.2.0_x64-setup.exe` (`5,668,681 bytes`, SHA-256 `DB1FFAF9E696641539FC4F9586B47499FB68A341F615A46118D164D6E2BD3C97`)  
+**Phone:** Samsung Galaxy F42 5G (`SM-E426B`, `R9ZR90Q3WPD`, Android 13 / API 33 / One UI 5.1) — signed R8-minified `app-release.apk` (`4,398,926 bytes`, `versionCode = 7`, `versionName = "3.2.0"`, SHA-256 `EEE9F845B5E4CC6B864E60E8774710FB3446A63D2BEC4ABA2AC2DD828DE8485F`)
+
+## v3.2.0 Highlights & Live Verification
+- **Android 14/15/16 FGS crash fix:** Split `mediaProjection` into dedicated `MirrorForegroundService` started strictly after user consent; hardened `BridgeForegroundService` with `ServiceCompat.startForeground(..., FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)` + `DATA_SYNC` fallback; added local uncaught crash recorder (`last_crash.txt` + Copy button). *Note: verified API-35 lint/compile compliance + live launch on API 33 (`SM-E426B`); physical Android 14/15 hardware test remains open for community verification.*
+- **MirrorModule coroutine lifecycle fix:** Fixed `MirrorConsentActivity` passing its dying `lifecycleScope` to `MirrorModule.onConsentGranted(...)`; encoder & audio capture now run on `BridgeForegroundService`'s long-lived scope so mirroring survives consent activity `finish()`.
+- **Ultra-Private Notification Mode:** 1-click shield toggle + granular `Hide logo on ALL popups`, `Show app name`, `Show sender name`, `Show short snippet`, and max snippet length (`0/15/24/40/80`), verified visually in `docs/screenshots/desktop-notifications-rules.png`.
+- **Desktop & Android Polish:** Dynamic sidebar + Modules drawer, first-run 3-step Setup Wizard, borderless always-on-top PiP (`open_pip_window`), `ITaskbarList3` taskbar progress, justified keyboard-driven Gallery (`6,152` items indexed on `SM-E426B`), actionable empty states, Multi-Device quick switcher, Tailscale/WireGuard Remote Mode, `en.json` i18n scaffolding, Ambient Light Auto-Dim (`Sensor.TYPE_LIGHT`) on Desk Stand, Material You `<monochrome>` icon, Predictive Back, ongoing `Stop Streams` notification action, and Dual-Pane `NavigationRail` (`screenWidthDp >= 720`).
+- **Live v3.2.0 Metrics:**
+  - `cargo clippy --release -- -D warnings`: **PASS (0 warnings)** · `cargo test --release`: **8/8 PASS** · `tsc --noEmit`: **0 errors** · Android `lintDebug` + `testDebugUnitTest` + R8 `assembleRelease`: **PASS (0 errors)**
+  - Hibernated tray idle RAM: **`28.56 MB` WS / `7.89 MB` private** (`12.48 MB` immediately post-trim), **`0` WebView2 children**, **`0.078 s` CPU / 10 s**, `RESPONDING = True`
+  - Live `2-Second System Self-Test`: `USB ADB · 3 ms RTT`, `ECDSA P-256`, `Port 53317 allowed`, `COM registered`, `42.3 MB working set` (full window open)
+  - All Desktop screenshots replaced with clean `v3.2.0` captures via background `PrintWindow` (zero old `v1.2`/`v2.0` shots left).
+  - CI timeout fix: added Rust, npm, and Gradle caching + raised job timeouts (`25/30/20m`) in `.github/workflows/ci.yml`.
+  - Android auto-update config: added `obtainium.json` + `winget/manifests/s/SenseGamein1/BridgerDroid/3.2.0/`.
+
+---
+
 # BridgerDroid v3.0.0 — Live Hardware QA Audit
 
 **Date:** 2026-12-26  

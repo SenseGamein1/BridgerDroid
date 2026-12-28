@@ -1486,3 +1486,90 @@ body,
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.45);
 }
+
+/* === v3.2.0 PiP Window, Justified Gallery & Tactile Motion === */
+.m3-pip-root {
+  width: 100vw;
+  height: 100vh;
+  background: #07090e;
+  display: grid;
+  place-items: center;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+}
+.m3-pip-controls {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  background: rgba(12, 16, 26, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  padding: 5px 8px;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.m3-pip-root:hover .m3-pip-controls {
+  opacity: 1;
+}
+.m3-pip-controls button {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #f8fafc;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.m3-pip-controls button:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.m3-drawer {
+  animation: m3DrawerIn 160ms cubic-bezier(0.2, 0, 0, 1);
+}
+@keyframes m3DrawerIn {
+  from { transform: translateX(24px); opacity: 0.7; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+.m3-gallery-justified {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.m3-gallery-justified-tile {
+  position: relative;
+  height: 158px;
+  flex-grow: 1;
+  min-width: 112px;
+  max-width: 340px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--md-surface-high);
+  border: 1px solid color-mix(in srgb, var(--md-outline) 30%, transparent);
+  cursor: pointer;
+  transition: transform 130ms ease, outline-color 120ms ease;
+}
+.m3-gallery-justified-tile:hover {
+  transform: scale(1.015);
+}
+.m3-gallery-justified-tile:hover .m3-gallery-hover {
+  opacity: 1;
+}
+.m3-gallery-justified-tile.selected {
+  outline: 3px solid var(--md-primary);
+  outline-offset: -3px;
+}
+.m3-gallery-justified-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}

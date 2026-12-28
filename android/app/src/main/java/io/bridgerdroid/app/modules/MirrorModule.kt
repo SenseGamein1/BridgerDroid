@@ -27,6 +27,7 @@ import io.bridgerdroid.app.tiles.MirrorConsentActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,6 +61,7 @@ class MirrorModule(
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
     @Volatile private var pendingParams = MirrorParams()
+    @Volatile private var ownerScope: CoroutineScope? = null
     private var inboundJob: Job? = null
     private var encodeJob: Job? = null
     private var audioJob: Job? = null
@@ -70,6 +72,7 @@ class MirrorModule(
     private var audioSeq = 1L
 
     fun startListener(scope: CoroutineScope) {
+        ownerScope = scope
         if (inboundJob != null) return
         inboundJob = scope.launch(Dispatchers.IO) {
             session.inbound.collectLatest { env ->
@@ -111,7 +114,9 @@ class MirrorModule(
             }
     }
 
-    fun onConsentGranted(scope: CoroutineScope, resultCode: Int, data: Intent) {
+    fun onConsentGranted(callerScope: CoroutineScope, resultCode: Int, data: Intent) {
+        // Always run encoder & audio jobs on the foreground service's scope — never the dying MirrorConsentActivity scope!
+        val scope = ownerScope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO).also { ownerScope = it }
         stopMirroring()
         val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
             ?: run {
@@ -307,6 +312,7 @@ class MirrorModule(
         runCatching { codec?.release() }; codec = null
         runCatching { inputSurface?.release() }; inputSurface = null
         runCatching { projection?.stop() }; projection = null
+        runCatching { io.bridgerdroid.app.service.MirrorForegroundService.stop(context) }
     }
 
     fun stopAll() {

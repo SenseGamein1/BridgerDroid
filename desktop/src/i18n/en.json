@@ -1,0 +1,17 @@
+{
+  "nav.home": "Home",
+  "nav.notifications": "Notifications",
+  "nav.calls": "Calls & SMS",
+  "nav.clipboard": "Clipboard & OTP",
+  "nav.gallery": "Gallery",
+  "nav.files": "Files & ShareDrop",
+  "nav.dock": "PC Dock & Audio",
+  "nav.mirror": "Mirror & Cam",
+  "nav.health": "Health & Logs",
+  "nav.settings": "Settings",
+  "home.ready": "Ready to Connect",
+  "home.ring": "Ring Phone",
+  "home.pcShot": "PC Shot → Phone",
+  "common.search": "Search",
+  "common.offline": "Offline"
+}

@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkRequest
@@ -18,6 +19,7 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import io.bridgerdroid.app.R
 import io.bridgerdroid.app.core.OfflineQueue
 import io.bridgerdroid.app.core.WakeOnLan
@@ -131,7 +133,7 @@ class BridgeForegroundService : Service() {
         }
 
         ensureChannels()
-        startForeground(NOTIF_ID, buildNotification("Always Ready · Waiting for PC"))
+        startForegroundSafely(buildNotification("Always Ready · Waiting for PC"))
 
         discovery.start(serviceScope)
         session.startAutoReconnect(serviceScope, discovery)
@@ -243,6 +245,12 @@ class BridgeForegroundService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_STOP_MEDIA_STREAMS -> {
+                micModule.stopStreaming()
+                cameraStreamModule.stopStreaming()
+                audioRelayModule.stopAll()
+                mirrorModule.stopMirroring()
             }
             ACTION_PUSH_CLIPBOARD -> clipboardModule.pushCurrentClipboard(serviceScope)
             ACTION_LOCK_PC -> dockModule.sendPower(serviceScope, PowerAction.POWER_LOCK)
@@ -447,10 +455,47 @@ class BridgeForegroundService : Service() {
             .setPriority(if (minimized) NotificationCompat.PRIORITY_MIN else NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openIntent)
         if (!minimized) {
-            builder.addAction(0, "Sync Clipboard", pushClipIntent)
+            val anyStream = micModule.state.value.streaming || cameraStreamModule.active.value || mirrorModule.active.value
+            if (anyStream) {
+                val stopStreamsIntent = PendingIntent.getService(
+                    this, 4, Intent(this, BridgeForegroundService::class.java).setAction(ACTION_STOP_MEDIA_STREAMS),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                builder.addAction(0, "Stop Streams", stopStreamsIntent)
+            } else {
+                builder.addAction(0, "Sync Clipboard", pushClipIntent)
+            }
             builder.addAction(0, "Stop", stopIntent)
         }
         return builder.build()
+    }
+
+    /**
+     * Android 14/15/16-safe foreground start: explicitly requests ONLY CONNECTED_DEVICE
+     * (never inherits camera/microphone/mediaProjection before runtime permission!).
+     * Falls back cleanly to DATA_SYNC or plain startForeground on strict OEM ROMs.
+     */
+    private fun startForegroundSafely(notif: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val connectedOk = runCatching {
+                ServiceCompat.startForeground(
+                    this, NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                )
+                true
+            }.getOrDefault(false)
+            if (connectedOk) return
+            val dataSyncOk = runCatching {
+                ServiceCompat.startForeground(
+                    this, NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+                true
+            }.getOrDefault(false)
+            if (dataSyncOk) return
+        }
+        runCatching { startForeground(NOTIF_ID, notif) }
+            .onFailure { err ->
+                DiagnosticsLog.warn("Service", "startForeground fallback skipped: ${err.message}")
+            }
     }
 
     companion object {
@@ -460,6 +505,7 @@ class BridgeForegroundService : Service() {
         private const val NOTIF_ID = 1001
         private const val EVENT_NOTIF_ID = 1002
         const val ACTION_STOP = "io.bridgerdroid.app.STOP_BRIDGE"
+        const val ACTION_STOP_MEDIA_STREAMS = "io.bridgerdroid.app.STOP_MEDIA_STREAMS"
         const val ACTION_PUSH_CLIPBOARD = "io.bridgerdroid.app.PUSH_CLIPBOARD"
         const val ACTION_LOCK_PC = "io.bridgerdroid.app.LOCK_PC"
         const val ACTION_WAKE_PC = "io.bridgerdroid.app.WAKE_PC"

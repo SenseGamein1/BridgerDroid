@@ -95,6 +95,9 @@ export interface AppSettings {
   reverse_screenshot_enabled: boolean;
   paste_stack_enabled: boolean;
   magnetic_drop_enabled: boolean;
+  onboarding_done: boolean;
+  remote_mode_enabled: boolean;
+  remote_peer_ip: string;
   auto_update_check: boolean;
   termux_hooks_enabled: boolean;
   modules: Record<string, boolean>;
@@ -293,6 +296,12 @@ export interface NotificationPrefs {
   show_big_picture_in_hub: boolean;
   inline_reply_in_toasts: boolean;
   privacy_hide_body_in_toasts: boolean;
+  ultra_privacy_mode: boolean;
+  privacy_hide_logo: boolean;
+  privacy_show_app_name: boolean;
+  privacy_show_sender: boolean;
+  privacy_show_snippet: boolean;
+  privacy_snippet_chars: number;
   toast_privacy_style: string;
   toast_show_source_icon: boolean;
   toast_show_attribution: boolean;

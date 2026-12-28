@@ -2,10 +2,18 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { TrayFlyout } from "./components/TrayFlyout";
+import { PipWindow } from "./components/PipWindow";
 import "./styles.css";
 
-const isFlyout = window.location.search.includes("view=flyout");
+const qs = window.location.search;
+const RootView = qs.includes("view=flyout")
+  ? TrayFlyout
+  : qs.includes("view=pip")
+  ? PipWindow
+  : App;
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>{isFlyout ? <TrayFlyout /> : <App />}</React.StrictMode>
+  <React.StrictMode>
+    <RootView />
+  </React.StrictMode>
 );

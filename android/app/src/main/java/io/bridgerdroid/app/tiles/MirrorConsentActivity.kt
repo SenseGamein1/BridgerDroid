@@ -38,9 +38,18 @@ class MirrorConsentActivity : ComponentActivity() {
     ) { res ->
         val data = res.data
         if (res.resultCode == Activity.RESULT_OK && data != null) {
-            serviceRef?.mirrorModule?.onConsentGranted(lifecycleScope, res.resultCode, data)
+            // Android 14/15/16 requires mediaProjection FGS running BEFORE getMediaProjection()!
+            io.bridgerdroid.app.service.MirrorForegroundService.onStopRequested = {
+                serviceRef?.mirrorModule?.stopMirroring()
+            }
+            io.bridgerdroid.app.service.MirrorForegroundService.start(applicationContext)
+            window.decorView.postDelayed({
+                serviceRef?.mirrorModule?.onConsentGranted(lifecycleScope, res.resultCode, data)
+                cleanupAndFinish()
+            }, 120L)
+        } else {
+            cleanupAndFinish()
         }
-        cleanupAndFinish()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
