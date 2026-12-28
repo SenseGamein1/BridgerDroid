@@ -1,0 +1,4 @@
+BridgerDroid v3.4.1:
+- Official BridgerBase community hub moved to https://bridgerbase.sensegamein.workers.dev
+- Hardened zero-button Phone -> PC auto-clipboard (Samsung Toast:V + IceCone:I tags, real window focus retries, re-copy hash reset, coalesced debounce)
+- Redesigned BridgerBase chat rooms, 2-column feedback page, and larger limits (2,000 chat / 12,000 feedback / 20,000 crash log)

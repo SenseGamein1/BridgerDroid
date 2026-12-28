@@ -9,7 +9,7 @@ GITHUB_REPO = "SenseGamein1/BridgerDroid"
 [[d1_databases]]
 binding = "DB"
 database_name = "bridgerdroid-hub"
-database_id = "2da8b303-a36b-43e3-b484-976a4480d624"
+database_id = "55fcc6c4-2ac8-4ff6-8936-96b23474243e"
 migrations_dir = "migrations"
 
 [triggers]

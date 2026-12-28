@@ -11,7 +11,7 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
   <a href="https://github.com/SenseGamein1/BridgerDroid/releases/latest">
     <img src="https://img.shields.io/github/v/release/SenseGamein1/BridgerDroid?style=flat-square&color=727CF5&label=Release" alt="Latest Release" />
   </a>
-  <a href="https://bridgerbase.mishravishu2009.workers.dev">
+  <a href="https://bridgerbase.sensegamein.workers.dev">
     <img src="https://img.shields.io/badge/BridgerBase-Community_Hub_%26_Chat-727CF5?style=flat-square" alt="BridgerBase Community Hub" />
   </a>
   <a href="https://github.com/SenseGamein1/BridgerDroid/blob/main/obtainium.json">
@@ -27,7 +27,7 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 </p>
 
 <p>
-  <a href="https://bridgerbase.mishravishu2009.workers.dev"><strong>BridgerBase Community</strong></a> ·
+  <a href="https://bridgerbase.sensegamein.workers.dev"><strong>BridgerBase Community</strong></a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#why-bridgerdroid">Why BridgerDroid?</a> ·
   <a href="#features">Features</a> ·
@@ -56,7 +56,7 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
   <img src="docs/screenshots/android-deskstand.png" width="76%" alt="Immersive Fullscreen AMOLED Desk Stand — Clock, Battery Temp, Live CPU/RAM Sparklines & Media" />
 </p>
 
-### BridgerBase — Free Community Hub, Chat & Feedback ([bridgerbase.mishravishu2009.workers.dev](https://bridgerbase.mishravishu2009.workers.dev))
+### BridgerBase — Free Community Hub, Chat & Feedback ([bridgerbase.sensegamein.workers.dev](https://bridgerbase.sensegamein.workers.dev))
 
 | Community Hub & Downloads | Zero-Account Chat Rooms (`.bdeck`) | Feedback, Crash Reports & Roadmap |
 | :---: | :---: | :---: |
@@ -117,7 +117,7 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 ### Tier 1 — Native Windows 11 & Android (`v3.4.0`, Live Hardware Verified)
 
 - **BridgerBase Community Hub & Zero-PII Transparency (`v3.4.0`)**
-  - Official free, zero-account hub at **[bridgerbase.mishravishu2009.workers.dev](https://bridgerbase.mishravishu2009.workers.dev)** — community chat rooms (`#general`, `#help-and-setup`, `#deck-sharing` w/ `.bdeck` cards, `#feature-ideas`), feedback & crash inbox, public approved roadmap, and real binary download tracking.
+  - Official free, zero-account hub at **[bridgerbase.sensegamein.workers.dev](https://bridgerbase.sensegamein.workers.dev)** — community chat rooms (`#general`, `#help-and-setup`, `#deck-sharing` w/ `.bdeck` cards, `#feature-ideas`), feedback & crash inbox, public approved roadmap, and real binary download tracking.
   - Hardened Cloudflare Worker + index-first D1 SQLite: **per-request CSP script nonces**, `textContent` XSS-safe rendering, 12-bit SHA-256 PoW anti-spam, HMAC-SHA256 `HttpOnly` admin auth w/ brute-force lockout, and daily retention cleanup.
   - **Self-healing & transparent:** In-app **Quick Feedback**, 1-click **Send Crash Report**, **Inspect Exact Request** URL preview, and toggleable **Anonymous Daily Count** (OFF = **0 bytes** sent; fallback directly to GitHub Releases if unreachable). Plain-English **[PRIVACY.md](PRIVACY.md)**.
 
@@ -152,15 +152,15 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 | :--- | :---: | :--- |
 | **macOS Desktop (`platform/macos.rs`)** | CI Checked / Preview | Shared Tauri/Rust core; automated macOS `.dmg` workflow in `.github/workflows/release.yml` |
 | **iOS Companion (`/ios` SwiftUI)** | Community Preview | SwiftUI protocol scaffold (requires Xcode); iPhone/iPad works day-1 via **Web ShareDrop** |
-| **Chrome Extension (`browser-ext/`)** | Packaged (`v3.4.0`) | Manifest V3 `.zip` with right-click send link/image/text to phone + timestamp-preserving tab handoff |
+| **Chrome Extension (`browser-ext/`)** | Packaged (`v3.4.1`) | Manifest V3 `.zip` with right-click send link/image/text to phone + timestamp-preserving tab handoff |
 
 ---
 
 ## 3-Step Setup
 
 1. **Download from [Releases](https://github.com/SenseGamein1/BridgerDroid/releases/latest):**
-   - Windows: `BridgerDroid_3.4.0_x64-setup.exe` (configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll`).
-   - `winget` manifest: `winget/manifests/s/SenseGamein1/BridgerDroid/3.4.0/`.
+   - Windows: `BridgerDroid_3.4.1_x64-setup.exe` (configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll`).
+   - `winget` manifest: `winget/manifests/s/SenseGamein1/BridgerDroid/3.4.1/`.
    - Android: `app-release.apk` (signed, R8-minified, Android 8.0+ / API 26–35) — or import [`obtainium.json`](obtainium.json) into **[Obtainium](https://github.com/ImranR98/Obtainium)** for automatic APK updates straight from GitHub Releases!
    - Optional: `BridgerDroid-ChromeExt.zip` (load unpacked in `chrome://extensions`).
 2. **Install & Launch Both Apps:**
@@ -203,7 +203,7 @@ npm --prefix desktop run tauri build
 - `windows-vcam/` — MSVC COM `MFCreateVirtualCamera` DLL (`bridgerdroid_vcam.dll`) with zero-admin per-user `HKCU` registration.
 - `android/app/src/main/java/io/bridgerdroid/app/` — Kotlin + Jetpack Compose M3, `BridgeForegroundService` + Android 14+ `MirrorForegroundService`, `MirrorModule`, `CameraStreamModule`, `ClipboardModule` (3-tier), `OfflineQueue`, `BiometricApproval`, Home Widget & Quick Settings Tiles.
 - `installer/firewall-hooks.nsh` — NSIS Private-LAN firewall, Explorer context menu & clean uninstall hooks.
-- `browser-ext/` & `ios/` — Manifest V3 Chrome extension (`v3.4.0`) & community SwiftUI scaffold.
+- `browser-ext/` & `ios/` — Manifest V3 Chrome extension (`v3.4.1`) & community SwiftUI scaffold.
 - `telemetry-worker/` — **BridgerBase** Cloudflare Worker + D1 community hub, zero-PII daily check-in, and multi-channel owner alerts.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md), [PROTOCOL.md](PROTOCOL.md), and [QA_AUDIT.md](QA_AUDIT.md).

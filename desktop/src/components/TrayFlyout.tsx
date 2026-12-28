@@ -304,14 +304,14 @@ export function TrayFlyout() {
         <button
           className="m3-btn text"
           style={{ padding: "2px 6px", fontSize: 11 }}
-          onClick={() => invoke("open_external_url", { url: "https://bridgerbase.mishravishu2009.workers.dev" })}
+          onClick={() => invoke("open_external_url", { url: "https://bridgerbase.sensegamein.workers.dev" })}
         >
           BridgerBase Community
         </button>
         <button
           className="m3-btn text"
           style={{ padding: "2px 6px", fontSize: 11 }}
-          onClick={() => invoke("open_external_url", { url: "https://bridgerbase.mishravishu2009.workers.dev/feedback" })}
+          onClick={() => invoke("open_external_url", { url: "https://bridgerbase.sensegamein.workers.dev/feedback" })}
         >
           Feedback
         </button>

@@ -326,7 +326,7 @@ export default function App() {
         id: "act_hub",
         label: "Open BridgerBase Community & Help",
         category: "Community",
-        run: () => invoke("open_external_url", { url: "https://bridgerbase.mishravishu2009.workers.dev" }),
+        run: () => invoke("open_external_url", { url: "https://bridgerbase.sensegamein.workers.dev" }),
       },
       {
         id: "act_fb",
@@ -417,7 +417,7 @@ export default function App() {
           <BridgerDroidLogo size={20} />
           <span>BridgerDroid</span>
           <span className="m3-muted m3-num" style={{ fontWeight: 400, fontSize: 11 }}>
-            v{dash?.app_version || "3.4.0"}
+            v{dash?.app_version || "3.4.1"}
           </span>
         </div>
         <div className="m3-titlebar-controls">
@@ -1308,7 +1308,7 @@ export default function App() {
                       <button
                         className="m3-btn outlined"
                         onClick={() =>
-                          invoke("open_external_url", { url: "https://bridgerbase.mishravishu2009.workers.dev" })
+                          invoke("open_external_url", { url: "https://bridgerbase.sensegamein.workers.dev" })
                         }
                       >
                         <Globe size={13} /> Community &amp; Help
@@ -1459,7 +1459,7 @@ export default function App() {
                       <button
                         className="m3-btn tonal"
                         onClick={() =>
-                          invoke("open_external_url", { url: "https://bridgerbase.mishravishu2009.workers.dev" })
+                          invoke("open_external_url", { url: "https://bridgerbase.sensegamein.workers.dev" })
                         }
                       >
                         <Globe size={14} /> BridgerBase

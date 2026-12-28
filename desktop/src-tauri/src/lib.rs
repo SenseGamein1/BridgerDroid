@@ -925,7 +925,7 @@ fn cancel_auto_lock(state: State<'_, AppState>) {
     state.diag.info("AutoLock", "Walk-away auto-lock cancelled by user");
 }
 
-const COMMUNITY_HUB_URL: &str = "https://bridgerbase.mishravishu2009.workers.dev";
+const COMMUNITY_HUB_URL: &str = "https://bridgerbase.sensegamein.workers.dev";
 const GITHUB_LATEST_API: &str = "https://api.github.com/repos/SenseGamein1/BridgerDroid/releases/latest";
 
 fn hub_preview_url(settings: &AppSettings) -> String {

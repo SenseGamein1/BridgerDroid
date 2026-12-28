@@ -24,7 +24,7 @@ data class AndroidUpdateInfo(
 )
 
 object UpdateChecker {
-    const val COMMUNITY_HUB_URL = "https://bridgerbase.mishravishu2009.workers.dev"
+    const val COMMUNITY_HUB_URL = "https://bridgerbase.sensegamein.workers.dev"
     private const val PREFS_NAME = "bridgerdroid_prefs"
     private const val GITHUB_LATEST_API = "https://api.github.com/repos/SenseGamein1/BridgerDroid/releases/latest"
     private const val GITHUB_FALLBACK_URL = "https://github.com/SenseGamein1/BridgerDroid/releases/latest"

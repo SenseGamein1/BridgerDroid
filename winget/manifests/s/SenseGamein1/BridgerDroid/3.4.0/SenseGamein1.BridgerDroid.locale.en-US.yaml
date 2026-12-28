@@ -4,7 +4,7 @@ PackageLocale: en-US
 Publisher: SenseGamein1
 PublisherUrl: https://github.com/SenseGamein1/BridgerDroid
 PackageName: BridgerDroid
-PackageUrl: https://bridgerbase.mishravishu2009.workers.dev
+PackageUrl: https://bridgerbase.sensegamein.workers.dev
 License: MIT
 ShortDescription: Zero-bloat, privacy-first Windows 11 <-> Android continuity and control suite.
 ManifestType: defaultLocale
