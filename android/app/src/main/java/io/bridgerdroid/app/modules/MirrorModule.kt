@@ -67,6 +67,8 @@ class MirrorModule(
     private var audioJob: Job? = null
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
+    @Volatile private var cachedConfigNal: ByteArray? = null
+    private val sendingFrame = java.util.concurrent.atomic.AtomicBoolean(false)
     private var codec: MediaCodec? = null
     private var inputSurface: Surface? = null
     private var audioSeq = 1L
@@ -201,17 +203,32 @@ class MirrorModule(
                             buf.get(bytes)
                             val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                             val isKey = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                            if (isConfig) {
+                                cachedConfigNal = bytes.copyOf()
+                            }
                             if (session.state.value.connected) {
-                                session.sendEnvelope(scope) {
-                                    setMirrorVideo(
-                                        MirrorVideoFrame.newBuilder()
-                                            .setPtsUs(info.presentationTimeUs)
-                                            .setIsKeyframe(isKey)
-                                            .setIsConfig(isConfig)
-                                            .setWidth(encW)
-                                            .setHeight(encH)
-                                            .setNalData(ByteString.copyFrom(bytes))
-                                    )
+                                val mustSend = isConfig || isKey
+                                val payloadBytes = if (isKey && cachedConfigNal != null) {
+                                    cachedConfigNal!! + bytes
+                                } else {
+                                    bytes
+                                }
+                                if (mustSend || sendingFrame.compareAndSet(false, true)) {
+                                    try {
+                                        session.sendEnvelope(scope) {
+                                            setMirrorVideo(
+                                                MirrorVideoFrame.newBuilder()
+                                                    .setPtsUs(info.presentationTimeUs)
+                                                    .setIsKeyframe(isKey)
+                                                    .setIsConfig(isConfig)
+                                                    .setWidth(encW)
+                                                    .setHeight(encH)
+                                                    .setNalData(ByteString.copyFrom(payloadBytes))
+                                            )
+                                        }
+                                    } finally {
+                                        if (!mustSend) sendingFrame.set(false)
+                                    }
                                 }
                             }
                         }

@@ -46,6 +46,7 @@ function H264OrJpegCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const lastSeqRef = useRef<number>(0);
+  const configRef = useRef<Uint8Array | null>(null);
   const [jpegSrc, setJpegSrc] = useState<string | null>(null);
   const [stats, setStats] = useState<string>("");
   const [unsupported, setUnsupported] = useState<string | null>(null);
@@ -62,10 +63,36 @@ function H264OrJpegCanvas({
   }, []);
 
   useEffect(() => {
-    if (!frame || !frame.nal_b64 || frame.seq === lastSeqRef.current) return;
+    // Always wipe the previous frame/canvas cleanly when stream stops!
+    if (!frame || !frame.nal_b64) {
+      lastSeqRef.current = 0;
+      configRef.current = null;
+      setJpegSrc(null);
+      setStats("");
+      setUnsupported(null);
+      if (decoderRef.current) {
+        try {
+          decoderRef.current.close();
+        } catch {
+          // ignore
+        }
+        decoderRef.current = null;
+      }
+      const c = canvasRef.current;
+      if (c) {
+        c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+      }
+      return;
+    }
+    if (frame.seq === lastSeqRef.current) return;
     lastSeqRef.current = frame.seq;
 
-    const bytes = b64ToBytes(frame.nal_b64);
+    let bytes: Uint8Array;
+    try {
+      bytes = b64ToBytes(frame.nal_b64);
+    } catch {
+      return;
+    }
     if (isJpeg(bytes)) {
       setUnsupported(null);
       setJpegSrc(`data:image/jpeg;base64,${frame.nal_b64}`);
@@ -74,6 +101,10 @@ function H264OrJpegCanvas({
     }
 
     setJpegSrc(null);
+    if (frame.is_config) {
+      configRef.current = bytes;
+      return;
+    }
     if (typeof VideoDecoder === "undefined") {
       setUnsupported("WebCodecs VideoDecoder unavailable in this WebView2 runtime.");
       return;
@@ -103,9 +134,15 @@ function H264OrJpegCanvas({
           },
           error: (e) => {
             setUnsupported(`H.264 decode error: ${e.message}`);
+            try {
+              decoderRef.current?.close();
+            } catch {
+              // ignore
+            }
+            decoderRef.current = null;
           },
         });
-        dec.configure({ codec: "avc1.42E01F", optimizeForLatency: true });
+        dec.configure({ codec: "avc1.42E01F", optimizeForLatency: true, hardwareAcceleration: "prefer-software" });
         decoderRef.current = dec;
         setUnsupported(null);
       } catch (e) {
@@ -116,16 +153,22 @@ function H264OrJpegCanvas({
 
     try {
       const dec = decoderRef.current;
-      if (frame.is_config) return;
-      if (dec.state === "configured") {
-        dec.decode(
-          new EncodedVideoChunk({
-            type: frame.is_keyframe ? "key" : "delta",
-            timestamp: frame.pts_us || frame.seq * 33333,
-            data: bytes,
-          })
-        );
+      if (dec.state !== "configured") return;
+      // Drop non-keyframe deltas if decoder falls behind to prevent UI freeze
+      if (!frame.is_keyframe && dec.decodeQueueSize > 3) return;
+      let chunkData = bytes;
+      if (frame.is_keyframe && configRef.current && bytes[4] !== 0x67 && bytes[3] !== 0x67) {
+        chunkData = new Uint8Array(configRef.current.length + bytes.length);
+        chunkData.set(configRef.current, 0);
+        chunkData.set(bytes, configRef.current.length);
       }
+      dec.decode(
+        new EncodedVideoChunk({
+          type: frame.is_keyframe ? "key" : "delta",
+          timestamp: frame.pts_us || frame.seq * 33333,
+          data: chunkData,
+        })
+      );
     } catch {
       // Wait cleanly for next IDR keyframe
     }
@@ -185,7 +228,7 @@ export function MirrorPeripheralsView({
 
   const [camLens, setCamLens] = useState("front");
   const [camRes, setCamRes] = useState("720");
-  const [camFps, setCamFps] = useState(30);
+  const [camFps, setCamFps] = useState(20);
   const [camTorch, setCamTorch] = useState(false);
   const [camMirror, setCamMirror] = useState(true);
   const [camZoom, setCamZoom] = useState(1.0);
@@ -303,7 +346,7 @@ export function MirrorPeripheralsView({
             </div>
 
             <H264OrJpegCanvas
-              frame={snap?.latest_mirror_frame ?? null}
+              frame={snap?.mirroring_active ? snap.latest_mirror_frame : null}
               emptyLabel="Tap Start Mirroring, then accept Android's capture prompt on your phone."
             />
           </div>
@@ -421,13 +464,14 @@ export function MirrorPeripheralsView({
             {snap?.vcam.status_msg || "Checking Windows Virtual Camera driver…"}
           </div>
           {snap?.vcam.session_error && (
-            <div className="m3-banner err" style={{ padding: "8px 12px", fontSize: 12 }}>
-              <AlertTriangle size={14} /> {snap.vcam.session_error}
+            <div className="m3-banner err" style={{ padding: "10px 14px", fontSize: 12.5, justifyContent: "flex-start", gap: 10 }}>
+              <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+              <span>{snap.vcam.session_error}</span>
             </div>
           )}
 
-          <div className="m3-fields-row" style={{ alignItems: "flex-end", flexWrap: "wrap" }}>
-            <div className="m3-field" style={{ maxWidth: 160 }}>
+          <div className="m3-fields-row" style={{ alignItems: "flex-end", flexWrap: "wrap", gap: 14 }}>
+            <div className="m3-field" style={{ flex: "1 1 140px", maxWidth: 165 }}>
               <label>Lens</label>
               <M3Select
                 value={camLens}
@@ -439,7 +483,7 @@ export function MirrorPeripheralsView({
                 ]}
               />
             </div>
-            <div className="m3-field" style={{ maxWidth: 230 }}>
+            <div className="m3-field" style={{ flex: "0 0 auto" }}>
               <label>Resolution</label>
               <M3Segmented
                 value={camRes}
@@ -451,18 +495,19 @@ export function MirrorPeripheralsView({
                 ]}
               />
             </div>
-            <div className="m3-field" style={{ maxWidth: 160 }}>
+            <div className="m3-field" style={{ flex: "0 0 auto" }}>
               <label>Frame Rate</label>
               <M3Segmented
                 value={camFps}
                 onChange={setCamFps}
                 options={[
-                  { value: 30, label: "30 fps" },
-                  { value: 60, label: "60 fps" },
+                  { value: 15, label: "15 fps" },
+                  { value: 20, label: "20 fps" },
+                  { value: 24, label: "24 fps" },
                 ]}
               />
             </div>
-            <div className="m3-field" style={{ maxWidth: 150 }}>
+            <div className="m3-field" style={{ flex: "1 1 130px", maxWidth: 155 }}>
               <label>Color Filter</label>
               <M3Select
                 value={camFilter}
@@ -530,7 +575,7 @@ export function MirrorPeripheralsView({
           </div>
 
           <H264OrJpegCanvas
-            frame={snap?.latest_camera_frame ?? null}
+            frame={snap?.webcam_active ? snap.latest_camera_frame : null}
             emptyLabel="Start Virtual Camera to preview live video before joining Zoom, Discord, or Meet."
             mirrorX={camMirror}
           />

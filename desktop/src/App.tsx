@@ -1401,13 +1401,34 @@ export default function App() {
                   </div>
 
                   <div className="m3-card">
+                    <h2 className="m3-title"><Shield size={17} /> Connection &amp; Background</h2>
                     <SettingToggleRow
-                      icon={<Globe size={17} />}
-                      title="Tailscale / WireGuard Remote"
-                      subtitle="Optional pinned IP so drops & pings work away from home Wi-Fi."
-                      checked={dash.settings.remote_mode_enabled}
-                      onChange={(v) => saveSettings({ remote_mode_enabled: v })}
+                      title="Start silently in tray on Windows login"
+                      subtitle="Auto-launches quietly with zero taskbar clutter after a PC restart."
+                      checked={dash.settings.launch_on_startup}
+                      onChange={(v) => saveSettings({ launch_on_startup: v })}
                     />
+                    <SettingToggleRow
+                      title="Hibernate WebView on close"
+                      subtitle="Destroys the UI renderer when minimized to stay under ~30 MB idle RAM."
+                      checked={dash.settings.tray_hibernation}
+                      onChange={(v) => saveSettings({ tray_hibernation: v })}
+                    />
+                    <SettingToggleRow
+                      title="Connected / Disconnected alerts"
+                      subtitle="Shows a one-shot toast whenever your phone links or drops."
+                      checked={dash.settings.connection_alerts_enabled}
+                      onChange={(v) => saveSettings({ connection_alerts_enabled: v })}
+                    />
+                    <div style={{ borderTop: "1px solid var(--outline-subtle)", marginTop: 4, paddingTop: 4 }}>
+                      <SettingToggleRow
+                        icon={<Globe size={15} />}
+                        title="Tailscale / WireGuard Remote"
+                        subtitle="Pin a VPN IP so file drops, pings & wake work away from home Wi-Fi."
+                        checked={dash.settings.remote_mode_enabled}
+                        onChange={(v) => saveSettings({ remote_mode_enabled: v })}
+                      />
+                    </div>
                     {dash.settings.remote_mode_enabled && (
                       <div className="m3-fields-row">
                         <div className="m3-field">
@@ -1434,7 +1455,7 @@ export default function App() {
                   </div>
 
                   <div className="m3-card">
-                    <h2 className="m3-title">Updates, Config &amp; Credits</h2>
+                    <h2 className="m3-title">Updates, Privacy &amp; Credits</h2>
                     <div className="m3-muted" style={{ fontSize: 12.5, lineHeight: 1.5 }}>
                       Built by <strong>Shreyansh Mishra</strong> · MIT Open Source · Zero IP Tracking ·{" "}
                       <a
@@ -1448,6 +1469,18 @@ export default function App() {
                         <Mail size={12} /> sensegamein@gmail.com
                       </a>
                     </div>
+                    <SettingToggleRow
+                      title="Automatic update check"
+                      subtitle="Checks GitHub Releases via BridgerBase once daily for newer verified builds."
+                      checked={dash.settings.auto_update_check}
+                      onChange={(v) => { saveSettings({ auto_update_check: v }); setPreviewUrl(null); }}
+                    />
+                    <SettingToggleRow
+                      title="Anonymous daily count"
+                      subtitle="Sends app version & platform once per day (zero IP, zero device ID — disclosed in PRIVACY.md)."
+                      checked={dash.settings.telemetry_checkin_enabled}
+                      onChange={(v) => { saveSettings({ telemetry_checkin_enabled: v }); setPreviewUrl(null); }}
+                    />
                     <div className="m3-chips" style={{ flexWrap: "wrap" }}>
                       <button className="m3-btn outlined" onClick={() => setWizardOpen(true)}>
                         <Sparkles size={14} /> Setup Wizard
@@ -1500,68 +1533,98 @@ export default function App() {
                         Reset
                       </button>
                     </div>
+                    <div className="m3-chips" style={{ flexWrap: "wrap", marginTop: 2 }}>
+                      <button
+                        className="m3-btn text"
+                        onClick={() =>
+                          previewUrl
+                            ? setPreviewUrl(null)
+                            : invoke<string>("get_update_check_preview_url").then(setPreviewUrl)
+                        }
+                      >
+                        {previewUrl ? "Hide Exact Request" : "Inspect Exact Request"}
+                      </button>
+                      <button
+                        className="m3-btn text"
+                        onClick={() =>
+                          invoke("open_external_url", {
+                            url: "https://github.com/SenseGamein1/BridgerDroid/blob/main/PRIVACY.md",
+                          })
+                        }
+                      >
+                        PRIVACY.md
+                      </button>
+                    </div>
+                    {previewUrl && (
+                      <div className="m3-mono" style={{ fontSize: 11, padding: "8px 10px", borderRadius: 10, background: "var(--md-surface-high)", wordBreak: "break-all" }}>
+                        GET {previewUrl}
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="m3-card">
-                  <h2 className="m3-title"><SettingsIcon size={17} /> Always-On, Automation &amp; Safety</h2>
-                  {(
-                    [
-                      ["launch_on_startup", "Start silently in tray on Windows login"],
-                      ["tray_hibernation", "Hibernate WebView on close (targets <30 MB RAM)"],
-                      ["connection_alerts_enabled", "Show Connected / Disconnected alerts"],
-                      ["game_mode_auto", "Auto Game Mode (pause toasts in fullscreen)"],
-                      ["auto_privacy_shield", "Auto-Privacy Shield (OBS / Zoom / Teams)"],
-                      ["convert_heic_webp", "Auto-convert Gallery WebP → PNG on save"],
-                      ["gallery_ask_save_path", "Ask where to save before downloading photos"],
-                      ["wireless_headset_echo_guard", "Wireless Headset echo guard (RNNoise + gain cap)"],
-                      ["reverse_screenshot_enabled", "Reverse PC Screenshot hotkey (Ctrl+Alt+S)"],
-                      ["paste_stack_enabled", "Paste Stack hotkey (Ctrl+Alt+V)"],
-                      ["multi_control_edge_handoff", "Edge-Slide Multi Control handoff"],
-                      ["auto_lock_enabled", "Walk-Away Auto-Lock on disconnect"],
-                      ["auto_update_check", "Automatic update check"],
-                      ["telemetry_checkin_enabled", "Anonymous daily count (zero IP/PII)"],
-                    ] as const
-                  ).map(([k, label]) => (
-                    <div className="m3-row" key={k} style={{ padding: "3px 0" }}>
-                      <span style={{ fontSize: 12.5 }}>{label}</span>
-                      <M3Switch
-                        checked={Boolean(dash.settings[k])}
-                        onChange={(v) => {
-                          saveSettings({ [k]: v });
-                          setPreviewUrl(null);
-                        }}
-                      />
-                    </div>
-                  ))}
-                  <div className="m3-chips" style={{ flexWrap: "wrap", marginTop: 4 }}>
-                    <button
-                      className="m3-btn text"
-                      onClick={() =>
-                        previewUrl
-                          ? setPreviewUrl(null)
-                          : invoke<string>("get_update_check_preview_url").then(setPreviewUrl)
-                      }
-                    >
-                      {previewUrl ? "Hide Exact Request" : "Inspect Exact Request"}
-                    </button>
-                    <button
-                      className="m3-btn text"
-                      onClick={() =>
-                        invoke("open_external_url", {
-                          url: "https://github.com/SenseGamein1/BridgerDroid/blob/main/PRIVACY.md",
-                        })
-                      }
-                    >
-                      PRIVACY.md
-                    </button>
+                <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                  <div className="m3-card">
+                    <h2 className="m3-title"><ClipboardCopy size={17} /> Productivity, Gallery &amp; Clipboard</h2>
+                    <SettingToggleRow
+                      title="Reverse PC Screenshot hotkey (Ctrl+Alt+S)"
+                      subtitle="Captures your Windows screen and beams the PNG straight to your phone."
+                      checked={dash.settings.reverse_screenshot_enabled}
+                      onChange={(v) => saveSettings({ reverse_screenshot_enabled: v })}
+                    />
+                    <SettingToggleRow
+                      title="Paste Stack hotkey (Ctrl+Alt+V)"
+                      subtitle="Types through recent clipboard entries sequentially with one shortcut."
+                      checked={dash.settings.paste_stack_enabled}
+                      onChange={(v) => saveSettings({ paste_stack_enabled: v })}
+                    />
+                    <SettingToggleRow
+                      title="Auto-convert Gallery WebP → PNG on save"
+                      subtitle="Keeps originals uncompressed by default; turn on for legacy editors."
+                      checked={dash.settings.convert_heic_webp}
+                      onChange={(v) => saveSettings({ convert_heic_webp: v })}
+                    />
+                    <SettingToggleRow
+                      title="Ask where to save before downloading photos"
+                      subtitle="Opens a folder picker instead of saving directly to your default directory."
+                      checked={dash.settings.gallery_ask_save_path}
+                      onChange={(v) => saveSettings({ gallery_ask_save_path: v })}
+                    />
                   </div>
-                  {previewUrl && (
-                    <div className="m3-mono" style={{ fontSize: 11, padding: "8px 10px", borderRadius: 10, background: "var(--md-surface-high)", wordBreak: "break-all" }}>
-                      GET {previewUrl}
-                    </div>
-                  )}
-                  <div className="m3-fields-row" style={{ marginTop: 6 }}>
+
+                  <div className="m3-card">
+                    <h2 className="m3-title"><SettingsIcon size={17} /> Automation, Focus &amp; Safety</h2>
+                    <SettingToggleRow
+                      title="Auto Game Mode"
+                      subtitle="Pauses Windows toast popups & reduces polling while a fullscreen game runs."
+                      checked={dash.settings.game_mode_auto}
+                      onChange={(v) => saveSettings({ game_mode_auto: v })}
+                    />
+                    <SettingToggleRow
+                      title="Auto-Privacy Shield (OBS / Zoom / Teams)"
+                      subtitle="Automatically hides sensitive toast content during screen shares or calls."
+                      checked={dash.settings.auto_privacy_shield}
+                      onChange={(v) => saveSettings({ auto_privacy_shield: v })}
+                    />
+                    <SettingToggleRow
+                      title="Wireless Headset echo guard"
+                      subtitle="Enables pure-Rust RNNoise and safe gain cap when PC audio & mic run together."
+                      checked={dash.settings.wireless_headset_echo_guard}
+                      onChange={(v) => saveSettings({ wireless_headset_echo_guard: v })}
+                    />
+                    <SettingToggleRow
+                      title="Edge-Slide Multi Control handoff"
+                      subtitle="Slides mouse & keyboard onto your phone when hitting the chosen screen edge."
+                      checked={dash.settings.multi_control_edge_handoff}
+                      onChange={(v) => saveSettings({ multi_control_edge_handoff: v })}
+                    />
+                    <SettingToggleRow
+                      title="Walk-Away Auto-Lock on disconnect"
+                      subtitle="Locks Windows automatically if your phone stays disconnected for 30+ seconds."
+                      checked={dash.settings.auto_lock_enabled}
+                      onChange={(v) => saveSettings({ auto_lock_enabled: v })}
+                    />
+                    <div className="m3-fields-row" style={{ marginTop: 6 }}>
                     <div className="m3-field">
                       <label>Battery Guardian Limit</label>
                       <M3Select
@@ -1588,6 +1651,7 @@ export default function App() {
                       />
                     </div>
                   </div>
+                </div>
                 </div>
               </div>
             )}

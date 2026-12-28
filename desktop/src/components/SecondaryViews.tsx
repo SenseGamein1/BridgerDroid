@@ -2,26 +2,45 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   CheckSquare,
+  ClipboardList,
+  Code2,
   Copy,
+  Crop,
   Download,
   FileArchive,
   FolderOpen,
+  Gauge,
+  Hand,
   Image as ImageIcon,
   Layers,
+  Lock,
+  MicOff,
+  MonitorOff,
   Package,
+  PanelLeft,
+  PanelRight,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Save,
   ScanText,
   Send,
   Share2,
+  SkipBack,
+  SkipForward,
   Sliders,
   Smartphone,
+  Smile,
   Terminal,
   Trash2,
   Upload,
+  Video,
   Volume2,
   VolumeX,
+  Wand2,
+  X,
+  Zap,
 } from "lucide-react";
 import { KeycapRow, M3ToggleChip } from "./M3Controls";
 import type {
@@ -906,6 +925,34 @@ export function FilesShareDropView({
   );
 }
 
+function dockTileIcon(id: string, label: string, kind: string) {
+  const k = `${id} ${label}`.toLowerCase();
+  if (k.includes("snip") || k.includes("shot")) return Crop;
+  if (k.includes("lock")) return Lock;
+  if (k.includes("monitor") || k.includes("display")) return MonitorOff;
+  if (k.includes("task")) return Gauge;
+  if (k.includes("emoji")) return Smile;
+  if (k.includes("clip")) return ClipboardList;
+  if (k.includes("prev")) return SkipBack;
+  if (k.includes("next")) return SkipForward;
+  if (k.includes("play") || k.includes("pause")) return Play;
+  if (k.includes("mute") && k.includes("mic")) return MicOff;
+  if (k.includes("mute") || k.includes("vol")) return Volume2;
+  if (k.includes("close tab")) return X;
+  if (k.includes("new tab")) return Plus;
+  if (k.includes("reopen")) return RotateCcw;
+  if (k.includes("left")) return PanelLeft;
+  if (k.includes("right")) return PanelRight;
+  if (k.includes("desk")) return Layers;
+  if (k.includes("cam")) return Video;
+  if (k.includes("hand")) return Hand;
+  if (k.includes("format")) return Wand2;
+  if (k.includes("comment")) return Code2;
+  if (k.includes("save")) return Save;
+  if (kind === "termux" || k.includes("term")) return Terminal;
+  return Zap;
+}
+
 export function DockAudioView({ notify }: { notify: NotifyFn }) {
   const [snap, setSnap] = useState<PeripheralsSnapshotDto | null>(null);
   const [activePageIdx, setActivePageIdx] = useState(0);
@@ -1020,16 +1067,26 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
             <button
               key={sc.id}
               className="m3-dock-tile"
+              style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}
               onClick={() =>
                 invoke("run_workspace_scene", { sceneJson: sc.json })
                   .then(() => notify("info", `Activated ${sc.label}`))
                   .catch((e) => notify("warn", String(e)))
               }
             >
-              <strong style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <Play size={13} /> {sc.label}
-              </strong>
-              <span className="m3-muted" style={{ fontSize: 11.5 }}>{sc.desc}</span>
+              <span
+                className="m3-dock-icon"
+                style={{
+                  background: "color-mix(in srgb, var(--md-primary) 16%, transparent)",
+                  color: "var(--md-primary)",
+                }}
+              >
+                <Play size={15} />
+              </span>
+              <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
+                <strong style={{ fontSize: 13.5 }}>{sc.label}</strong>
+                <span className="m3-muted" style={{ fontSize: 11.5, lineHeight: 1.4 }}>{sc.desc}</span>
+              </div>
             </button>
           ))}
         </div>
@@ -1087,19 +1144,33 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
           </div>
           {page && (
             <div className="m3-dock-grid">
-              {page.tiles.map((t) => (
-                <div key={t.id} className="m3-dock-tile" style={{ borderLeft: `4px solid ${t.color}`, position: "relative" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                    <strong style={{ fontSize: 13 }}>{t.label}</strong>
-                    {editMode && (
-                      <button className="m3-win-btn close" title="Remove tile" onClick={() => handleDeleteTile(t.id)}>
-                        <Trash2 size={12} />
-                      </button>
-                    )}
+              {page.tiles.map((t) => {
+                const IconComp = dockTileIcon(t.id, t.label, t.action_kind);
+                return (
+                  <div key={t.id} className="m3-dock-tile" style={{ position: "relative" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                      <span
+                        className="m3-dock-icon"
+                        style={{
+                          background: `color-mix(in srgb, ${t.color || "#727CF5"} 18%, transparent)`,
+                          color: t.color || "var(--md-primary)",
+                        }}
+                      >
+                        <IconComp size={16} />
+                      </span>
+                      {editMode && (
+                        <button className="m3-win-btn close" title="Remove tile" onClick={() => handleDeleteTile(t.id)}>
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 5, minWidth: 0 }}>
+                      <strong style={{ fontSize: 13.5, letterSpacing: "-0.01em" }}>{t.label}</strong>
+                      <KeycapRow actionKind={t.action_kind} payload={t.payload} />
+                    </div>
                   </div>
-                  <KeycapRow actionKind={t.action_kind} payload={t.payload} />
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

@@ -529,8 +529,8 @@ body,
 
 .m3-dock-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  gap: 12px;
 }
 
 .m3-dock-grid.quick-5 {
@@ -538,21 +538,36 @@ body,
 }
 
 .m3-dock-tile {
-  border-radius: 18px;
-  padding: 14px;
-  border: 1px solid color-mix(in srgb, var(--md-outline) 35%, transparent);
+  border-radius: 16px;
+  padding: 14px 15px;
+  border: 1px solid color-mix(in srgb, var(--md-outline) 32%, transparent);
   background: var(--md-surface-high);
   color: var(--md-text);
   text-align: left;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  transition: transform 110ms ease;
+  gap: 10px;
+  transition: transform 120ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.m3-dock-tile:hover {
+  border-color: color-mix(in srgb, var(--md-primary) 42%, transparent);
+  background: var(--md-surface-highest);
 }
 
 .m3-dock-tile:active {
   transform: scale(0.97);
+}
+
+.m3-dock-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .m3-range {

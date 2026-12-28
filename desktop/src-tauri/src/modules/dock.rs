@@ -144,12 +144,15 @@ struct DockInner {
     last_hw_poll: Option<std::time::Instant>,
 }
 
+type VcamSlot = Arc<(Mutex<Option<(Vec<u8>, bool)>>, std::sync::Condvar)>;
+
 pub struct DockAndPeripheralsModule {
     session: Arc<SessionManager>,
     platform: Arc<dyn PlatformBackend>,
     diag: Arc<DiagnosticsStore>,
     inner: Arc<Mutex<DockInner>>,
     rnnoise: Arc<Mutex<MicRnnoiseState>>,
+    vcam_slot: VcamSlot,
 }
 
 impl DockAndPeripheralsModule {
@@ -163,10 +166,33 @@ impl DockAndPeripheralsModule {
             .and_then(|s| serde_json::from_str::<DockConfig>(&s).ok())
             .unwrap_or_else(default_dock_config);
 
+        let vcam_slot: VcamSlot = Arc::new((Mutex::new(None), std::sync::Condvar::new()));
+        let slot_bg = Arc::clone(&vcam_slot);
+        let plat_bg = Arc::clone(&platform);
+        std::thread::Builder::new()
+            .name("bridger-vcam-push".to_string())
+            .spawn(move || {
+                let (lock, cvar) = &*slot_bg;
+                loop {
+                    let item = {
+                        let mut g = lock.lock().expect("vcam slot");
+                        while g.is_none() {
+                            g = cvar.wait(g).expect("vcam cvar");
+                        }
+                        g.take()
+                    };
+                    if let Some((jpeg, mirror_h)) = item {
+                        plat_bg.push_vcam_frame_jpeg(&jpeg, mirror_h);
+                    }
+                }
+            })
+            .ok();
+
         Arc::new(Self {
             session,
             platform,
             diag,
+            vcam_slot,
             inner: Arc::new(Mutex::new(DockInner {
                 config,
                 config_path,
@@ -393,7 +419,13 @@ impl DockAndPeripheralsModule {
         screen_off: bool,
         forward_audio: bool,
     ) -> Result<(), String> {
-        self.inner.lock().expect("dock lock").mirroring_active = start;
+        {
+            let mut g = self.inner.lock().expect("dock lock");
+            g.mirroring_active = start;
+            if !start {
+                g.latest_mirror_frame = None;
+            }
+        }
         if !start {
             self.platform.stop_phone_audio_playback();
         }
@@ -429,6 +461,9 @@ impl DockAndPeripheralsModule {
             g.webcam_active = start;
             g.cam_mirror_h = mirror_horizontal;
             g.last_hw_poll = None;
+            if !start {
+                g.latest_camera_frame = None;
+            }
         }
         if start {
             match self.platform.start_vcam_session() {
@@ -436,6 +471,9 @@ impl DockAndPeripheralsModule {
                 Err(err) => self.diag.warn("VCam", err),
             }
         } else {
+            if let Ok(mut slot) = self.vcam_slot.0.lock() {
+                *slot = None;
+            }
             self.platform.stop_vcam_session();
         }
         self.session
@@ -702,6 +740,9 @@ impl DockAndPeripheralsModule {
                         }
                         Some(v1::envelope::Payload::MirrorVideo(frame)) => {
                             let mut g = me.inner.lock().expect("dock lock");
+                            if !g.mirroring_active {
+                                continue;
+                            }
                             g.mirror_seq += 1;
                             let seq = g.mirror_seq;
                             g.latest_mirror_frame = Some(StreamFrameDto {
@@ -715,8 +756,12 @@ impl DockAndPeripheralsModule {
                             });
                         }
                         Some(v1::envelope::Payload::CameraVideo(frame)) => {
-                            let mirror_h = {
+                            let (mirror_h, push_shm) = {
                                 let mut g = me.inner.lock().expect("dock lock");
+                                if !g.webcam_active {
+                                    // Stale in-flight frame arriving right after Stop — ignore so preview stays clear!
+                                    continue;
+                                }
                                 g.cam_seq += 1;
                                 let seq = g.cam_seq;
                                 g.latest_camera_frame = Some(StreamFrameDto {
@@ -728,10 +773,13 @@ impl DockAndPeripheralsModule {
                                     height: frame.height,
                                     nal_b64: base64::engine::general_purpose::STANDARD.encode(&frame.nal_data),
                                 });
-                                g.cam_mirror_h
+                                (g.cam_mirror_h, g.cached_vcam.session_active)
                             };
-                            if !frame.nal_data.is_empty() {
-                                me.platform.push_vcam_frame_jpeg(&frame.nal_data, mirror_h);
+                            if push_shm && !frame.nal_data.is_empty() {
+                                if let Ok(mut slot) = me.vcam_slot.0.lock() {
+                                    *slot = Some((frame.nal_data, mirror_h));
+                                    me.vcam_slot.1.notify_one();
+                                }
                             }
                         }
                         Some(v1::envelope::Payload::TabHandoff(tab)) => {

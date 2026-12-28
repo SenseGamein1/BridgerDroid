@@ -43,7 +43,7 @@ class BridgeNotificationListener : NotificationListenerService() {
         super.onListenerConnected()
         instance = this
         DiagnosticsLog.info("NotifListener", "Connected — mirroring ALL notifications with icons & images")
-        syncAllActiveNotifications(resetIcons = true)
+        syncAllActiveNotifications(resetIcons = true, silentHydrate = true)
     }
 
     override fun onListenerDisconnected() {
@@ -71,16 +71,23 @@ class BridgeNotificationListener : NotificationListenerService() {
         onNotificationEvent?.invoke(event)
     }
 
-    fun syncAllActiveNotifications(resetIcons: Boolean = false) {
+    fun syncAllActiveNotifications(resetIcons: Boolean = false, silentHydrate: Boolean = false) {
         if (resetIcons) {
             sentIconPackages.clear()
-            lastMediaHash.clear()
-            lastContentDigest.clear()
+            if (!silentHydrate) {
+                lastMediaHash.clear()
+                lastContentDigest.clear()
+            }
         }
         runCatching {
             activeNotifications?.forEach { sbn ->
                 if (sbn.packageName != packageName) {
-                    emitNotification(sbn, NotificationOp.NOTIF_POSTED, forceMedia = resetIcons)
+                    emitNotification(
+                        sbn,
+                        NotificationOp.NOTIF_POSTED,
+                        forceMedia = resetIcons && !silentHydrate,
+                        forceSilent = silentHydrate
+                    )
                 }
             }
         }
@@ -126,7 +133,12 @@ class BridgeNotificationListener : NotificationListenerService() {
         }
     }
 
-    private fun emitNotification(sbn: StatusBarNotification, op: NotificationOp, forceMedia: Boolean) {
+    private fun emitNotification(
+        sbn: StatusBarNotification,
+        op: NotificationOp,
+        forceMedia: Boolean,
+        forceSilent: Boolean = false
+    ) {
         val n = sbn.notification ?: return
         val extras = n.extras ?: return
 
@@ -235,7 +247,7 @@ class BridgeNotificationListener : NotificationListenerService() {
             @Suppress("DEPRECATION")
             n.priority + 3 // normalize roughly to 1..5
         }
-        val isSilent = importance <= 2 || (n.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0 && importance <= 2
+        val isSilent = forceSilent || importance <= 2 || (n.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0 && importance <= 2
 
         val progMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val progCur = extras.getInt(Notification.EXTRA_PROGRESS, 0)

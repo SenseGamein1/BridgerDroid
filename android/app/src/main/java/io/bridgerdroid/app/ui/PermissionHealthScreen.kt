@@ -85,6 +85,13 @@ import io.bridgerdroid.app.core.WakeOnLan
 import io.bridgerdroid.app.modules.AudioRelayUiState
 import io.bridgerdroid.app.modules.BridgeNotificationListener
 import io.bridgerdroid.app.modules.BridgerClipboardAccessibilityService
+import androidx.compose.material.icons.rounded.Assignment
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import io.bridgerdroid.app.ui.components.BridgerSlider
 import io.bridgerdroid.app.ui.components.PermissionRowItem
 import io.bridgerdroid.app.ui.components.PermissionsHealthCard
@@ -141,15 +148,42 @@ fun PermissionHealthScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        val moreTabs = listOf(
+            "Settings" to Icons.Rounded.Settings,
+            "Clipboard" to Icons.Rounded.ContentPaste,
+            "Logs" to Icons.Rounded.Assignment,
+            "About" to Icons.Rounded.Info
+        )
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            listOf("Settings", "Clipboard", "Logs", "About").forEachIndexed { idx, label ->
-                FilterChip(
+            moreTabs.forEachIndexed { idx, (label, icon) ->
+                SegmentedButton(
                     selected = subTab == idx,
                     onClick = { onSubTabChange(idx) },
-                    label = { Text(label) }
+                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = moreTabs.size),
+                    colors = SegmentedButtonDefaults.colors(
+                        activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    icon = {},
+                    label = {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        ) {
+                            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(
+                                label,
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (subTab == idx) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
                 )
             }
         }

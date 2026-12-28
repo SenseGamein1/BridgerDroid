@@ -755,7 +755,7 @@ impl SessionManager {
                             let rtt_opt = mono_rtt.or_else(|| {
                                 let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
                                 (now_ns >= p.client_ts_ns)
-                                    .then(|| ((now_ns - p.client_ts_ns) / 1_000_000) as u32)
+                                    .then_some(((now_ns - p.client_ts_ns) / 1_000_000) as u32)
                             });
                             if let Some(rtt) = rtt_opt {
                                 let mut g = self.state.lock().expect("session lock");

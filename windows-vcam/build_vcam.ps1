@@ -8,4 +8,6 @@ $cmd = "`"$vcvars`" && cd /d `"$dir`" && cl /nologo /LD /O2 /EHsc /std:c++17 /DU
 cmd /c $cmd
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Remove-Item "$dir\*.obj","$dir\*.exp","$dir\*.lib" -ErrorAction SilentlyContinue
-Get-Item "$dir\bridgerdroid_vcam.dll" | Select-Object Name, Length
+$tauriDst = Join-Path (Split-Path -Parent $dir) "desktop\src-tauri\bridgerdroid_vcam.dll"
+Copy-Item "$dir\bridgerdroid_vcam.dll" $tauriDst -Force
+Get-Item "$dir\bridgerdroid_vcam.dll", $tauriDst | Select-Object FullName, Length

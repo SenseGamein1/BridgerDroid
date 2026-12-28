@@ -220,6 +220,7 @@ struct NotifInner {
     big_pic_cache: HashMap<String, (String, String)>,    // key -> (data_url, temp_file_path)
     toast_dedupe: HashMap<String, Instant>,
     content_dedupe: HashMap<String, Instant>,
+    seen_toast_keys: HashSet<String>,
     prefs: NotificationPrefs,
     active_call: Option<CallBannerDto>,
     auto_paused_media: bool,
@@ -275,6 +276,7 @@ impl NotificationsModule {
                 big_pic_cache: HashMap::new(),
                 toast_dedupe: HashMap::new(),
                 content_dedupe: HashMap::new(),
+                seen_toast_keys: HashSet::new(),
                 prefs,
                 active_call: None,
                 auto_paused_media: false,
@@ -901,6 +903,11 @@ impl NotificationsModule {
                 ev.text.trim().to_lowercase()
             );
             let now = Instant::now();
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let is_stale_reconnect_item = ev.post_time_ms > 0
+                && (now_ms - ev.post_time_ms) > 20_000
+                && (ev.is_silent || ev.is_ongoing);
+            let already_toasted_before = g.seen_toast_keys.contains(&dedupe_key);
             let recently_toasted = g
                 .toast_dedupe
                 .get(&dedupe_key)
@@ -914,12 +921,19 @@ impl NotificationsModule {
             let fire_toast = g.prefs.win_toasts_enabled
                 && !g.game_mode_active
                 && !ev.is_group_summary
+                && !ev.is_silent
+                && !is_stale_reconnect_item
+                && !already_toasted_before
                 && (!g.prefs.dnd_enabled || is_priority)
                 && !is_muted_toast
                 && !recently_toasted
                 && (is_new || (content_changed && !ev.is_ongoing));
 
             if fire_toast {
+                if g.seen_toast_keys.len() > 600 {
+                    g.seen_toast_keys.clear();
+                }
+                g.seen_toast_keys.insert(dedupe_key.clone());
                 g.toast_dedupe.insert(dedupe_key, now);
                 g.content_dedupe.insert(content_key, now);
                 if g.toast_dedupe.len() > 200 {

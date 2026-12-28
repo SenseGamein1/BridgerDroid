@@ -126,7 +126,7 @@ class CommsModule(
                             (System.currentTimeMillis() - lastDisconnectedAtMs) > 15_000L
                         delay(700L)
                         if (wasLongOffline) {
-                            BridgeNotificationListener.instance?.syncAllActiveNotifications(resetIcons = true)
+                            BridgeNotificationListener.instance?.syncAllActiveNotifications(resetIcons = true, silentHydrate = true)
                         }
                         pushTelemetry(scope)
                     } else {
@@ -393,8 +393,8 @@ class CommsModule(
 
     private fun handleReverseNotification(ev: NotificationEvent) {
         if (ev.op == NotificationOp.NOTIF_SYNC_ALL) {
-            BridgeNotificationListener.instance?.syncAllActiveNotifications(resetIcons = true)
-            DiagnosticsLog.info("NotifListener", "Re-syncing all active notifications & icons to PC")
+            BridgeNotificationListener.instance?.syncAllActiveNotifications(resetIcons = true, silentHydrate = true)
+            DiagnosticsLog.info("NotifListener", "Re-syncing active notifications silently to PC Hub")
             return
         }
         if (ev.op != NotificationOp.NOTIF_POSTED) return

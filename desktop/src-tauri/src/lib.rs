@@ -615,8 +615,11 @@ fn get_vcam_status(state: State<'_, AppState>) -> platform::VcamStatusDto {
 }
 
 #[tauri::command]
-fn register_vcam_dll(state: State<'_, AppState>) -> Result<String, String> {
-    state.platform.register_vcam_dll()
+async fn register_vcam_dll(state: State<'_, AppState>) -> Result<String, String> {
+    let platform = Arc::clone(&state.platform);
+    tauri::async_runtime::spawn_blocking(move || platform.register_vcam_dll())
+        .await
+        .map_err(|e| format!("register vcam join: {e}"))?
 }
 
 #[tauri::command]
@@ -1616,11 +1619,20 @@ fn control_pc_media(state: State<'_, AppState>, action: String) -> Result<(), St
 
 // --- Phase 5 & 6: PC Dock, Audio Mixer, Power, Input, Mirror & Virtual Cam ---
 #[tauri::command]
-fn get_peripherals_snapshot(state: State<'_, AppState>, force_refresh: Option<bool>) -> PeripheralsSnapshotDto {
-    if force_refresh.unwrap_or(false) {
-        state.dock.invalidate_hw_poll();
-    }
-    state.dock.snapshot()
+async fn get_peripherals_snapshot(
+    state: State<'_, AppState>,
+    force_refresh: Option<bool>,
+) -> Result<PeripheralsSnapshotDto, String> {
+    let dock = Arc::clone(&state.dock);
+    let force = force_refresh.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        if force {
+            dock.invalidate_hw_poll();
+        }
+        dock.snapshot()
+    })
+    .await
+    .map_err(|e| format!("peripherals snapshot join: {e}"))
 }
 
 #[tauri::command]
@@ -1654,7 +1666,7 @@ fn execute_power_action(
 }
 
 #[tauri::command]
-fn control_screen_mirror(
+async fn control_screen_mirror(
     state: State<'_, AppState>,
     start: bool,
     max_dimension: u32,
@@ -1663,7 +1675,12 @@ fn control_screen_mirror(
     screen_off: bool,
     forward_audio: bool,
 ) -> Result<(), String> {
-    state.dock.control_mirror(start, max_dimension, max_fps, bitrate_bps, screen_off, forward_audio)
+    let dock = Arc::clone(&state.dock);
+    tauri::async_runtime::spawn_blocking(move || {
+        dock.control_mirror(start, max_dimension, max_fps, bitrate_bps, screen_off, forward_audio)
+    })
+    .await
+    .map_err(|e| format!("mirror control join: {e}"))?
 }
 
 #[tauri::command]
@@ -1728,7 +1745,7 @@ fn install_vbcable_one_click(state: State<'_, AppState>) -> Result<String, Strin
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-fn control_virtual_camera(
+async fn control_virtual_camera(
     state: State<'_, AppState>,
     start: bool,
     lens: String,
@@ -1741,18 +1758,23 @@ fn control_virtual_camera(
     zoom_ratio: Option<f32>,
     filter: Option<String>,
 ) -> Result<(), String> {
-    state.dock.control_camera(
-        start,
-        lens,
-        width,
-        height,
-        fps,
-        torch,
-        rotation_deg,
-        mirror_horizontal,
-        zoom_ratio.unwrap_or(1.0),
-        filter.unwrap_or_else(|| "none".to_string()),
-    )
+    let dock = Arc::clone(&state.dock);
+    tauri::async_runtime::spawn_blocking(move || {
+        dock.control_camera(
+            start,
+            lens,
+            width,
+            height,
+            fps,
+            torch,
+            rotation_deg,
+            mirror_horizontal,
+            zoom_ratio.unwrap_or(1.0),
+            filter.unwrap_or_else(|| "none".to_string()),
+        )
+    })
+    .await
+    .map_err(|e| format!("vcam control join: {e}"))?
 }
 
 #[tauri::command]

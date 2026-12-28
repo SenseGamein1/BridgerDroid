@@ -842,11 +842,11 @@ impl PlatformBackend for WindowsBackend {
         let status_msg = if session_active {
             "LIVE in Windows 11 (MFCreateVirtualCamera active) — pick 'BridgerDroid Camera' in Zoom/Discord/OBS/Camera".to_string()
         } else if let Some(err) = &session_error {
-            format!("Virtual Camera session failed: {err}")
+            format!("Live preview works — {err}")
         } else if dll_registered {
-            "COM registered — click Start Virtual Camera to register live device with Windows 11".to_string()
+            "COM registered — click Start Virtual Camera to enable 'BridgerDroid Camera' in Zoom/Discord/OBS".to_string()
         } else if dll_built {
-            "DLL ready — click Start Virtual Camera (auto-registers per-user with zero admin)".to_string()
+            "Click 'Register Virtual Camera' once (Windows UAC) so FrameServer exposes 'BridgerDroid Camera' to Zoom/Discord/OBS".to_string()
         } else {
             "Virtual camera DLL not found beside app — rebuild windows-vcam/".to_string()
         };
@@ -868,20 +868,24 @@ impl PlatformBackend for WindowsBackend {
         let Some(dll) = find_vcam_dll_path() else {
             return Err("bridgerdroid_vcam.dll not found — compile windows-vcam/ first".to_string());
         };
-        // Per-user DllRegisterServer works with ZERO admin via LoadLibraryW + HKCU\Software\Classes
-        let direct = call_vcam_dll_register(&dll);
-        if direct.is_ok() {
-            return Ok("Registered BridgerDroid Virtual Camera (per-user HKCU)".to_string());
-        }
-        let status = Command::new("regsvr32.exe")
-            .args(["/s", &dll.to_string_lossy()])
+        // Windows FrameServer runs as LOCAL SERVICE (Session 0), so system-wide HKLM registration
+        // via elevated regsvr32 is required for Zoom/Discord/OBS/Camera to enumerate the virtual cam.
+        let escaped = dll.to_string_lossy().replace('\'', "''");
+        let ps_cmd = format!(
+            "Start-Process -FilePath 'regsvr32.exe' -ArgumentList '/s', '\"{}\"' -Verb RunAs -Wait",
+            escaped
+        );
+        let status = Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
             .creation_flags(CREATE_NO_WINDOW)
             .status()
-            .map_err(|e| format!("regsvr32 failed: {e}"))?;
-        if status.success() {
-            Ok("Registered BridgerDroid Virtual Camera COM server".to_string())
+            .map_err(|e| format!("regsvr32 launch failed: {e}"))?;
+        if status.success() && is_vcam_com_registered() {
+            *self.vcam_session_error.lock().expect("vcam err") = None;
+            Ok("Registered BridgerDroid Virtual Camera system-wide! Ready for Zoom/Discord/OBS.".to_string())
         } else {
-            Err("Registration failed — run BridgerDroid once as Admin or check antivirus.".to_string())
+            let _ = call_vcam_dll_register(&dll);
+            Err("Windows UAC was cancelled or blocked — accept the prompt to register system-wide for FrameServer.".to_string())
         }
     }
 
@@ -912,7 +916,13 @@ impl PlatformBackend for WindowsBackend {
             *self.vcam_session_error.lock().expect("vcam err") = None;
             Ok("Windows 11 Virtual Camera 'BridgerDroid Camera' is now LIVE!".to_string())
         } else {
-            let msg = format!("MFCreateVirtualCamera failed (HRESULT 0x{:08X})", hr as u32);
+            let hr_u = hr as u32;
+            let msg = match hr_u {
+                0x80070003 | 0x80040154 | 0x80004002 => {
+                    "Click 'Register Virtual Camera' (1-time Windows UAC) to expose BridgerDroid Camera in Zoom/Discord/OBS — live preview works right now.".to_string()
+                }
+                _ => format!("Virtual Camera driver returned HRESULT 0x{hr_u:08X} — live preview still works."),
+            };
             self.vcam_session_active.store(false, Ordering::Relaxed);
             *self.vcam_session_error.lock().expect("vcam err") = Some(msg.clone());
             Err(msg)
@@ -1223,13 +1233,16 @@ impl PlatformBackend for WindowsBackend {
         if flip_h {
             img = img.fliph();
         }
-        let resized = img
-            .resize_exact(
+        let resized = if img.width() == VCAM_SHM_WIDTH && img.height() == VCAM_SHM_HEIGHT {
+            img.to_rgba8()
+        } else {
+            img.resize_exact(
                 VCAM_SHM_WIDTH,
                 VCAM_SHM_HEIGHT,
-                image::imageops::FilterType::Triangle,
+                image::imageops::FilterType::Nearest,
             )
-            .to_rgba8();
+            .to_rgba8()
+        };
 
         let ptr = {
             let mut guard = self.vcam_shm.lock().expect("vcam shm");
@@ -1255,14 +1268,19 @@ impl PlatformBackend for WindowsBackend {
             std::ptr::copy_nonoverlapping(&VCAM_SHM_HEIGHT.to_le_bytes()[0], base.add(8), 4);
             let dst = base.add(VCAM_SHM_HEADER);
             let src = resized.as_raw();
-            // Convert RGBA -> BGRA for Windows Media Foundation RGB32/ARGB32
-            let px_count = (VCAM_SHM_WIDTH * VCAM_SHM_HEIGHT) as usize;
-            for i in 0..px_count {
-                let s = i * 4;
-                *dst.add(s) = src[s + 2];
-                *dst.add(s + 1) = src[s + 1];
-                *dst.add(s + 2) = src[s];
-                *dst.add(s + 3) = 255;
+            // Fast slice-based RGBA -> BGRA swap (auto-vectorizes to SIMD)
+            let total_bytes = (VCAM_SHM_WIDTH as usize) * (VCAM_SHM_HEIGHT as usize) * 4;
+            let dst_slice = std::slice::from_raw_parts_mut(dst, total_bytes);
+            for (d, s) in dst_slice
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(src.as_chunks::<4>().0.iter())
+            {
+                d[0] = s[2];
+                d[1] = s[1];
+                d[2] = s[0];
+                d[3] = 255;
             }
             std::ptr::copy_nonoverlapping(&seq.to_le_bytes()[0], base.add(12), 8);
         }
@@ -1460,6 +1478,14 @@ impl PlatformBackend for WindowsBackend {
             if hwnd.0.is_null() {
                 return String::new();
             }
+            let raw_hwnd = hwnd.0 as usize;
+            static LAST_FG: std::sync::OnceLock<Mutex<(usize, String)>> = std::sync::OnceLock::new();
+            let cache = LAST_FG.get_or_init(|| Mutex::new((0, String::new())));
+            if let Ok(g) = cache.lock() {
+                if g.0 == raw_hwnd && !g.1.is_empty() {
+                    return g.1.clone();
+                }
+            }
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
             if pid == 0 {
@@ -1487,6 +1513,9 @@ impl PlatformBackend for WindowsBackend {
                 String::new()
             };
             let _ = CloseHandle(proc_h);
+            if let Ok(mut g) = cache.lock() {
+                *g = (raw_hwnd, name.clone());
+            }
             name
         }
     }
@@ -1597,13 +1626,23 @@ impl PlatformBackend for WindowsBackend {
                 .ok_or_else(|| format!("Unknown key in combo '{combo}': {part}"))?;
             vks.push(vk);
         }
+        // Always release every pressed key in reverse order (prevents stuck Alt breaking Alt+Tab!)
+        let mut pressed = Vec::with_capacity(vks.len());
+        let mut first_err: Option<String> = None;
         for &vk in &vks {
-            self.send_vk_key(vk, true)?;
+            if let Err(e) = self.send_vk_key(vk, true) {
+                first_err = Some(e);
+                break;
+            }
+            pressed.push(vk);
         }
-        for &vk in vks.iter().rev() {
-            self.send_vk_key(vk, false)?;
+        for &vk in pressed.iter().rev() {
+            let _ = self.send_vk_key(vk, false);
         }
-        Ok(())
+        match first_err {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     fn play_mic_pcm(&self, sample_rate: u32, pcm_le16: &[u8]) {
@@ -2419,13 +2458,14 @@ fn find_vcam_dll_path() -> Option<std::path::PathBuf> {
 fn is_vcam_com_registered() -> bool {
     use windows::core::w;
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ,
+        RegCloseKey, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
     };
     unsafe {
         let mut hkey = HKEY::default();
+        // FrameServer runs as LOCAL SERVICE (Session 0), so only HKLM registration works reliably.
         let ok_sys = RegOpenKeyExW(
-            HKEY_CLASSES_ROOT,
-            w!(r"CLSID\{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D55}"),
+            HKEY_LOCAL_MACHINE,
+            w!(r"SOFTWARE\Classes\CLSID\{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D55}\InprocServer32"),
             0,
             KEY_READ,
             &mut hkey,
@@ -2433,20 +2473,8 @@ fn is_vcam_com_registered() -> bool {
         .is_ok();
         if ok_sys {
             let _ = RegCloseKey(hkey);
-            return true;
         }
-        let ok_user = RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            w!(r"Software\Classes\CLSID\{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D55}"),
-            0,
-            KEY_READ,
-            &mut hkey,
-        )
-        .is_ok();
-        if ok_user {
-            let _ = RegCloseKey(hkey);
-        }
-        ok_user
+        ok_sys
     }
 }
 
@@ -2583,8 +2611,18 @@ fn open_or_create_vcam_shm() -> Option<usize> {
             PAGE_READWRITE,
             0,
             VCAM_SHM_BYTES as u32,
-            w!("Local\\BridgerDroid_VCam"),
+            w!("Global\\BridgerDroid_VCam"),
         )
+        .or_else(|_| {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                None,
+                PAGE_READWRITE,
+                0,
+                VCAM_SHM_BYTES as u32,
+                w!("Local\\BridgerDroid_VCam"),
+            )
+        })
         .ok()?;
         let view = MapViewOfFile(hmap, FILE_MAP_ALL_ACCESS, 0, 0, VCAM_SHM_BYTES);
         if view.Value.is_null() {
