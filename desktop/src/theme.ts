@@ -47,6 +47,14 @@ function hexToHsl(hex: string): { h: number; s: number; l: number } {
   };
 }
 
+function hexToRgbTuple(hex: string): string {
+  const clean = hex.replace("#", "");
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `${r}, ${g}, ${b}`;
+}
+
 export function applyMaterialYouTheme(seedHex: string, mode: "light" | "dark" | "amoled") {
   const validHex = /^#[0-9a-fA-F]{6}$/.test(seedHex) ? seedHex : "#727CF5";
   const { h, s } = hexToHsl(validHex);
@@ -57,14 +65,15 @@ export function applyMaterialYouTheme(seedHex: string, mode: "light" | "dark" | 
   const isAmoled = mode === "amoled";
 
   const root = document.documentElement;
-  root.setAttribute("data-theme", isDark ? "dark" : "light");
+  root.setAttribute("data-theme", isAmoled ? "amoled" : isDark ? "dark" : "light");
+  root.style.setProperty("--seed-rgb", hexToRgbTuple(validHex));
 
   const tokens: Record<string, string> = isDark
     ? {
         "--md-bg": isAmoled ? "#000000" : `hsl(${h} ${neutralSat}% 7%)`,
-        "--md-surface": isAmoled ? "#090a0d" : `hsl(${h} ${neutralSat}% 10.5%)`,
-        "--md-surface-high": isAmoled ? "#111318" : `hsl(${h} ${neutralSat + 1}% 14.5%)`,
-        "--md-surface-highest": isAmoled ? "#1a1d24" : `hsl(${h} ${neutralSat + 2}% 19%)`,
+        "--md-surface": isAmoled ? "#050507" : `hsl(${h} ${neutralSat}% 10.5%)`,
+        "--md-surface-high": isAmoled ? "#0c0d11" : `hsl(${h} ${neutralSat + 1}% 14.5%)`,
+        "--md-surface-highest": isAmoled ? "#14161c" : `hsl(${h} ${neutralSat + 2}% 19%)`,
         "--md-text": `hsl(${h} 8% 94%)`,
         "--md-text-muted": `hsl(${h} 6% 66%)`,
         "--md-outline": isAmoled ? "#242832" : `hsl(${h} ${neutralSat + 2}% 24%)`,

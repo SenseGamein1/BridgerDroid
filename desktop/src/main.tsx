@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { TrayFlyout } from "./components/TrayFlyout";
 import { PipWindow } from "./components/PipWindow";
+import "./styles/bridger-m3.css";
 import "./styles.css";
 
 const qs = window.location.search;

@@ -16,7 +16,8 @@ import {
   Send,
   Square,
 } from "lucide-react";
-import { M3Segmented, M3Select, M3ToggleChip } from "./M3Controls";
+import { M3Segmented } from "./BridgerPrimitives";
+import { M3Select, M3ToggleChip } from "./M3Controls";
 import type { PeripheralsSnapshotDto, StreamFrameDto } from "../types";
 
 type NotifyFn = (kind: "info" | "warn" | "err", text: string) => void;

@@ -1,0 +1,254 @@
+/* desktop/src/styles/bridger-m3.css
+   Zero-bloat Material 3 tonal hierarchy · 0% idle GPU repaints */
+
+:root {
+  /* Dynamically set --seed-rgb from Windows Accent or Android Wallpaper (e.g. "129, 140, 248") */
+  --seed-rgb: 129, 140, 248;
+
+  /* 3-Tier Calm Neutral Dark Surfaces (subtle 3-5% seed mix prevents muddy maroon/brown washes) */
+  --surface-canvas: #0c0d10;
+  --surface-rail: #101116;
+  --surface-card: color-mix(in srgb, #16181f 96%, rgb(var(--seed-rgb)) 4%);
+  --surface-card-raised: color-mix(in srgb, #1c1f28 94%, rgb(var(--seed-rgb)) 6%);
+  --surface-control: #222530;
+
+  /* Hairline Borders */
+  --outline-subtle: rgba(255, 255, 255, 0.07);
+  --outline-strong: rgba(255, 255, 255, 0.14);
+
+  /* Typography */
+  --ink-primary: #f4f5f8;
+  --ink-secondary: #9fa5b4;
+  --ink-muted: #6f7688;
+
+  /* Accent & Semantics */
+  --accent: rgb(var(--seed-rgb));
+  --accent-container: rgba(var(--seed-rgb), 0.16);
+  --accent-border: rgba(var(--seed-rgb), 0.36);
+  --on-accent: #0b0d12;
+
+  --ok: #34d399;
+  --ok-container: rgba(52, 211, 153, 0.14);
+  --ok-border: rgba(52, 211, 153, 0.28);
+
+  --warn: #fbbf24;
+  --warn-container: rgba(251, 191, 36, 0.14);
+
+  --danger: #f87171;
+  --danger-container: rgba(248, 113, 113, 0.14);
+
+  /* Geometry & Motion */
+  --r-card: 18px;
+  --r-inner: 12px;
+  --r-pill: 9999px;
+  --t-fast: 140ms cubic-bezier(0.2, 0, 0, 1);
+
+  --font-sans: "Segoe UI Variable", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, monospace;
+}
+
+[data-theme="amoled"] {
+  --surface-canvas: #000000;
+  --surface-rail: #050507;
+  --surface-card: #0c0d11;
+  --surface-card-raised: #14161c;
+  --surface-control: #1b1e27;
+}
+
+[data-theme="light"] {
+  --surface-canvas: #f5f6fa;
+  --surface-rail: #eef0f6;
+  --surface-card: #ffffff;
+  --surface-card-raised: #f7f8fc;
+  --surface-control: #eaedf5;
+  --outline-subtle: rgba(15, 23, 42, 0.08);
+  --outline-strong: rgba(15, 23, 42, 0.16);
+  --ink-primary: #11131a;
+  --ink-secondary: #4e5566;
+  --ink-muted: #757d90;
+  --on-accent: #ffffff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: var(--surface-canvas);
+  color: var(--ink-primary);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input,
+textarea,
+pre,
+code {
+  user-select: text;
+}
+
+.bd-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Card Primitive */
+.bd-card {
+  background: var(--surface-card);
+  border: 1px solid var(--outline-subtle);
+  border-radius: var(--r-card);
+  padding: 20px;
+  transition: border-color var(--t-fast);
+}
+
+.bd-card:hover {
+  border-color: var(--outline-strong);
+}
+
+/* Refined Hero Banner (Calm tonal wash, zero oversaturated slab) */
+.bd-hero {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--surface-card) 86%, var(--accent) 14%),
+    var(--surface-card)
+  );
+  border: 1px solid var(--accent-border);
+  border-radius: 20px;
+  padding: 22px 24px;
+}
+
+/* Crisp Status Pill (0% idle animation) */
+.bd-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--ok-container);
+  color: var(--ok);
+  border: 1px solid var(--ok-border);
+}
+
+.bd-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* Material 3 Switch (Replaces raw browser checkboxes + fixes OFF contrast) */
+.bd-switch {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--outline-strong);
+  background: var(--surface-control);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--t-fast), border-color var(--t-fast);
+}
+
+.bd-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ink-secondary);
+  transition: transform var(--t-fast), background var(--t-fast);
+}
+
+.bd-switch[aria-checked="true"] {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.bd-switch[aria-checked="true"]::after {
+  transform: translateX(20px);
+  background: var(--on-accent);
+}
+
+/* Material 3 Segmented Control */
+.bd-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--r-pill);
+  background: var(--surface-control);
+  border: 1px solid var(--outline-subtle);
+}
+
+.bd-seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+
+.bd-seg-btn:hover {
+  color: var(--ink-primary);
+}
+
+.bd-seg-btn[aria-pressed="true"] {
+  background: var(--accent-container);
+  color: var(--ink-primary);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+
+/* Tactile Keycap Badges */
+.bd-keycaps {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.bd-kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 4px 7px;
+  border-radius: 6px;
+  color: var(--ink-primary);
+  background: var(--surface-control);
+  border: 1px solid var(--outline-strong);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
+}
+
+/* Sleek Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 99px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.18);
+}
+[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.3);
+}

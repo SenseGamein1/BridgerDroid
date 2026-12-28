@@ -45,7 +45,8 @@ import { CallsSmsView } from "./components/CallsSmsView";
 import { MirrorPeripheralsView } from "./components/MirrorPeripheralsView";
 import { DockAudioView, FilesShareDropView, GalleryView } from "./components/SecondaryViews";
 import { SetupWizard } from "./components/SetupWizard";
-import { friendlyDeviceName, M3Select, M3Switch, M3ToggleChip } from "./components/M3Controls";
+import { friendlyDeviceName, M3Select, M3ToggleChip } from "./components/M3Controls";
+import { M3Switch, SettingToggleRow, SidebarDevicePill } from "./components/BridgerPrimitives";
 import { t } from "./i18n";
 import { detectClipChips } from "./utils/smartClip";
 import type {
@@ -474,17 +475,14 @@ export default function App() {
         </button>
 
         {/* Bottom-left Device Pill — displays connected Android phone & acts as Multi-Device switcher */}
-        <div className="m3-rail-foot" style={{ cursor: "pointer" }} onClick={() => setTab("home")}>
-          <strong>
-            {connected
-              ? friendlyDeviceName(dash?.connection.peer_name, dash?.settings.device_friendly_names, dash?.connection.peer_device_id)
-              : "No Phone Linked"}
-          </strong>
-          <span className="m3-num">
-            {connected
-              ? `${tel ? `${tel.battery_pct}% · ` : ""}${isUsb ? "USB" : "LAN"}${rtt != null ? ` ${rtt}ms` : ""}`
-              : "Open Home to pair"}
-          </span>
+        <div className="m3-rail-foot" style={{ padding: 0, background: "transparent", border: "none" }}>
+          <SidebarDevicePill
+            deviceName={friendlyDeviceName(dash?.connection.peer_name, dash?.settings.device_friendly_names, dash?.connection.peer_device_id)}
+            batteryPct={tel ? tel.battery_pct : null}
+            transport={connected ? (isUsb ? "USB" : "LAN") : "OFFLINE"}
+            rttMs={rtt ?? null}
+            onClick={() => setTab("home")}
+          />
           {(dash?.trusted_peers.length ?? 0) > 1 && (
             <div style={{ marginTop: 6 }} onClick={(e) => e.stopPropagation()}>
               <M3Select
@@ -1403,18 +1401,13 @@ export default function App() {
                   </div>
 
                   <div className="m3-card">
-                    <div className="m3-card-head" style={{ flexWrap: "nowrap", alignItems: "center", gap: 12 }}>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <h2 className="m3-title"><Globe size={17} /> Tailscale / WireGuard Remote</h2>
-                        <span className="m3-muted" style={{ fontSize: 12 }}>
-                          Optional pinned IP so drops &amp; pings work away from home Wi-Fi.
-                        </span>
-                      </div>
-                      <M3Switch
-                        checked={dash.settings.remote_mode_enabled}
-                        onChange={(v) => saveSettings({ remote_mode_enabled: v })}
-                      />
-                    </div>
+                    <SettingToggleRow
+                      icon={<Globe size={17} />}
+                      title="Tailscale / WireGuard Remote"
+                      subtitle="Optional pinned IP so drops & pings work away from home Wi-Fi."
+                      checked={dash.settings.remote_mode_enabled}
+                      onChange={(v) => saveSettings({ remote_mode_enabled: v })}
+                    />
                     {dash.settings.remote_mode_enabled && (
                       <div className="m3-fields-row">
                         <div className="m3-field">
@@ -1772,9 +1765,10 @@ export default function App() {
                 return (
                   <div className="m3-row" key={key} style={{ padding: "8px 12px", borderRadius: 12, background: "var(--md-surface-high)" }}>
                     <span style={{ fontWeight: 500, fontSize: 13 }}>{label}</span>
-                    <button
-                      className={`m3-switch ${enabled ? "on" : ""}`}
-                      onClick={() =>
+                    <M3Switch
+                      checked={enabled}
+                      label={label}
+                      onChange={() =>
                         saveSettings({ modules: { ...dash.settings.modules, [key]: !enabled } })
                       }
                     />

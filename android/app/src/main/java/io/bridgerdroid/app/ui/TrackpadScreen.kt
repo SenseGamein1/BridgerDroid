@@ -69,6 +69,8 @@ import io.bridgerdroid.app.proto.InputEvent
 import io.bridgerdroid.app.proto.InputKind
 import io.bridgerdroid.app.proto.PowerAction
 import io.bridgerdroid.app.service.BridgeForegroundService
+import io.bridgerdroid.app.ui.components.BridgerSlider
+import io.bridgerdroid.app.ui.components.bridgerScrollPadding
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -136,7 +138,7 @@ fun TrackpadScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        contentPadding = bridgerScrollPadding(horizontal = 16, top = 12, extraBottom = 96),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "control_switcher") {
@@ -345,12 +347,11 @@ fun TrackpadScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Speed", style = MaterialTheme.typography.labelLarge)
-                Slider(
+                BridgerSlider(
                     modifier = Modifier.weight(1f),
                     value = sensitivity,
                     onValueChange = { sensitivity = it },
-                    valueRange = 0.6f..3.6f,
-                    track = { st -> SliderDefaults.Track(sliderState = st, drawStopIndicator = {}, thumbTrackGapSize = 4.dp) }
+                    valueRange = 0.6f..3.6f
                 )
                 Text("${"%.1f".format(sensitivity)}x", style = MaterialTheme.typography.labelSmall)
             }
@@ -571,12 +572,11 @@ fun TrackpadScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Gain", style = MaterialTheme.typography.labelLarge)
-                        Slider(
-                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        BridgerSlider(
+                            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                             value = micState.gain,
                             onValueChange = { service?.micModule?.setGain(it) },
-                            valueRange = 0.5f..3.0f,
-                            track = { st -> SliderDefaults.Track(sliderState = st, drawStopIndicator = {}, thumbTrackGapSize = 4.dp) }
+                            valueRange = 0.5f..3.0f
                         )
                         Text("${"%.1f".format(micState.gain)}x", style = MaterialTheme.typography.labelSmall)
                     }
@@ -642,12 +642,11 @@ fun TrackpadScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Zoom", style = MaterialTheme.typography.labelLarge)
-                        Slider(
-                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        BridgerSlider(
+                            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                             value = camZoom,
                             onValueChange = { service?.cameraStreamModule?.setZoom(it) },
-                            valueRange = 1.0f..5.0f,
-                            track = { st -> SliderDefaults.Track(sliderState = st, drawStopIndicator = {}, thumbTrackGapSize = 4.dp) }
+                            valueRange = 1.0f..5.0f
                         )
                         Text("${"%.1f".format(camZoom)}×", style = MaterialTheme.typography.labelSmall)
                     }

@@ -137,7 +137,11 @@ import io.bridgerdroid.app.modules.MixerStateUi
 import io.bridgerdroid.app.modules.PcMediaInfo
 import io.bridgerdroid.app.proto.MediaAction
 import io.bridgerdroid.app.proto.PowerAction
+import androidx.compose.material.icons.rounded.Album
 import io.bridgerdroid.app.service.BridgeForegroundService
+import io.bridgerdroid.app.ui.components.BridgerSlider
+import io.bridgerdroid.app.ui.components.SmoothSparkline
+import io.bridgerdroid.app.ui.components.dockIconForAction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -150,60 +154,19 @@ object DeskStandState {
 }
 
 private fun tileIcon(tile: DockTileUi): ImageVector = when (tile.id) {
-    "snip" -> Icons.Default.Crop
-    "lock" -> Icons.Default.Lock
-    "mon_off" -> Icons.Default.DesktopAccessDisabled
-    "taskmgr" -> Icons.Default.Speed
-    "emoji" -> Icons.Default.EmojiEmotions
-    "clip" -> Icons.Default.ContentPaste
-    "prev" -> Icons.Default.SkipPrevious
-    "play" -> Icons.Default.PlayArrow
-    "next" -> Icons.Default.SkipNext
-    "mute" -> Icons.AutoMirrored.Filled.VolumeOff
-    "vol_dn" -> Icons.AutoMirrored.Filled.VolumeDown
-    "vol_up" -> Icons.AutoMirrored.Filled.VolumeUp
-    "new_tab" -> Icons.Default.AddBox
-    "close_tab" -> Icons.Default.Close
-    "reopen" -> Icons.Default.Replay
-    "snap_l" -> Icons.Default.AlignHorizontalLeft
-    "snap_r" -> Icons.Default.AlignHorizontalRight
-    "desk_r" -> Icons.Default.Layers
-    "mic_mute" -> Icons.Default.MicOff
-    "cam_tog" -> Icons.Default.Videocam
-    "hand" -> Icons.Default.PanTool
-    "term" -> Icons.Default.Terminal
-    "comment" -> Icons.Default.Code
-    "format" -> Icons.Default.AutoFixHigh
     "undo" -> Icons.AutoMirrored.Filled.Undo
     "redo" -> Icons.AutoMirrored.Filled.Redo
     "save" -> Icons.Default.Save
     "prev_s" -> Icons.Default.ChevronLeft
     "next_s" -> Icons.Default.ChevronRight
     "blank" -> Icons.Default.VisibilityOff
-    else -> when {
-        tile.label.contains("Lock", true) -> Icons.Default.Lock
-        tile.label.contains("Monitor", true) || tile.label.contains("Display", true) -> Icons.Default.DesktopAccessDisabled
-        tile.label.contains("Sleep", true) -> Icons.Default.NightlightRound
-        tile.label.contains("Snip", true) || tile.label.contains("Shot", true) -> Icons.Default.Crop
-        tile.label.contains("Task", true) -> Icons.Default.Speed
-        tile.label.contains("Emoji", true) -> Icons.Default.EmojiEmotions
-        tile.label.contains("Clip", true) -> Icons.Default.ContentPaste
-        tile.label.contains("Mic", true) -> Icons.Default.MicOff
-        tile.label.contains("Mute", true) -> Icons.AutoMirrored.Filled.VolumeOff
-        tile.label.contains("Vol +", true) -> Icons.AutoMirrored.Filled.VolumeUp
-        tile.label.contains("Vol -", true) -> Icons.AutoMirrored.Filled.VolumeDown
-        tile.label.contains("New Tab", true) -> Icons.Default.AddBox
-        tile.label.contains("Close Tab", true) -> Icons.Default.Close
-        tile.label.contains("Reopen", true) -> Icons.Default.Replay
-        tile.label.contains("Left", true) -> Icons.Default.AlignHorizontalLeft
-        tile.label.contains("Right", true) -> Icons.Default.AlignHorizontalRight
-        tile.label.contains("Desk", true) -> Icons.Default.Layers
-        tile.label.contains("Cam", true) -> Icons.Default.Videocam
-        tile.label.contains("Hand", true) -> Icons.Default.PanTool
-        tile.actionKind == "termux" || tile.label.contains("Term", true) -> Icons.Default.Terminal
-        tile.actionKind == "media" -> Icons.Default.PlayArrow
-        else -> Icons.Default.Bolt
-    }
+    "hand" -> Icons.Default.PanTool
+    "comment" -> Icons.Default.Code
+    "format" -> Icons.Default.AutoFixHigh
+    "mute" -> Icons.AutoMirrored.Filled.VolumeOff
+    "vol_dn" -> Icons.AutoMirrored.Filled.VolumeDown
+    "vol_up" -> Icons.AutoMirrored.Filled.VolumeUp
+    else -> dockIconForAction(tile.id, tile.label)
 }
 
 private fun friendlyTileSub(tile: DockTileUi): String = when (tile.payload.replace("power:", "").trim()) {
@@ -831,7 +794,7 @@ private fun DeskStandDisplay(
                                                 color = Color(0xFFCBD5E1),
                                                 style = MaterialTheme.typography.labelLarge.merge(TextStyle(fontFeatureSettings = "tnum"))
                                             )
-                                            Sparkline(cpuHist, Color(0xFF60A5FA), Modifier.fillMaxWidth().height(34.dp))
+                                            SmoothSparkline(cpuHist, Color(0xFF60A5FA), Modifier.fillMaxWidth().height(34.dp))
                                         }
                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(
@@ -839,7 +802,7 @@ private fun DeskStandDisplay(
                                                 color = Color(0xFFCBD5E1),
                                                 style = MaterialTheme.typography.labelLarge.merge(TextStyle(fontFeatureSettings = "tnum"))
                                             )
-                                            Sparkline(ramHist, Color(0xFF34D399), Modifier.fillMaxWidth().height(34.dp))
+                                            SmoothSparkline(ramHist, Color(0xFF34D399), Modifier.fillMaxWidth().height(34.dp))
                                         }
                                     }
                                 }
@@ -858,20 +821,45 @@ private fun DeskStandDisplay(
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         if (mediaActive) {
-                                            Text("Now Playing", color = Color(0xFF60A5FA), style = MaterialTheme.typography.labelMedium)
-                                            Text(
-                                                pcMedia.title,
-                                                color = Color.White,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
-                                            Text(
-                                                pcMedia.artist.ifBlank { "Windows Media" },
-                                                color = Color(0xFF94A3B8),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+                                                    modifier = Modifier.size(48.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            Icons.Rounded.Album,
+                                                            contentDescription = null,
+                                                            tint = Color(0xFF60A5FA),
+                                                            modifier = Modifier.size(26.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        pcMedia.sourceApp.ifBlank { "Now Playing" },
+                                                        color = Color(0xFF60A5FA),
+                                                        style = MaterialTheme.typography.labelMedium
+                                                    )
+                                                    Text(
+                                                        pcMedia.title,
+                                                        color = Color.White,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        style = MaterialTheme.typography.titleMedium
+                                                    )
+                                                    Text(
+                                                        pcMedia.artist.ifBlank { "Windows Media" },
+                                                        color = Color(0xFF94A3B8),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
                                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                                                 IconButton(onClick = { onMediaCmd(MediaAction.MEDIA_PREV) }) {
                                                     Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = Color.White)
@@ -930,12 +918,11 @@ private fun DeskStandDisplay(
                                                 )
                                             }
                                             var vol by remember(mixer.masterVolume) { mutableStateOf(mixer.masterVolume) }
-                                            Slider(
+                                            BridgerSlider(
                                                 modifier = Modifier.weight(1f),
                                                 value = vol,
                                                 onValueChange = { vol = it },
-                                                onValueChangeFinished = { onVolume("__master__", vol, null) },
-                                                track = { st -> SliderDefaults.Track(sliderState = st, drawStopIndicator = {}, thumbTrackGapSize = 4.dp) }
+                                                onValueChangeFinished = { onVolume("__master__", vol, null) }
                                             )
                                             Text(
                                                 "${(vol * 100).toInt()}%",
@@ -996,11 +983,10 @@ private fun DeskStandDisplay(
                                     ) {
                                         Text(name.take(10), color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelLarge)
                                         Box(modifier = Modifier.weight(1f).width(56.dp), contentAlignment = Alignment.Center) {
-                                            Slider(
+                                            BridgerSlider(
                                                 value = localV,
                                                 onValueChange = { localV = it },
                                                 onValueChangeFinished = { onVolume(id, localV, null) },
-                                                track = { st -> SliderDefaults.Track(sliderState = st, drawStopIndicator = {}, thumbTrackGapSize = 4.dp) },
                                                 modifier = Modifier
                                                     .width(150.dp)
                                                     .graphicsLayer {
@@ -1149,12 +1135,11 @@ private fun MixerSliderRow(
                 )
             }
         }
-        Slider(
+        BridgerSlider(
             value = localVol,
             onValueChange = { localVol = it },
             onValueChangeFinished = { onVolumeChange(localVol) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            track = { st -> SliderDefaults.Track(sliderState = st, drawStopIndicator = {}, thumbTrackGapSize = 4.dp) }
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }

@@ -207,110 +207,127 @@ export function renderHomePage(
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>BridgerDroid — Native Windows 11 ↔ Android Continuity</title>
-  <meta name="description" content="Zero-bloat, 100% local-first open-source successor to Microsoft Phone Link. 29.9 MB idle RAM, sub-5 ms USB &amp; LAN, zero-button clipboard, native Gallery, AMOLED Desk Stand, Virtual Cam &amp; Mic." />
+  <meta name="description" content="Zero-bloat, 100% local-first open-source successor to Microsoft Phone Link. 30.1 MB idle RAM, sub-5 ms USB &amp; LAN, zero-button clipboard, native Gallery, AMOLED Desk Stand, Virtual Cam &amp; Mic." />
   <meta name="theme-color" content="#09090B" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/svg+xml" href="${FAVICON_DATA_URI}" />
   <meta property="og:title" content="BridgerDroid — Your Android phone, native to Windows 11." />
-  <meta property="og:description" content="Open-source ~27–30 MB RAM replacement for Microsoft Phone Link. Local TLS 1.3 over USB &amp; Ethernet, zero-button clipboard, AMOLED Desk Stand, and Web ShareDrop." />
+  <meta property="og:description" content="Open-source ~30 MB RAM replacement for Microsoft Phone Link. Local TLS 1.3 over USB &amp; Ethernet, zero-button clipboard, AMOLED Desk Stand, and Web ShareDrop." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="${safeOrigin}" />
   <meta property="og:image" content="https://raw.githubusercontent.com/${safeRepo}/main/docs/screenshots/desktop-dock.png" />
   <style${nonceAttr}>
-    :root{--bg:#09090B;--bg-elev:#111114;--bg-subtle:#18181B;--bg-hover:#202024;--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.16);--text:#FAFAFA;--text-2:#A1A1AA;--text-3:#71717A;--cta-bg:#FAFAFA;--cta-fg:#09090B;--cta-hover:#E4E4E7;--accent:#818CF8;--accent-soft:rgba(129,140,248,.12);--green:#34D399;--green-soft:rgba(52,211,153,.12);--danger:#F87171;--grid-line:rgba(255,255,255,.035);--mono:"JetBrains Mono","Cascadia Code",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:"Inter","Segoe UI Variable",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-    [data-theme="light"]{--bg:#FFFFFF;--bg-elev:#FAFAFA;--bg-subtle:#F4F4F5;--bg-hover:#E4E4E7;--border:rgba(9,9,11,.09);--border-strong:rgba(9,9,11,.18);--text:#09090B;--text-2:#52525B;--text-3:#71717A;--cta-bg:#09090B;--cta-fg:#FAFAFA;--cta-hover:#27272A;--accent:#4F46E5;--accent-soft:rgba(79,70,229,.09);--green:#059669;--green-soft:rgba(5,150,105,.1);--danger:#DC2626;--grid-line:rgba(9,9,11,.04)}
+    :root{--bg:#09090B;--bg-elev:#111114;--bg-subtle:#18181B;--bg-hover:#222227;--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.16);--text:#FAFAFA;--text-2:#A1A1AA;--text-3:#71717A;--cta-bg:#FAFAFA;--cta-fg:#09090B;--cta-hover:#E4E4E7;--accent:#818CF8;--accent-soft:rgba(129,140,248,.13);--green:#34D399;--green-soft:rgba(52,211,153,.13);--grid-line:rgba(255,255,255,.035);--mono:"JetBrains Mono","Cascadia Code",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:"Inter","Segoe UI Variable",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+    [data-theme="light"]{--bg:#FFFFFF;--bg-elev:#FAFAFA;--bg-subtle:#F4F4F5;--bg-hover:#E4E4E7;--border:rgba(9,9,11,.09);--border-strong:rgba(9,9,11,.18);--text:#09090B;--text-2:#52525B;--text-3:#71717A;--cta-bg:#09090B;--cta-fg:#FAFAFA;--cta-hover:#27272A;--accent:#4F46E5;--accent-soft:rgba(79,70,229,.1);--green:#059669;--green-soft:rgba(5,150,105,.11);--grid-line:rgba(9,9,11,.04)}
     *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-    html{scroll-behavior:smooth;max-width:100%;overflow-x:hidden}
-    body{font-family:var(--sans);background:var(--bg);color:var(--text);line-height:1.55;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:hidden;max-width:100%}
-    .bg-grid{position:absolute;inset:0 0 auto 0;height:540px;pointer-events:none;z-index:0;background-image:linear-gradient(to right,var(--grid-line) 1px,transparent 1px),linear-gradient(to bottom,var(--grid-line) 1px,transparent 1px);background-size:48px 48px;-webkit-mask-image:radial-gradient(ellipse 75% 75% at 50% 0%,#000 10%,transparent 80%);mask-image:radial-gradient(ellipse 75% 75% at 50% 0%,#000 10%,transparent 80%)}
-    .container{width:100%;max-width:1100px;margin:0 auto;padding:0 24px;position:relative;z-index:1}
+    html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+    body{font-family:var(--sans);background:var(--bg);color:var(--text);line-height:1.55;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:hidden}
+    a,button{-webkit-tap-highlight-color:transparent}
+    .bg-grid{position:absolute;inset:0 0 auto 0;height:480px;pointer-events:none;z-index:0;background-image:linear-gradient(to right,var(--grid-line) 1px,transparent 1px),linear-gradient(to bottom,var(--grid-line) 1px,transparent 1px);background-size:44px 44px;-webkit-mask-image:radial-gradient(ellipse 80% 75% at 50% 0%,#000 10%,transparent 80%);mask-image:radial-gradient(ellipse 80% 75% at 50% 0%,#000 10%,transparent 80%)}
+    .container{width:100%;max-width:1080px;margin:0 auto;padding:0 24px;position:relative;z-index:1}
     .topbar{position:sticky;top:0;z-index:50;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--border)}
-    .topbar-inner{max-width:1100px;margin:0 auto;padding:0 24px;height:60px;display:flex;align-items:center;justify-content:space-between;gap:16px}
-    .brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:var(--text);font-weight:700;font-size:.96rem;letter-spacing:-.02em}
-    .brand-ver{font-family:var(--mono);font-size:.72rem;font-weight:500;color:var(--text-3);padding:2px 7px;border-radius:6px;border:1px solid var(--border);background:var(--bg-elev)}
+    .topbar-inner{max-width:1080px;margin:0 auto;padding:0 24px;height:58px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .brand{display:inline-flex;align-items:center;gap:9px;text-decoration:none;color:var(--text);font-weight:700;font-size:.96rem;letter-spacing:-.02em;min-width:0}
+    .brand-ver{font-family:var(--mono);font-size:.7rem;font-weight:500;color:var(--text-3);padding:2px 7px;border-radius:6px;border:1px solid var(--border);background:var(--bg-elev)}
     .nav-center{display:flex;align-items:center;gap:4px}
-    .nav-a{text-decoration:none;color:var(--text-2);font-size:.86rem;font-weight:500;padding:6px 12px;border-radius:8px;transition:color 140ms ease,background 140ms ease}
+    .nav-a{text-decoration:none;color:var(--text-2);font-size:.85rem;font-weight:500;padding:6px 12px;border-radius:8px;transition:color 140ms ease,background 140ms ease}
     .nav-a:hover{color:var(--text);background:var(--bg-subtle)}
     .nav-actions{display:flex;align-items:center;gap:8px}
-    .icon-btn{width:34px;height:34px;border-radius:8px;border:1px solid var(--border);background:transparent;color:var(--text-2);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:color 140ms ease,background 140ms ease,border-color 140ms ease}
+    .icon-btn{width:36px;height:36px;border-radius:9px;border:1px solid var(--border);background:transparent;color:var(--text-2);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
     .icon-btn:hover{color:var(--text);background:var(--bg-subtle);border-color:var(--border-strong)}
-    .nav-dl{text-decoration:none;font-size:.84rem;font-weight:600;padding:7px 14px;border-radius:8px;background:var(--cta-bg);color:var(--cta-fg);transition:background 140ms ease}
+    .nav-dl{text-decoration:none;font-size:.83rem;font-weight:600;padding:7px 14px;border-radius:9px;background:var(--cta-bg);color:var(--cta-fg);white-space:nowrap}
     .nav-dl:hover{background:var(--cta-hover)}
-    .hero{padding:76px 0 44px;text-align:center}
-    .release-badge{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-size:.8rem;font-weight:500;color:var(--text-2);padding:5px 12px 5px 10px;border-radius:999px;border:1px solid var(--border);background:var(--bg-elev);margin-bottom:24px;transition:border-color 150ms ease,color 150ms ease}
+    .hero{padding:68px 0 36px;text-align:center}
+    .release-badge{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-size:.78rem;font-weight:500;color:var(--text-2);padding:5px 12px 5px 10px;border-radius:999px;border:1px solid var(--border);background:var(--bg-elev);margin-bottom:20px;max-width:100%}
     .release-badge:hover{border-color:var(--border-strong);color:var(--text)}
-    .live-dot{width:7px;height:7px;border-radius:50%;background:var(--green)}
-    .hero h1{font-size:clamp(2.4rem,5.6vw,4.1rem);font-weight:800;letter-spacing:-.045em;line-height:1.05;max-width:17ch;margin:0 auto 20px}
-    .hero-sub{font-size:clamp(1rem,1.5vw,1.15rem);color:var(--text-2);max-width:56ch;margin:0 auto 30px;font-weight:400}
-    .hero-ctas{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px}
-    .btn-primary,.btn-secondary{display:inline-flex;align-items:center;gap:9px;text-decoration:none;font-size:.92rem;font-weight:600;padding:12px 22px;border-radius:10px;transition:transform 120ms ease,background 150ms ease,border-color 150ms ease}
+    .live-dot{width:7px;height:7px;border-radius:50%;background:var(--green);flex-shrink:0}
+    .hero h1{font-size:clamp(2.1rem,5.8vw,4rem);font-weight:800;letter-spacing:-.04em;line-height:1.07;max-width:16ch;margin:0 auto 16px}
+    .hero-sub{font-size:clamp(.95rem,1.5vw,1.12rem);color:var(--text-2);max-width:54ch;margin:0 auto 26px}
+    .hero-ctas{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px}
+    .btn-primary,.btn-secondary{display:inline-flex;align-items:center;justify-content:center;gap:9px;text-decoration:none;font-size:.92rem;font-weight:600;min-height:46px;padding:11px 22px;border-radius:11px;transition:transform 120ms ease,background 150ms ease,border-color 150ms ease}
     .btn-primary{background:var(--cta-bg);color:var(--cta-fg);border:1px solid transparent}
     .btn-primary:hover{background:var(--cta-hover);transform:translateY(-1px)}
     .btn-secondary{background:var(--bg-elev);color:var(--text);border:1px solid var(--border-strong)}
     .btn-secondary:hover{background:var(--bg-subtle);transform:translateY(-1px)}
-    .hero-meta{display:flex;justify-content:center;flex-wrap:wrap;gap:8px 18px;font-size:.8rem;color:var(--text-3)}
-    .hero-meta a{color:var(--text-2);text-decoration:none;border-bottom:1px solid transparent;transition:color 140ms ease,border-color 140ms ease}
-    .hero-meta a:hover{color:var(--text);border-color:var(--border-strong)}
-    .showcase-wrap{margin:24px 0 56px}
-    .showcase-tabs{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;margin-bottom:16px}
-    .tab-btn{font-family:var(--sans);font-size:.82rem;font-weight:500;color:var(--text-2);background:transparent;border:1px solid transparent;padding:7px 14px;border-radius:8px;cursor:pointer;transition:all 140ms ease}
+    .hero-meta{display:flex;justify-content:center;flex-wrap:wrap;gap:6px 14px;font-size:.78rem;color:var(--text-3)}
+    .hero-meta a{color:var(--text-2);text-decoration:none}.hero-meta a:hover{color:var(--text);text-decoration:underline}
+    .showcase-wrap{margin:20px 0 48px}
+    .showcase-tabs{display:flex;justify-content:center;gap:6px;margin-bottom:14px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:2px}
+    .showcase-tabs::-webkit-scrollbar{display:none}
+    .tab-btn{font-family:var(--sans);font-size:.82rem;font-weight:500;color:var(--text-2);background:transparent;border:1px solid transparent;padding:8px 14px;border-radius:9px;cursor:pointer;white-space:nowrap;flex-shrink:0;transition:all 140ms ease}
     .tab-btn:hover{color:var(--text);background:var(--bg-subtle)}
     .tab-btn.active{color:var(--text);background:var(--bg-elev);border-color:var(--border-strong)}
-    .window-frame{background:var(--bg-elev);border:1px solid var(--border-strong);border-radius:16px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.45)}
-    [data-theme="light"] .window-frame{box-shadow:0 20px 50px rgba(9,9,11,.08)}
-    .window-bar{height:38px;padding:0 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;font-family:var(--mono);font-size:.74rem;color:var(--text-3);background:var(--bg-subtle)}
-    #shotLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;text-align:center}
-    .win-dots{display:flex;gap:6px;flex-shrink:0}.win-dots span{width:9px;height:9px;border-radius:50%;background:var(--border-strong)}
-    .window-stage{background:#0B0B0D;display:flex;align-items:center;justify-content:center;min-height:380px;max-height:580px;overflow:hidden;padding:14px}
-    .window-stage img{max-width:100%;max-height:548px;width:auto;height:auto;border-radius:10px;display:block;object-fit:contain}
-    .metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--border);border-bottom:1px solid var(--border);margin-bottom:72px}
-    .metric{padding:26px 20px;border-right:1px solid var(--border)}.metric:last-child{border-right:none}
-    .metric-val{font-family:var(--mono);font-size:1.65rem;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums;margin-bottom:4px}
-    .metric-label{font-size:.84rem;font-weight:600;color:var(--text)}.metric-sub{font-size:.78rem;color:var(--text-3);margin-top:2px}
-    .section-eyebrow{font-family:var(--mono);font-size:.75rem;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--accent);margin-bottom:8px}
-    .section-title{font-size:clamp(1.55rem,3vw,2.15rem);font-weight:750;letter-spacing:-.03em;line-height:1.15;margin-bottom:10px}
-    .section-desc{font-size:.96rem;color:var(--text-2);max-width:58ch;margin-bottom:28px}
-    .bento{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px;margin-bottom:80px}
-    .b-card{background:var(--bg-elev);border:1px solid var(--border);border-radius:16px;padding:26px;display:flex;flex-direction:column;justify-content:space-between;gap:20px;transition:border-color 150ms ease}
+    .window-frame{background:var(--bg-elev);border:1px solid var(--border-strong);border-radius:16px;overflow:hidden;box-shadow:0 22px 60px rgba(0,0,0,.42)}
+    [data-theme="light"] .window-frame{box-shadow:0 18px 44px rgba(9,9,11,.08)}
+    .window-bar{height:36px;padding:0 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;font-family:var(--mono);font-size:.72rem;color:var(--text-3);background:var(--bg-subtle)}
+    #shotLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .win-dots{display:flex;gap:6px;flex-shrink:0}.win-dots span{width:8px;height:8px;border-radius:50%;background:var(--border-strong)}
+    .window-stage{background:#0B0B0D;display:flex;align-items:center;justify-content:center;padding:12px}
+    .window-stage img{max-width:100%;max-height:540px;width:auto;height:auto;border-radius:10px;display:block;object-fit:contain}
+    .metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--border);border-bottom:1px solid var(--border);margin-bottom:64px}
+    .metric{padding:22px 18px;border-right:1px solid var(--border)}.metric:last-child{border-right:none}
+    .metric-val{font-family:var(--mono);font-size:clamp(1.3rem,2.5vw,1.65rem);font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums;margin-bottom:3px}
+    .metric-label{font-size:.83rem;font-weight:600;color:var(--text)}.metric-sub{font-size:.76rem;color:var(--text-3);margin-top:2px}
+    .section-eyebrow{font-family:var(--mono);font-size:.74rem;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--accent);margin-bottom:6px}
+    .section-title{font-size:clamp(1.45rem,3.2vw,2.1rem);font-weight:750;letter-spacing:-.03em;line-height:1.15;margin-bottom:8px}
+    .section-desc{font-size:.94rem;color:var(--text-2);max-width:58ch;margin-bottom:24px}
+    .bento{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px;margin-bottom:68px}
+    .b-card{background:var(--bg-elev);border:1px solid var(--border);border-radius:16px;padding:24px;display:flex;flex-direction:column;justify-content:space-between;gap:18px}
     .b-card:hover{border-color:var(--border-strong)}
     .span-7{grid-column:span 7}.span-5{grid-column:span 5}.span-6{grid-column:span 6}
-    .b-head h3{font-size:1.08rem;font-weight:700;letter-spacing:-.02em;margin-bottom:6px}
-    .b-head p{font-size:.88rem;color:var(--text-2)}
-    .ram-bars{display:flex;flex-direction:column;gap:14px}.ram-row{display:flex;flex-direction:column;gap:6px}
-    .ram-meta{display:flex;justify-content:space-between;font-size:.8rem;font-family:var(--mono)}
+    .b-head h3{font-size:1.04rem;font-weight:700;letter-spacing:-.02em;margin-bottom:6px}
+    .b-head p{font-size:.87rem;color:var(--text-2)}
+    .ram-bars{display:flex;flex-direction:column;gap:12px}.ram-row{display:flex;flex-direction:column;gap:6px}
+    .ram-meta{display:flex;justify-content:space-between;font-size:.78rem;font-family:var(--mono);gap:8px}
     .ram-track{height:10px;border-radius:999px;background:var(--bg-subtle);overflow:hidden;border:1px solid var(--border)}
-    .ram-fill{height:100%;border-radius:999px}.ram-fill.bd{width:9%;background:var(--green)}.ram-fill.pl{width:94%;background:var(--text-3);opacity:.45}
-    .stealth-box{background:var(--bg-subtle);border:1px solid var(--border);border-radius:12px;padding:14px}
-    .stealth-bar{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;font-size:.78rem;font-family:var(--mono);color:var(--text-2)}
-    .switch-btn{font-family:var(--mono);font-size:.74rem;font-weight:600;padding:4px 10px;border-radius:999px;border:1px solid var(--border-strong);background:var(--bg-elev);color:var(--text);cursor:pointer;transition:all 140ms ease}
+    .ram-fill{height:100%;border-radius:999px}.ram-fill.bd{width:10%;background:var(--green)}.ram-fill.pl{width:94%;background:var(--text-3);opacity:.45}
+    .stealth-box{background:var(--bg-subtle);border:1px solid var(--border);border-radius:12px;padding:13px}
+    .stealth-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;font-size:.76rem;font-family:var(--mono);color:var(--text-2)}
+    .switch-btn{font-family:var(--mono);font-size:.74rem;font-weight:600;padding:5px 11px;border-radius:999px;border:1px solid var(--border-strong);background:var(--bg-elev);color:var(--text);cursor:pointer}
     .switch-btn.on{background:var(--green-soft);color:var(--green);border-color:rgba(52,211,153,.35)}
-    .mock-toast{display:flex;align-items:center;gap:12px;background:var(--bg);border:1px solid var(--border-strong);border-radius:10px;padding:11px 13px}
-    .toast-ico{width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:.8rem;font-weight:700;background:var(--green-soft);color:var(--green)}
+    .mock-toast{display:flex;align-items:center;gap:11px;background:var(--bg);border:1px solid var(--border-strong);border-radius:10px;padding:10px 12px}
+    .toast-ico{width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:.78rem;font-weight:700;background:var(--green-soft);color:var(--green)}
     .toast-ico.hidden-ico{background:var(--bg-subtle);color:var(--text-3)}
     .toast-title{font-size:.84rem;font-weight:600;color:var(--text)}.toast-body{font-size:.78rem;color:var(--text-2)}
-    .kbd-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:14px;border-radius:12px;background:var(--bg-subtle);border:1px solid var(--border)}
-    kbd{font-family:var(--mono);font-size:.78rem;font-weight:600;padding:5px 10px;border-radius:7px;background:var(--bg);border:1px solid var(--border-strong);box-shadow:0 2px 0 var(--border);color:var(--text)}
-    .kbd-desc{margin-left:auto;font-family:var(--mono);font-size:.75rem;color:var(--green)}
-    .mixer-mini{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:14px;border-radius:12px;background:var(--bg-subtle);border:1px solid var(--border)}
-    .ch{display:flex;flex-direction:column;align-items:center;gap:8px}
-    .fader{width:100%;max-width:34px;height:58px;border-radius:8px;background:var(--bg);border:1px solid var(--border);position:relative;overflow:hidden;display:flex;align-items:flex-end}
-    .fader-lvl{width:100%;background:var(--accent);opacity:.85}.ch span{font-family:var(--mono);font-size:.7rem;color:var(--text-2)}
-    .spec-tags{display:flex;flex-wrap:wrap;gap:7px}
-    .spec-tag{font-family:var(--mono);font-size:.74rem;color:var(--text-2);padding:4px 10px;border-radius:6px;background:var(--bg-subtle);border:1px solid var(--border)}
-    .table-wrap{border:1px solid var(--border);border-radius:14px;overflow-x:auto;-webkit-overflow-scrolling:touch;background:var(--bg-elev);margin-bottom:80px}
-    table{width:100%;border-collapse:collapse;font-size:.88rem}
-    th,td{text-align:left;padding:14px 20px;border-bottom:1px solid var(--border)}tr:last-child td{border-bottom:none}
-    th{font-family:var(--mono);font-size:.74rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3);background:var(--bg-subtle)}
-    td.good{color:var(--green);font-weight:600;font-family:var(--mono);font-size:.82rem}td.dim{color:var(--text-3)}
-    .hub-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:72px}
-    .hub-card{background:var(--bg-elev);border:1px solid var(--border);border-radius:16px;padding:28px;display:flex;flex-direction:column;justify-content:space-between;gap:20px}
-    .hub-card h3{font-size:1.15rem;font-weight:700;letter-spacing:-.02em;margin-bottom:6px}.hub-card p{font-size:.9rem;color:var(--text-2)}
-    footer{border-top:1px solid var(--border);padding:28px 0 44px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;font-size:.82rem;color:var(--text-3)}
-    .foot-links{display:flex;gap:18px;flex-wrap:wrap}.foot-links a{color:var(--text-2);text-decoration:none}.foot-links a:hover{color:var(--text)}
+    .kbd-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:13px;border-radius:12px;background:var(--bg-subtle);border:1px solid var(--border)}
+    kbd{font-family:var(--mono);font-size:.76rem;font-weight:600;padding:5px 9px;border-radius:7px;background:var(--bg);border:1px solid var(--border-strong);box-shadow:0 2px 0 var(--border);color:var(--text)}
+    .kbd-desc{margin-left:auto;font-family:var(--mono);font-size:.74rem;color:var(--green)}
+    .mixer-mini{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:13px;border-radius:12px;background:var(--bg-subtle);border:1px solid var(--border)}
+    .ch{display:flex;flex-direction:column;align-items:center;gap:7px}
+    .fader{width:100%;max-width:32px;height:54px;border-radius:8px;background:var(--bg);border:1px solid var(--border);overflow:hidden;display:flex;align-items:flex-end}
+    .fader-lvl{width:100%;background:var(--accent);opacity:.85}.ch span{font-family:var(--mono);font-size:.68rem;color:var(--text-2)}
+    .spec-tags{display:flex;flex-wrap:wrap;gap:6px}
+    .spec-tag{font-family:var(--mono);font-size:.72rem;color:var(--text-2);padding:4px 9px;border-radius:6px;background:var(--bg-subtle);border:1px solid var(--border)}
+    .compare-list{border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--bg-elev);margin-bottom:68px}
+    .cmp-row{display:grid;grid-template-columns:1.4fr 1fr 1fr;border-bottom:1px solid var(--border)}.cmp-row:last-child{border-bottom:none}
+    .cmp-row.cmp-head{background:var(--bg-subtle);font-family:var(--mono);font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3);font-weight:600}
+    .cmp-cell{padding:14px 18px;font-size:.87rem}.cmp-bd{color:var(--green);font-family:var(--mono);font-size:.8rem;font-weight:600}.cmp-pl{color:var(--text-3);font-size:.84rem}
+    .cmp-lbl{display:none;font-family:var(--mono);font-size:.68rem;text-transform:uppercase;color:var(--text-3);margin-bottom:2px}
+    .hub-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:60px}
+    .hub-card{background:var(--bg-elev);border:1px solid var(--border);border-radius:16px;padding:24px;display:flex;flex-direction:column;justify-content:space-between;gap:18px}
+    .hub-card h3{font-size:1.08rem;font-weight:700;letter-spacing:-.02em;margin-bottom:6px}.hub-card p{font-size:.88rem;color:var(--text-2)}
+    footer{border-top:1px solid var(--border);padding:24px 0 36px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;font-size:.8rem;color:var(--text-3)}
+    .foot-links{display:flex;gap:16px;flex-wrap:wrap}.foot-links a{color:var(--text-2);text-decoration:none}.foot-links a:hover{color:var(--text)}
+    .mobile-dock{display:none}
     @media(max-width:860px){.nav-center{display:none}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric:nth-child(2){border-right:none}.metric:nth-child(1),.metric:nth-child(2){border-bottom:1px solid var(--border)}.span-7,.span-5,.span-6{grid-column:span 12}.hub-grid{grid-template-columns:1fr}}
-    @media(max-width:560px){.topbar-inner{padding:0 14px;gap:8px}.brand-ver{display:none}.container{padding:0 16px}.hero{padding:44px 0 28px}.hero h1{font-size:2.05rem;max-width:14ch}.release-badge{max-width:100%;font-size:.74rem;line-height:1.35;padding:6px 11px}.release-badge span{white-space:normal;text-align:left}.hero-ctas .btn-primary,.hero-ctas .btn-secondary{width:100%;justify-content:center}.window-bar>span:last-child{display:none}.window-stage{min-height:220px;padding:8px}.kbd-desc{margin-left:0;width:100%}.metric{padding:18px 14px}.metric-val{font-size:1.35rem}table{min-width:500px}}
+    @media(max-width:680px){
+      body{padding-bottom:calc(74px + env(safe-area-inset-bottom,0px))}
+      .container,.topbar-inner{padding-left:16px;padding-right:16px}
+      .topbar-inner{height:54px}.brand-ver{display:none}
+      .hero{padding:34px 0 24px;text-align:left}.hero h1{margin:0 0 12px;max-width:14ch}.hero-sub{margin:0 0 22px}
+      .hero-ctas{flex-direction:column;align-items:stretch;gap:10px}.btn-primary,.btn-secondary{width:100%}
+      .hero-meta{justify-content:flex-start;gap:6px 10px}
+      .showcase-tabs{justify-content:flex-start;padding-left:2px;padding-right:2px}
+      .window-bar span:last-child{display:none}.window-stage{padding:8px}.window-stage img{max-height:360px;border-radius:8px}
+      .metric{padding:16px 14px}.b-card,.hub-card{padding:18px;border-radius:14px}.kbd-desc{margin-left:0;width:100%}
+      .cmp-row.cmp-head{display:none}.cmp-row{grid-template-columns:1fr 1fr;gap:8px 12px;padding:14px 16px}.cmp-cell{padding:0}.cmp-feat{grid-column:1 / -1;font-weight:600;color:var(--text);font-size:.9rem}.cmp-lbl{display:block}
+      .mobile-dock{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;left:0;right:0;bottom:0;z-index:60;background:color-mix(in srgb,var(--bg-elev) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--border-strong);padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px))}
+      .m-tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;text-decoration:none;color:var(--text-3);font-size:.7rem;font-weight:600;padding:6px 4px;border-radius:10px}
+      .m-tab.active{color:var(--text);background:var(--bg-subtle)}
+      footer{padding-bottom:18px}
+    }
   </style>
 </head>
 <body>
@@ -330,10 +347,10 @@ export function renderHomePage(
         <a class="nav-a" href="https://github.com/${safeRepo}" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
       <div class="nav-actions">
-        <button class="icon-btn" id="themeToggle" type="button" aria-label="Switch color theme" title="Toggle light/dark theme">
+        <button class="icon-btn" id="themeToggle" type="button" aria-label="Switch color theme" title="Toggle theme">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
         </button>
-        <a class="nav-dl" href="${safeExe}" rel="noopener noreferrer">Download</a>
+        <a class="nav-dl" id="topDlBtn" href="${safeExe}" rel="noopener noreferrer">Download</a>
       </div>
     </div>
   </header>
@@ -341,26 +358,26 @@ export function renderHomePage(
     <section class="hero">
       <a class="release-badge" href="https://github.com/${safeRepo}/releases/latest" target="_blank" rel="noopener noreferrer">
         <span class="live-dot"></span>
-        <span>${ver} live · Verified Windows 11 &amp; Android builds</span>
+        <span>${ver} · Windows 11 &amp; Android</span>
         <span aria-hidden="true">→</span>
       </a>
       <h1>Your Android phone, native to Windows 11.</h1>
-      <p class="hero-sub">A ~27–30 MB, 100% local-first open-source replacement for Microsoft Phone Link — built in Rust, Tauri v2, and Kotlin Material 3. No Microsoft account, no cloud relay, no bloat.</p>
-      <div class="hero-ctas">
-        <a class="btn-primary" href="${safeExe}" rel="noopener noreferrer">
+      <p class="hero-sub">A ~30 MB, 100% local-first open-source replacement for Microsoft Phone Link — built in Rust, Tauri v2, and Kotlin Material 3. No Microsoft account, no cloud relay, no bloat.</p>
+      <div class="hero-ctas" id="heroCtas">
+        <a class="btn-primary" id="winCta" href="${safeExe}" rel="noopener noreferrer">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           Download for Windows 11
         </a>
-        <a class="btn-secondary" href="${safeApk}" rel="noopener noreferrer">
+        <a class="btn-secondary" id="apkCta" href="${safeApk}" rel="noopener noreferrer">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-          Android APK (8.0–16)
+          Download Android APK
         </a>
       </div>
       <div class="hero-meta">
         <span>MIT Open Source</span><span>·</span>
-        <a href="https://github.com/${safeRepo}/blob/main/obtainium.json" target="_blank" rel="noopener noreferrer">Obtainium Auto-Update</a><span>·</span>
-        <a href="https://github.com/${safeRepo}/releases/latest" target="_blank" rel="noopener noreferrer">SHA-256 Checksums</a><span>·</span>
-        <a href="https://github.com/${safeRepo}/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+        <a href="https://github.com/${safeRepo}/blob/main/obtainium.json" target="_blank" rel="noopener noreferrer">Obtainium</a><span>·</span>
+        <a href="https://github.com/${safeRepo}/releases/latest" target="_blank" rel="noopener noreferrer">SHA-256</a><span>·</span>
+        <a href="https://github.com/${safeRepo}/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy</a>
       </div>
     </section>
     <section class="showcase-wrap" aria-label="App preview">
@@ -369,13 +386,13 @@ export function renderHomePage(
         <button class="tab-btn" type="button" role="tab" data-shot="deskstand">AMOLED Desk Stand</button>
         <button class="tab-btn" type="button" role="tab" data-shot="calls">Calls &amp; SMS</button>
         <button class="tab-btn" type="button" role="tab" data-shot="mirror">Mirror &amp; Cam</button>
-        <button class="tab-btn" type="button" role="tab" data-shot="settings">Material You Themes</button>
+        <button class="tab-btn" type="button" role="tab" data-shot="settings">Material You</button>
         <button class="tab-btn" type="button" role="tab" data-shot="android">Android App</button>
       </div>
       <div class="window-frame">
         <div class="window-bar">
           <div class="win-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-          <span id="shotLabel">BridgerDroid Desktop · PC Dock &amp; Core Audio Mixer</span>
+          <span id="shotLabel">Desktop · PC Dock &amp; Core Audio Mixer</span>
           <span>Live capture</span>
         </div>
         <div class="window-stage">
@@ -384,36 +401,36 @@ export function renderHomePage(
       </div>
     </section>
     <section class="metrics" aria-label="Performance metrics">
-      <div class="metric"><div class="metric-val">29.9 MB</div><div class="metric-label">Idle Tray RAM</div><div class="metric-sub">9.4 MB private · 0 idle WebView2</div></div>
-      <div class="metric"><div class="metric-val">&lt; 5 ms</div><div class="metric-label">USB ADB Latency</div><div class="metric-sub">3-lane QoS + Ethernet LAN fallback</div></div>
-      <div class="metric"><div class="metric-val">TLS 1.3</div><div class="metric-label">100% Local Sync</div><div class="metric-sub">Pinned ECDSA P-256 · Zero cloud</div></div>
-      <div class="metric"><div class="metric-val">${totalDownloads}</div><div class="metric-label">Verified Downloads</div><div class="metric-sub">Real .exe &amp; .apk binaries</div></div>
+      <div class="metric"><div class="metric-val">30.1 MB</div><div class="metric-label">Idle Tray RAM</div><div class="metric-sub">9.6 MB priv · 0 WebView2</div></div>
+      <div class="metric"><div class="metric-val">&lt; 5 ms</div><div class="metric-label">USB ADB Latency</div><div class="metric-sub">3-lane QoS + LAN</div></div>
+      <div class="metric"><div class="metric-val">TLS 1.3</div><div class="metric-label">100% Local Sync</div><div class="metric-sub">Pinned ECDSA P-256</div></div>
+      <div class="metric"><div class="metric-val">${totalDownloads}</div><div class="metric-label">Real Downloads</div><div class="metric-sub">Verified .exe &amp; .apk</div></div>
     </section>
     <section id="features">
       <div class="section-eyebrow">Architecture &amp; Craft</div>
-      <h2 class="section-title">Built to stay invisible until you need it.</h2>
-      <p class="section-desc">Every feature runs as a lazy-loaded module. Turn off what you don't use and it consumes zero RAM and zero CPU on both Windows and Android.</p>
+      <h2 class="section-title">Invisible until you need it.</h2>
+      <p class="section-desc">Every feature is a lazy-loaded module. Turn off what you don't use and it consumes zero RAM and zero CPU on both Windows and Android.</p>
       <div class="bento">
         <article class="b-card span-7">
-          <div class="b-head"><h3>10× lighter than Microsoft Phone Link</h3><p>Hibernates WebView2 completely when minimized to tray. Clipboard sync uses event-driven Win32 hooks at 0.013% idle CPU.</p></div>
+          <div class="b-head"><h3>10× lighter than Microsoft Phone Link</h3><p>Hibernates WebView2 completely when minimized to tray. Clipboard sync uses event-driven Win32 hooks at &lt;0.05% idle CPU.</p></div>
           <div class="ram-bars">
-            <div class="ram-row"><div class="ram-meta"><span>BridgerDroid (Tray)</span><span>29.9 MB</span></div><div class="ram-track"><div class="ram-fill bd"></div></div></div>
+            <div class="ram-row"><div class="ram-meta"><span>BridgerDroid (Tray)</span><span>30.1 MB</span></div><div class="ram-track"><div class="ram-fill bd"></div></div></div>
             <div class="ram-row"><div class="ram-meta"><span>Microsoft Phone Link</span><span>~310 MB</span></div><div class="ram-track"><div class="ram-fill pl"></div></div></div>
           </div>
         </article>
         <article class="b-card span-5">
-          <div class="b-head"><h3>Ultra-Private Stealth Toasts</h3><p>Mirrors all apps (incl. System &amp; Termux) with strict single-alert dedupe. Click below to test Stealth Mode live.</p></div>
+          <div class="b-head"><h3>Ultra-Private Stealth Toasts</h3><p>Mirrors all apps (incl. System &amp; Termux) with strict single-alert dedupe. Tap below to test Stealth Mode live.</p></div>
           <div class="stealth-box">
-            <div class="stealth-bar"><span>Windows Popup Preview</span><button class="switch-btn" id="stealthDemoBtn" type="button">Stealth: OFF</button></div>
+            <div class="stealth-bar"><span>Popup Preview</span><button class="switch-btn" id="stealthDemoBtn" type="button">Stealth: OFF</button></div>
             <div class="mock-toast"><div class="toast-ico" id="toastIco">WA</div><div><div class="toast-title" id="toastTitle">WhatsApp · Alex</div><div class="toast-body" id="toastBody">Are we still on for 7 PM?</div></div></div>
           </div>
         </article>
         <article class="b-card span-5">
-          <div class="b-head"><h3>Zero-Button Clipboard &amp; OTP Bridge</h3><p>Copy text or images on either device and it lands instantly. Local Android OTP parsing lets you auto-type codes straight into Windows.</p></div>
+          <div class="b-head"><h3>Zero-Button Clipboard &amp; OTP</h3><p>Copy text or images on either device and it syncs instantly. Local Android OTP detection auto-types straight into Windows.</p></div>
           <div class="kbd-row"><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>V</kbd><span class="kbd-desc">Auto-type OTP</span></div>
         </article>
         <article class="b-card span-7">
-          <div class="b-head"><h3>AMOLED Desk Stand &amp; Core Audio Mixer</h3><p>Turn your phone into a landscape desk HUD with live CPU/RAM sparklines, physical per-app Windows volume sliders, and 1-tap Headphones ↔ Speakers switching.</p></div>
+          <div class="b-head"><h3>AMOLED Desk Stand &amp; Core Audio Mixer</h3><p>Immersive landscape desk HUD with live CPU/RAM sparklines, physical per-app Windows volume sliders, and 1-tap Headphones ↔ Speakers switching.</p></div>
           <div class="mixer-mini" aria-hidden="true">
             <div class="ch"><div class="fader"><div class="fader-lvl" style="height:68%"></div></div><span>Master</span></div>
             <div class="ch"><div class="fader"><div class="fader-lvl" style="height:85%"></div></div><span>Chrome</span></div>
@@ -422,52 +439,54 @@ export function renderHomePage(
           </div>
         </article>
         <article class="b-card span-6">
-          <div class="b-head"><h3>Virtual Camera, RNNoise Mic &amp; Mirroring</h3><p>Use your phone as a zoomable Windows Virtual Camera, denoised mic, 1-tap Wireless Headset (PC audio to phone earphones + mic back), or hardware Screen Mirroring w/ PiP.</p></div>
-          <div class="spec-tags"><span class="spec-tag">MFCreateVirtualCamera</span><span class="spec-tag">Pure-Rust RNNoise</span><span class="spec-tag">WASAPI AudioRelay</span><span class="spec-tag">WebCodecs H.264</span><span class="spec-tag">Multi Control</span></div>
+          <div class="b-head"><h3>Virtual Cam, RNNoise Mic &amp; Mirroring</h3><p>Zoomable Windows Virtual Camera, denoised Phone Mic, 1-tap Wireless Headset Mode, Multi Control, and hardware Screen Mirroring w/ PiP.</p></div>
+          <div class="spec-tags"><span class="spec-tag">Virtual Camera</span><span class="spec-tag">Pure-Rust RNNoise</span><span class="spec-tag">AudioRelay</span><span class="spec-tag">WebCodecs H.264</span><span class="spec-tag">Multi Control</span></div>
         </article>
         <article class="b-card span-6">
-          <div class="b-head"><h3>Native Gallery &amp; Zero-Install ShareDrop</h3><p>Browse 6,000+ MediaStore photos with Windows OCR, HEIC→JPG auto-convert, and direct drag-out — plus a 1-click LAN QR portal for any Apple or Linux guest device.</p></div>
-          <div class="spec-tags"><span class="spec-tag">MediaStore Direct</span><span class="spec-tag">Windows OCR</span><span class="spec-tag">iPhone &amp; iPad Ready</span><span class="spec-tag">macOS &amp; Linux</span><span class="spec-tag">Zero Install QR</span></div>
+          <div class="b-head"><h3>Native Gallery &amp; Web ShareDrop</h3><p>Browse 6,000+ MediaStore photos with Windows OCR &amp; drag-out — plus a 1-click LAN QR portal for any iPhone, iPad, Mac, or Linux guest.</p></div>
+          <div class="spec-tags"><span class="spec-tag">MediaStore Direct</span><span class="spec-tag">Windows OCR</span><span class="spec-tag">iOS &amp; macOS Ready</span><span class="spec-tag">Zero Install QR</span></div>
         </article>
       </div>
     </section>
     <section id="compare">
       <div class="section-eyebrow">Comparison</div>
-      <h2 class="section-title">BridgerDroid vs. Microsoft Phone Link</h2>
-      <p class="section-desc">Everything built natively around Windows 11 and Android without cloud lock-in.</p>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Capability</th><th>BridgerDroid</th><th>Phone Link</th></tr></thead>
-          <tbody>
-            <tr><td>Desktop idle tray RAM</td><td class="good">29.9 MB (0 WebView2)</td><td class="dim">180 – 350+ MB</td></tr>
-            <tr><td>Account or cloud required</td><td class="good">None (100% local TLS 1.3)</td><td class="dim">Microsoft Account required</td></tr>
-            <tr><td>USB low-latency &amp; Ethernet-only PCs</td><td class="good">Yes (&lt;5 ms USB + LAN)</td><td class="dim">No USB mode</td></tr>
-            <tr><td>PC mouse &amp; keyboard → Phone (Multi Control)</td><td class="good">Any Windows 11 PC</td><td class="dim">Galaxy Book only</td></tr>
-            <tr><td>Virtual Cam, RNNoise Mic, Desk Stand &amp; Audio Mixer</td><td class="good">Built-in &amp; modular</td><td class="dim">Not included</td></tr>
-            <tr><td>iPhone / Mac / Linux guest file sharing</td><td class="good">Built-in Web ShareDrop</td><td class="dim">Not included</td></tr>
-          </tbody>
-        </table>
+      <h2 class="section-title">BridgerDroid vs. Phone Link</h2>
+      <p class="section-desc">Built natively around Windows 11 and Android without cloud lock-in.</p>
+      <div class="compare-list">
+        <div class="cmp-row cmp-head"><div class="cmp-cell">Capability</div><div class="cmp-cell">BridgerDroid</div><div class="cmp-cell">Phone Link</div></div>
+        <div class="cmp-row"><div class="cmp-cell cmp-feat">Desktop idle tray RAM</div><div class="cmp-cell cmp-bd"><span class="cmp-lbl">BridgerDroid</span>30.1 MB (0 WebView2)</div><div class="cmp-cell cmp-pl"><span class="cmp-lbl">Phone Link</span>180 – 350+ MB</div></div>
+        <div class="cmp-row"><div class="cmp-cell cmp-feat">Account or cloud required</div><div class="cmp-cell cmp-bd"><span class="cmp-lbl">BridgerDroid</span>None (Local TLS 1.3)</div><div class="cmp-cell cmp-pl"><span class="cmp-lbl">Phone Link</span>Microsoft Account</div></div>
+        <div class="cmp-row"><div class="cmp-cell cmp-feat">USB low-latency &amp; Ethernet PCs</div><div class="cmp-cell cmp-bd"><span class="cmp-lbl">BridgerDroid</span>&lt;5 ms USB + LAN</div><div class="cmp-cell cmp-pl"><span class="cmp-lbl">Phone Link</span>No USB mode</div></div>
+        <div class="cmp-row"><div class="cmp-cell cmp-feat">PC mouse &amp; keyboard → Phone</div><div class="cmp-cell cmp-bd"><span class="cmp-lbl">BridgerDroid</span>Any Windows 11 PC</div><div class="cmp-cell cmp-pl"><span class="cmp-lbl">Phone Link</span>Galaxy Book only</div></div>
+        <div class="cmp-row"><div class="cmp-cell cmp-feat">Virtual Cam, Mic, Desk Stand &amp; Mixer</div><div class="cmp-cell cmp-bd"><span class="cmp-lbl">BridgerDroid</span>Built-in &amp; modular</div><div class="cmp-cell cmp-pl"><span class="cmp-lbl">Phone Link</span>Not included</div></div>
+        <div class="cmp-row"><div class="cmp-cell cmp-feat">iPhone / Mac / Linux guest file drop</div><div class="cmp-cell cmp-bd"><span class="cmp-lbl">BridgerDroid</span>Built-in ShareDrop</div><div class="cmp-cell cmp-pl"><span class="cmp-lbl">Phone Link</span>Not included</div></div>
       </div>
     </section>
     <section aria-label="Community and feedback">
       <div class="section-eyebrow">BridgerBase Community</div>
-      <h2 class="section-title">Talk to users or ping the creator directly.</h2>
+      <h2 class="section-title">Talk to users or ping the creator.</h2>
       <p class="section-desc">Zero accounts, zero tracking cookies — built on Cloudflare D1 so bug reports and ideas never get lost.</p>
       <div class="hub-grid">
-        <div class="hub-card"><div><h3>Community Chat &amp; .bdeck Sharing</h3><p>Pick a nickname and join <strong>#general</strong>, <strong>#help-and-setup</strong>, <strong>#deck-sharing</strong>, or <strong>#feature-ideas</strong> with instant replies and 1-click deck copy cards.</p></div><div><a class="btn-secondary" href="/chat">Open Community Chat →</a></div></div>
-        <div class="hub-card"><div><h3>Bug Reports, Crashes &amp; Roadmap</h3><p>Found a quirk on your phone OEM or want a feature? Paste a redacted crash log or suggestion — alerts go straight to the maintainer's phone.</p></div><div><a class="btn-secondary" href="/feedback">Submit Feedback →</a></div></div>
+        <div class="hub-card"><div><h3>Community Chat &amp; .bdeck Sharing</h3><p>Pick a nickname and join <strong>#general</strong>, <strong>#help-and-setup</strong>, <strong>#deck-sharing</strong>, or <strong>#feature-ideas</strong> with replies and 1-click deck cards.</p></div><div><a class="btn-secondary" href="/chat">Open Community Chat →</a></div></div>
+        <div class="hub-card"><div><h3>Bug Reports, Crashes &amp; Roadmap</h3><p>Hit a quirk on your phone OEM or want a feature? Paste a redacted crash log or suggestion — alerts go straight to the maintainer's phone.</p></div><div><a class="btn-secondary" href="/feedback">Submit Feedback →</a></div></div>
       </div>
     </section>
     <footer>
-      <span>BridgerDroid · Built by Shreyansh Mishra · MIT License</span>
+      <span>BridgerDroid · Shreyansh Mishra · MIT License</span>
       <div class="foot-links">
         <a href="https://github.com/${safeRepo}" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a href="https://github.com/${safeRepo}/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
         <a href="https://github.com/${safeRepo}/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy</a>
-        <a href="/chat">Chat</a><a href="/feedback">Feedback</a><a href="/admin">Admin</a>
+        <a href="/admin">Admin</a>
       </div>
     </footer>
   </main>
+  <nav class="mobile-dock" aria-label="Mobile navigation">
+    <a class="m-tab active" href="/"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg><span>Home</span></a>
+    <a class="m-tab" href="/chat"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Chat</span></a>
+    <a class="m-tab" href="/feedback"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg><span>Feedback</span></a>
+    <a class="m-tab" href="https://github.com/${safeRepo}" target="_blank" rel="noopener noreferrer"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg><span>GitHub</span></a>
+  </nav>
   <script${nonceAttr}>
     (function(){
       var root=document.documentElement,themeKey="bridgerbase_theme";
@@ -478,17 +497,30 @@ export function renderHomePage(
       var day=new Date().toISOString().slice(0,10),k="bb_v_home",uniq=sessionStorage.getItem(k)!==day?1:0;
       sessionStorage.setItem(k,day);
       fetch("/v1/visit",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({page:"home",unique:uniq})}).catch(function(){});
+      var isAndroid=/Android/i.test(navigator.userAgent||"");
+      var winCta=document.getElementById("winCta"),apkCta=document.getElementById("apkCta"),heroCtas=document.getElementById("heroCtas"),topDlBtn=document.getElementById("topDlBtn");
+      if(isAndroid&&winCta&&apkCta&&heroCtas){
+        apkCta.className="btn-primary";winCta.className="btn-secondary";
+        heroCtas.insertBefore(apkCta,winCta);
+        if(topDlBtn){topDlBtn.href=apkCta.href;topDlBtn.textContent="Get APK";}
+      }
       var base="https://raw.githubusercontent.com/${safeRepo}/main/docs/screenshots/";
       var shots={
-        dock:{file:"desktop-dock.png",label:"BridgerDroid Desktop · PC Dock & Core Audio Mixer"},
-        deskstand:{file:"android-deskstand.png",label:"BridgerDroid Android · Immersive AMOLED Desk Stand"},
-        calls:{file:"desktop-calls.png",label:"BridgerDroid Desktop · Calls, SMS & Find My Phone"},
-        mirror:{file:"desktop-mirror.png",label:"BridgerDroid Desktop · Mirroring, Virtual Cam & Mic"},
-        settings:{file:"desktop-settings.png",label:"BridgerDroid Desktop · Material You Wallpaper Sync & Automation"},
-        android:{file:"android-home.png",label:"BridgerDroid Android · Material 3 Companion App"}
+        dock:{file:"desktop-dock.png",label:"Desktop · PC Dock & Core Audio Mixer"},
+        deskstand:{file:"android-deskstand.png",label:"Android · Immersive AMOLED Desk Stand"},
+        calls:{file:"desktop-calls.png",label:"Desktop · Calls, SMS & Find My Phone"},
+        mirror:{file:"desktop-mirror.png",label:"Desktop · Mirroring, Virtual Cam & Mic"},
+        settings:{file:"desktop-settings.png",label:"Desktop · Material You & Automation"},
+        android:{file:"android-home.png",label:"Android · Material 3 Companion App"}
       };
       var shotImg=document.getElementById("shotImg"),shotLabel=document.getElementById("shotLabel"),tabBtns=document.querySelectorAll(".tab-btn");
-      tabBtns.forEach(function(btn){btn.addEventListener("click",function(){var key=btn.getAttribute("data-shot");if(!shots[key]||!shotImg||!shotLabel)return;tabBtns.forEach(function(b){b.classList.remove("active");});btn.classList.add("active");shotImg.src=base+shots[key].file;shotImg.alt=shots[key].label;shotLabel.textContent=shots[key].label;});});
+      function selectShot(key){
+        if(!shots[key]||!shotImg||!shotLabel)return;
+        tabBtns.forEach(function(b){b.classList.toggle("active",b.getAttribute("data-shot")===key);});
+        shotImg.src=base+shots[key].file;shotImg.alt=shots[key].label;shotLabel.textContent=shots[key].label;
+      }
+      tabBtns.forEach(function(btn){btn.addEventListener("click",function(){selectShot(btn.getAttribute("data-shot"));});});
+      if(isAndroid)selectShot("deskstand");
       var stealthOn=false,stealthBtn=document.getElementById("stealthDemoBtn"),toastIco=document.getElementById("toastIco"),toastTitle=document.getElementById("toastTitle"),toastBody=document.getElementById("toastBody");
       if(stealthBtn&&toastIco&&toastTitle&&toastBody){stealthBtn.addEventListener("click",function(){stealthOn=!stealthOn;stealthBtn.textContent=stealthOn?"Stealth: ON":"Stealth: OFF";stealthBtn.classList.toggle("on",stealthOn);toastIco.classList.toggle("hidden-ico",stealthOn);toastIco.textContent=stealthOn?"●":"WA";toastTitle.textContent=stealthOn?"1 new notification":"WhatsApp · Alex";toastBody.textContent=stealthOn?"Sender & logo hidden on screen":"Are we still on for 7 PM?";});}
     })();

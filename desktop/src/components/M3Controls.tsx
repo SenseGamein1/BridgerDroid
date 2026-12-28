@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
+import { KeycapCombo } from "./BridgerPrimitives";
 
 const KNOWN_MODELS: Record<string, string> = {
   "SM-E426B": "Galaxy F42 5G",
@@ -184,16 +185,7 @@ const MEDIA_LABELS: Record<string, string> = {
 
 export function KeycapRow({ actionKind, payload }: { actionKind: string; payload: string }) {
   if (actionKind === "hotkey") {
-    const keys = payload.split("+").map((k) => k.trim()).filter(Boolean);
-    return (
-      <div className="m3-keycap-row">
-        {keys.map((k, i) => (
-          <span key={`${k}_${i}`} className="m3-keycap">
-            {k === "." ? "Period" : k}
-          </span>
-        ))}
-      </div>
-    );
+    return <KeycapCombo shortcut={payload} />;
   }
   if (actionKind === "power") {
     return <span className="m3-muted" style={{ fontSize: 11.5 }}>{POWER_LABELS[payload] ?? payload}</span>;
