@@ -71,8 +71,12 @@ class CameraStreamModule(
     private var imageReader: ImageReader? = null
     @Volatile private var lastSendMs = 0L
     @Volatile private var targetIntervalMs = 66L // ~15 fps default JPEG relay
+    @Volatile private var adaptiveQuality = 58
     @Volatile private var sessionToken = 0L
     private val encodingFrame = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var nv21Buf = ByteArray(0)
+    private var chromaRowBuf = ByteArray(0)
+    private val jpegOut = ByteArrayOutputStream(128 * 1024)
 
     fun startListener(scope: CoroutineScope) {
         if (inboundJob != null) return
@@ -192,15 +196,21 @@ class CameraStreamModule(
         reader.setOnImageAvailableListener({ r ->
             if (sessionToken != myToken) return@setOnImageAvailableListener
             val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
-            if (!encodingFrame.compareAndSet(false, true)) {
+            val now = System.currentTimeMillis()
+            if (now - lastSendMs < targetIntervalMs || !encodingFrame.compareAndSet(false, true)) {
                 runCatching { img.close() }
                 return@setOnImageAvailableListener
             }
             try {
-                val now = System.currentTimeMillis()
-                if (now - lastSendMs < targetIntervalMs) return@setOnImageAvailableListener
                 lastSendMs = now
-                val jpeg = yuv420888ToJpeg(img, 58) ?: return@setOnImageAvailableListener
+                val t0 = System.currentTimeMillis()
+                val jpeg = yuv420888ToJpeg(img, adaptiveQuality) ?: return@setOnImageAvailableListener
+                val encMs = System.currentTimeMillis() - t0
+                adaptiveQuality = when {
+                    encMs > 45L -> (adaptiveQuality - 4).coerceAtLeast(38)
+                    encMs < 22L -> (adaptiveQuality + 2).coerceAtMost(68)
+                    else -> adaptiveQuality
+                }
                 if (session.state.value.connected) {
                     session.sendEnvelope(scope) {
                         setCameraVideo(
@@ -386,7 +396,9 @@ class CameraStreamModule(
     private fun yuv420888ToJpeg(image: Image, quality: Int): ByteArray? = runCatching {
         val w = image.width
         val h = image.height
-        val nv21 = ByteArray(w * h + (w * h / 2))
+        val needed = w * h + (w * h / 2)
+        if (nv21Buf.size != needed) nv21Buf = ByteArray(needed)
+        val nv21 = nv21Buf
 
         val yPlane = image.planes[0]
         val uPlane = image.planes[1]
@@ -427,7 +439,8 @@ class CameraStreamModule(
         // Fast bulk row copy for semi-planar NV21 buffers (10x faster on Samsung/Qualcomm!)
         // When V buffer directly leads U by 1 byte, we can bulk copy each row; copy final U byte safely.
         if (vPixStride == 2 && uPixStride == 2 && vRowStride == uRowStride && w % 2 == 0) {
-            val rowBuf = ByteArray(vRowStride)
+            if (chromaRowBuf.size < vRowStride) chromaRowBuf = ByteArray(vRowStride)
+            val rowBuf = chromaRowBuf
             for (row in 0 until chromaH) {
                 val vStart = row * vRowStride
                 val uStart = row * uRowStride
@@ -459,10 +472,10 @@ class CameraStreamModule(
             }
         }
 
-        val out = ByteArrayOutputStream(w * h / 4)
+        jpegOut.reset()
         YuvImage(nv21, ImageFormat.NV21, w, h, null)
-            .compressToJpeg(Rect(0, 0, w, h), quality.coerceIn(30, 92), out)
-        val rawJpeg = out.toByteArray()
+            .compressToJpeg(Rect(0, 0, w, h), quality.coerceIn(30, 92), jpegOut)
+        val rawJpeg = jpegOut.toByteArray()
         val f = _filter.value
         if (f == "none" || f.isBlank()) rawJpeg else applyColorFilter(rawJpeg, f, quality)
     }.getOrNull()

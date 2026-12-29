@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Activity,
+  AlertCircle,
   Bell,
   Camera,
   Check,
+  CheckCircle2,
   ClipboardCopy,
   Globe,
   HeartPulse,
@@ -26,6 +28,7 @@ import {
   Settings as SettingsIcon,
   Share2,
   Shield,
+  ShieldAlert,
   Sliders,
   Smartphone,
   Sparkles,
@@ -129,6 +132,8 @@ export default function App() {
   const [runningSelfTest, setRunningSelfTest] = useState(false);
   const [remoteIpDraft, setRemoteIpDraft] = useState("");
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updatePromptOpen, setUpdatePromptOpen] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -242,7 +247,11 @@ export default function App() {
     }
     invoke<UpdateCheckResult>("check_for_updates")
       .then((res) => {
-        if (res.update_available) setUpdateInfo(res);
+        if (res.update_available) {
+          setUpdateInfo(res);
+          const skipped = localStorage.getItem("bd_skipped_update_ver") || "";
+          if (res.latest_version !== skipped) setUpdatePromptOpen(true);
+        }
       })
       .catch(() => {});
   }, [dash, wizardDismissed]);
@@ -511,7 +520,7 @@ export default function App() {
           <BridgerDroidLogo size={20} />
           <span>BridgerDroid</span>
           <span className="m3-muted m3-num" style={{ fontWeight: 400, fontSize: 11 }}>
-            v{dash?.app_version || "3.5.0"}
+            v{dash?.app_version || "3.5.1"}
           </span>
         </div>
         <div className="m3-titlebar-controls">
@@ -637,9 +646,23 @@ export default function App() {
         <div className="m3-scroll">
           <div className="m3-container">
             {banner && (
-              <div className={`m3-banner ${banner.kind === "err" ? "err" : banner.kind === "warn" ? "warn" : ""}`}>
-                <span>{banner.text}</span>
-                <button className="m3-win-btn" onClick={() => setBanner(null)}><X size={14} /></button>
+              <div
+                className={`m3-banner ${banner.kind === "err" ? "err" : banner.kind === "warn" ? "warn" : ""}`}
+                style={{
+                  borderRadius: 14,
+                  padding: "10px 14px",
+                  boxShadow: "0 6px 20px rgba(0,0,0,0.18)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 500 }}>
+                  {banner.kind === "err" ? <AlertCircle size={15} /> : banner.kind === "warn" ? <ShieldAlert size={15} /> : <CheckCircle2 size={15} />}
+                  {banner.text}
+                </span>
+                <button className="m3-win-btn" onClick={() => setBanner(null)} title="Dismiss"><X size={14} /></button>
               </div>
             )}
 
@@ -1603,6 +1626,9 @@ export default function App() {
 
                   <div className="m3-card">
                     <h2 className="m3-title">Updates, Privacy &amp; Credits</h2>
+                    <div style={{ display: "inline-flex", alignItems: "center", width: "fit-content", padding: "3px 10px", borderRadius: 999, background: "var(--md-surface-high)", border: "1px solid var(--md-outline-variant)", fontSize: 11.5, fontWeight: 600, letterSpacing: "0.02em", marginBottom: 4 }}>
+                      Made in India
+                    </div>
                     <div className="m3-muted" style={{ fontSize: 12.5, lineHeight: 1.5 }}>
                       Built by <strong>Shreyansh Mishra</strong> · MIT Open Source · Zero IP Tracking ·{" "}
                       <a
@@ -2098,6 +2124,71 @@ export default function App() {
               >
                 <Send size={13} /> {fbSending ? "Sending…" : "Send Feedback"}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {updatePromptOpen && updateInfo?.update_available && (
+        <div
+          className="m3-modal-backdrop"
+          style={{ position: "fixed", inset: 0, zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(10, 12, 18, 0.92)", backdropFilter: "blur(12px)", padding: 24 }}
+        >
+          <div className="m3-card" style={{ maxWidth: 520, width: "100%", padding: 28, display: "flex", flexDirection: "column", gap: 16 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 600, opacity: 0.7, textTransform: "uppercase", letterSpacing: 0.6 }}>BridgerDroid Update Available</div>
+                <h2 style={{ margin: "4px 0 0", fontSize: 22 }}>v{updateInfo.latest_version} is ready</h2>
+              </div>
+              <span className="m3-chip">Installed v{updateInfo.current_version}</span>
+            </div>
+            <div style={{ maxHeight: 220, overflowY: "auto", fontSize: 13.5, lineHeight: 1.55, opacity: 0.9, whiteSpace: "pre-wrap", background: "rgba(255,255,255,0.04)", padding: 14, borderRadius: 12 }}>
+              {updateInfo.notes || "New features, performance improvements, and stability fixes."}
+            </div>
+            <div className="m3-chips" style={{ justifyContent: "flex-end", gap: 10, flexWrap: "wrap" }}>
+              <button
+                className="m3-btn text"
+                onClick={() => {
+                  localStorage.setItem("bd_skipped_update_ver", updateInfo.latest_version);
+                  setUpdatePromptOpen(false);
+                }}
+              >
+                Skip v{updateInfo.latest_version}
+              </button>
+              <button className="m3-btn outlined" onClick={() => setUpdatePromptOpen(false)}>
+                Not Now
+              </button>
+              {updateInfo.installer_url && updateInfo.checksums_url ? (
+                <button
+                  className="m3-btn"
+                  disabled={installingUpdate}
+                  onClick={() => {
+                    setInstallingUpdate(true);
+                    invoke<string>("download_and_install_update", {
+                      installerUrl: updateInfo.installer_url,
+                      checksumsUrl: updateInfo.checksums_url,
+                    })
+                      .then((m) => {
+                        notify("info", m);
+                        setUpdatePromptOpen(false);
+                      })
+                      .catch((e) => notify("err", String(e)))
+                      .finally(() => setInstallingUpdate(false));
+                  }}
+                >
+                  {installingUpdate ? "Verifying & Installing…" : "Update Now"}
+                </button>
+              ) : (
+                <button
+                  className="m3-btn"
+                  onClick={() => {
+                    invoke("open_external_url", { url: updateInfo.release_url });
+                    setUpdatePromptOpen(false);
+                  }}
+                >
+                  Download Update
+                </button>
+              )}
             </div>
           </div>
         </div>

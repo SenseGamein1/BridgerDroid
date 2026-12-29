@@ -69,7 +69,11 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
             {call.status === "ringing" && (
               <button
                 className="m3-btn"
-                onClick={() => invoke("call_command", { action: "accept", quickSms: null })}
+                onClick={() =>
+                  invoke("call_command", { action: "accept", quickSms: null })
+                    .then(() => notify("info", "Answering call on phone…"))
+                    .catch((e) => notify("warn", String(e)))
+                }
               >
                 Accept
               </button>
@@ -81,6 +85,8 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
                   action: call.status === "ringing" ? "reject" : "hangup",
                   quickSms: null,
                 })
+                  .then(() => notify("info", call.status === "ringing" ? "Declined call" : "Ended call"))
+                  .catch((e) => notify("warn", String(e)))
               }
             >
               <PhoneOff size={14} /> {call.status === "ringing" ? "Decline" : "Hang Up"}
@@ -94,9 +100,9 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
             <button
               className="m3-btn tonal"
               onClick={() =>
-                invoke("call_command", { action: "quick_sms", quickSms }).then(() =>
-                  notify("info", "Sent quick reply SMS")
-                )
+                invoke("call_command", { action: "quick_sms", quickSms })
+                  .then(() => notify("info", "Sent quick reply SMS"))
+                  .catch((e) => notify("warn", String(e)))
               }
             >
               Quick SMS
@@ -162,8 +168,9 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
                 onClick={() =>
                   invoke("find_phone", { ringStart: !ringing, ringerMode: null })
                     .then(() => {
-                      setRinging(!ringing);
-                      notify("info", !ringing ? "Ringing phone at max volume (bypasses silent)" : "Stopped ringing");
+                      const next = !ringing;
+                      setRinging(next);
+                      notify("info", next ? "Ringing phone at max volume (auto-stops in 45s)" : "Stopped ringing");
                     })
                     .catch((e) => notify("warn", String(e)))
                 }
@@ -173,7 +180,20 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
             </div>
             <M3Segmented
               value={(tel?.ringer_mode || "normal") as "normal" | "vibrate" | "silent"}
-              onChange={(mode) => invoke("find_phone", { ringStart: false, ringerMode: mode }).then(load)}
+              onChange={(mode) =>
+                invoke("find_phone", { ringStart: false, ringerMode: mode })
+                  .then(() => {
+                    setRinging(false);
+                    notify(
+                      "info",
+                      mode === "silent"
+                        ? "Switched phone to Silent (requires DND Access on phone)"
+                        : `Switched phone to ${mode === "vibrate" ? "Vibrate" : "Normal"}`
+                    );
+                    window.setTimeout(load, 250);
+                  })
+                  .catch((e) => notify("warn", String(e)))
+              }
               options={[
                 { value: "normal", label: "Normal" },
                 { value: "vibrate", label: "Vibrate" },
@@ -222,7 +242,11 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
           </h2>
           <button
             className="m3-btn outlined"
-            onClick={() => invoke("request_sms_sync", { limit: 40 }).then(() => notify("info", "Refreshing SMS threads…"))}
+            onClick={() =>
+              invoke("request_sms_sync", { limit: 40 })
+                .then(() => notify("info", "Refreshing SMS threads…"))
+                .catch((e) => notify("warn", String(e)))
+            }
           >
             <RefreshCw size={14} /> Refresh
           </button>

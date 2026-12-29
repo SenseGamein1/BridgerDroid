@@ -29,6 +29,31 @@ jobs:
       - run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml -- -D warnings
       - run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
 
+  desktop-linux-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - run: npm --prefix desktop ci
+      - run: npm --prefix desktop run build
+      - run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml -- -D warnings
+      - run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
+
   desktop-macos-check:
     runs-on: macos-latest
     timeout-minutes: 30

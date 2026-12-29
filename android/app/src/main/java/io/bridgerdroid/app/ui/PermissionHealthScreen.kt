@@ -11,7 +11,14 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,6 +77,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -78,14 +86,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.bridgerdroid.app.BuildConfig
 import io.bridgerdroid.app.core.AndroidUpdateInfo
 import io.bridgerdroid.app.core.DiagnosticsLog
+import io.bridgerdroid.app.core.EditionCapabilities
 import io.bridgerdroid.app.core.IdentityManager
 import io.bridgerdroid.app.core.OfflineQueue
 import io.bridgerdroid.app.core.UpdateChecker
 import io.bridgerdroid.app.core.WakeOnLan
 import io.bridgerdroid.app.modules.AudioRelayUiState
-import io.bridgerdroid.app.modules.BridgeNotificationListener
-import io.bridgerdroid.app.modules.BridgerClipboardAccessibilityService
-import androidx.compose.material.icons.rounded.Assignment
+import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Settings
@@ -151,11 +158,11 @@ fun PermissionHealthScreen(
         val moreTabs = listOf(
             "Settings" to Icons.Rounded.Settings,
             "Clipboard" to Icons.Rounded.ContentPaste,
-            "Logs" to Icons.Rounded.Assignment,
+            "Logs" to Icons.AutoMirrored.Rounded.Assignment,
             "About" to Icons.Rounded.Info
         )
         SingleChoiceSegmentedButtonRow(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             moreTabs.forEachIndexed { idx, (label, icon) ->
                 SegmentedButton(
@@ -172,14 +179,15 @@ fun PermissionHealthScreen(
                     label = {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.padding(vertical = 2.dp)
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(icon, contentDescription = label, modifier = Modifier.size(16.dp))
                             Text(
                                 label,
                                 maxLines = 1,
-                                style = MaterialTheme.typography.labelMedium,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (subTab == idx) FontWeight.Bold else FontWeight.Medium
                             )
                         }
@@ -188,7 +196,17 @@ fun PermissionHealthScreen(
             }
         }
 
-        when (subTab) {
+        AnimatedContent(
+            targetState = subTab,
+            transitionSpec = {
+                val dir = if (targetState > initialState) 1 else -1
+                (slideInHorizontally(tween(180)) { it / 6 * dir } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(140)) { -it / 6 * dir } + fadeOut(tween(110)))
+            },
+            label = "more_sub_switch",
+            modifier = Modifier.weight(1f)
+        ) { activeSubTab ->
+        when (activeSubTab) {
             1 -> ClipboardScreen(service = service, onBanner = onBanner)
             2 -> EmbeddedLogsView()
             3 -> AboutAndIdentityView(service = service, onBanner = onBanner)
@@ -197,8 +215,12 @@ fun PermissionHealthScreen(
                     val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
                     pm.isIgnoringBatteryOptimizations(context.packageName)
                 }
+                val dndPolicyOk = remember(context, refreshTick, permRefreshSignal) {
+                    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                    nm.isNotificationPolicyAccessGranted
+                }
                 val listenerOk = remember(context, refreshTick, permRefreshSignal) {
-                    BridgeNotificationListener.isEnabled(context)
+                    EditionCapabilities.isNotificationListenerEnabled(context)
                 }
                 val mediaOk = remember(context, refreshTick, permRefreshSignal) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -208,7 +230,7 @@ fun PermissionHealthScreen(
                     }
                 }
                 val smsOk = remember(context, refreshTick, permRefreshSignal) {
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+                    EditionCapabilities.hasSmsPermission(context)
                 }
                 val cameraOk = remember(context, refreshTick, permRefreshSignal) {
                     ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -217,10 +239,10 @@ fun PermissionHealthScreen(
                     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                 }
                 val overlayOk = remember(context, refreshTick, permRefreshSignal) {
-                    Settings.canDrawOverlays(context)
+                    EditionCapabilities.canDrawOverlays(context)
                 }
                 val a11yOk = remember(context, refreshTick, permRefreshSignal) {
-                    BridgerClipboardAccessibilityService.isEnabled(context)
+                    EditionCapabilities.isAccessibilityEnabled(context)
                 }
                 val clipStatus = remember(context, refreshTick, permRefreshSignal) {
                     service?.clipboardModule?.boosterStatus()
@@ -237,9 +259,9 @@ fun PermissionHealthScreen(
                 val healthyCount = if (BuildConfig.IS_FULL_EDITION) {
                     listOf(batteryUnrestricted, listenerOk, mediaOk, smsOk, cameraOk, micOk, notifOk, overlayOk).count { it }
                 } else {
-                    listOf(batteryUnrestricted, listenerOk, mediaOk, cameraOk, micOk, notifOk).count { it }
+                    listOf(batteryUnrestricted, mediaOk, cameraOk, micOk, notifOk).count { it }
                 }
-                val allCoreHealthy = batteryUnrestricted && listenerOk && mediaOk && notifOk
+                val allCoreHealthy = batteryUnrestricted && mediaOk && notifOk && (!BuildConfig.IS_FULL_EDITION || listenerOk)
                 var permsExpanded by remember(allCoreHealthy) { mutableStateOf(!allCoreHealthy) }
                 val minimizeNotif by (service?.minimizeNotif?.collectAsState() ?: remember { mutableStateOf(false) })
                 val connAlerts by (service?.connectionAlertsEnabled?.collectAsState() ?: remember { mutableStateOf(true) })
@@ -350,9 +372,9 @@ fun PermissionHealthScreen(
                                 )
                                 Text(
                                     if (BuildConfig.IS_FULL_EDITION) {
-                                        "For zero-button Phone → PC sync, either click 'Boost Phone Now' on Desktop (USB ADB READ_LOGS + Overlay) OR enable the optional Accessibility fallback below."
+                                        "For zero-button Phone → PC sync, click 'Boost Phone Now' on Desktop over USB OR enable the optional Accessibility fallback below."
                                     } else {
-                                        "Standard Edition uses manual Push, the Quick Settings tile, or Android Share Sheet without Accessibility, Overlay, or READ_LOGS permissions."
+                                        "Standard Edition uses manual Push, the Quick Settings tile, or Android Share Sheet with zero restricted permissions."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -465,27 +487,29 @@ fun PermissionHealthScreen(
                         }
                     }
 
-                    item(key = "termux_card") {
-                        val tok = remember(service) { service?.termuxBridge?.localToken.orEmpty() }
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(22.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Termux Power-User CLI Hook", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "POST to http://127.0.0.1:53319/notify or /clipboard with Bearer token:",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (tok.isNotBlank()) {
-                                    val curl = "curl -H \"Authorization: Bearer $tok\" -X POST http://127.0.0.1:53319/notify -d '{\"title\":\"Termux\",\"text\":\"Build done!\"}'"
-                                    Text(curl, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
-                                    OutlinedButton(onClick = {
-                                        clipMgr.setText(AnnotatedString(curl))
-                                        onBanner("Copied Termux curl command!")
-                                    }) { Text("Copy curl Snippet") }
+                    if (BuildConfig.IS_FULL_EDITION) {
+                        item(key = "termux_card") {
+                            val tok = remember(service) { EditionCapabilities.termuxLocalToken() }
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(22.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Termux Power-User CLI Hook", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "POST to http://127.0.0.1:53319/notify or /clipboard with Bearer token:",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (tok.isNotBlank()) {
+                                        val curl = "curl -H \"Authorization: Bearer $tok\" -X POST http://127.0.0.1:53319/notify -d '{\"title\":\"Termux\",\"text\":\"Build done!\"}'"
+                                        Text(curl, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
+                                        OutlinedButton(onClick = {
+                                            clipMgr.setText(AnnotatedString(curl))
+                                            onBanner("Copied Termux curl command!")
+                                        }) { Text("Copy curl Snippet") }
+                                    }
                                 }
                             }
                         }
@@ -517,14 +541,37 @@ fun PermissionHealthScreen(
                             )
                             add(
                                 PermissionRowItem(
-                                    id = "listener",
-                                    title = "ALL Notifications & OTP Listener",
-                                    subtitle = "Mirrors every notification (incl. Android System & Termux) with real icons & images.",
-                                    granted = listenerOk,
-                                    actionLabel = "Enable",
-                                    onFix = { context.startActivity(BridgeNotificationListener.openSettingsIntent()) }
+                                    id = "dnd_policy",
+                                    title = "Do Not Disturb / Ringer Access",
+                                    subtitle = "Required by Android so Desktop can switch Silent / Vibrate / Normal & sync DND.",
+                                    granted = dndPolicyOk,
+                                    actionLabel = "Allow",
+                                    onFix = {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        }
+                                    }
                                 )
                             )
+                            if (BuildConfig.IS_FULL_EDITION) {
+                                add(
+                                    PermissionRowItem(
+                                        id = "listener",
+                                        title = "ALL Notifications & OTP Listener",
+                                        subtitle = "Mirrors every notification (incl. Android System & Termux) with real icons & images.",
+                                        granted = listenerOk,
+                                        actionLabel = "Enable",
+                                        onFix = {
+                                            EditionCapabilities.openNotificationListenerSettingsIntent()?.let {
+                                                runCatching { context.startActivity(it) }
+                                            }
+                                        }
+                                    )
+                                )
+                            }
                             if (BuildConfig.IS_FULL_EDITION) {
                                 add(
                                     PermissionRowItem(
@@ -570,13 +617,8 @@ fun PermissionHealthScreen(
                                         granted = smsOk,
                                         actionLabel = "Grant",
                                         onFix = {
-                                            commsLauncher.launch(
-                                                arrayOf(
-                                                    Manifest.permission.READ_PHONE_STATE,
-                                                    Manifest.permission.READ_SMS,
-                                                    Manifest.permission.SEND_SMS
-                                                )
-                                            )
+                                            val perms = EditionCapabilities.smsPermissionNames()
+                                            if (perms.isNotEmpty()) commsLauncher.launch(perms)
                                         }
                                     )
                                 )
@@ -618,13 +660,14 @@ fun PermissionHealthScreen(
                             usbConnected = isUsb,
                             onRunUsbBoost = if (BuildConfig.IS_FULL_EDITION) {
                                 {
-                                    onBanner("Connect USB & click 'Boost Phone Now' in Desktop → Health & Logs to grant READ_LOGS & Overlay.")
+                                    onBanner("Connect USB & click 'Boost Phone Now' in Desktop → Health & Logs to grant auto-clipboard.")
                                 }
                             } else null
                         )
                     }
                 }
             }
+        }
         }
     }
 }
@@ -752,6 +795,18 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            "Made in India",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
                     Text(
                         "Created by Shreyansh Mishra · MIT Open Source",
                         style = MaterialTheme.typography.bodyMedium,

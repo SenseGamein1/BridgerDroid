@@ -17,6 +17,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -131,6 +133,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import io.bridgerdroid.app.core.BiometricApproval
+import io.bridgerdroid.app.core.EditionCapabilities
 import io.bridgerdroid.app.modules.DockPageUi
 import io.bridgerdroid.app.modules.DockTileUi
 import io.bridgerdroid.app.modules.MixerStateUi
@@ -183,6 +186,7 @@ private fun friendlyTileSub(tile: DockTileUi): String = when (tile.payload.repla
     else -> tile.payload.replace("power:", "").trim().take(16)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DockScreen(
     service: BridgeForegroundService?,
@@ -249,8 +253,8 @@ fun DockScreen(
 
     fun fireTile(tile: DockTileUi) {
         if (tile.actionKind == "termux") {
-            val ok = service?.termuxBridge?.runTermuxScript(tile.payload, "", true) == true
-            onBanner(if (ok) "Ran Termux '${tile.label}'" else "Install Termux & grant RUN_COMMAND")
+            val ok = EditionCapabilities.runTermuxScript(tile.payload, "", true)
+            onBanner(if (ok) "Ran Termux '${tile.label}'" else "Install Termux & grant RUN_COMMAND (Full APK)")
         } else {
             service?.dockModule?.triggerTile(scope, tile)
             onBanner("Triggered '${tile.label}'")
@@ -347,45 +351,51 @@ fun DockScreen(
         }
 
         item(key = "page_chips") {
-            if (pages.size <= 4) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    pages.forEach { p ->
+            if (pages.size in 1..4) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    pages.forEachIndexed { idx, p ->
                         val shortLabel = when {
                             p.name.equals("Windows Essentials", ignoreCase = true) -> "Essentials"
                             p.name.equals("Presentation", ignoreCase = true) -> "Present"
                             else -> p.name.split(" ").first()
                         }
                         val selected = p.id == activePage?.id
-                        Surface(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            onClick = { service?.dockModule?.selectPage(p.id) }
-                        ) {
-                            Text(
-                                shortLabel,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 9.dp)
-                            )
-                        }
+                        SegmentedButton(
+                            selected = selected,
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                service?.dockModule?.selectPage(p.id)
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = pages.size),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            icon = {},
+                            label = {
+                                Text(
+                                    shortLabel,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        )
                     }
                 }
-            } else {
+            } else if (pages.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(pages, key = { it.id }) { p ->
                         FilterChip(
                             selected = p.id == activePage?.id,
-                            onClick = { service?.dockModule?.selectPage(p.id) },
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                service?.dockModule?.selectPage(p.id)
+                            },
                             label = { Text(p.name, maxLines = 1, softWrap = false) }
                         )
                     }
@@ -394,23 +404,40 @@ fun DockScreen(
         }
 
         if (activePage != null) {
-            val rows = activePage.tiles.chunked(3)
-            items(rows.indices.toList(), key = { "row_${activePage.id}_$it" }) { rowIdx ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    rows[rowIdx].forEach { tile ->
-                        DockTileButton(
-                            tile = tile,
-                            dimmed = false,
-                            tileHeight = 92,
-                            modifier = Modifier.weight(1f),
-                            onClick = { triggerTile(tile) }
-                        )
-                    }
-                    repeat(3 - rows[rowIdx].size) {
-                        Surface(modifier = Modifier.weight(1f), color = Color.Transparent) {}
+            item(key = "dock_tiles_animated") {
+                val activeIdx = remember(pages, activePage) {
+                    pages.indexOfFirst { it.id == activePage.id }.coerceAtLeast(0)
+                }
+                AnimatedContent(
+                    targetState = activeIdx to activePage,
+                    transitionSpec = {
+                        val dir = if (targetState.first >= initialState.first) 1 else -1
+                        (slideInHorizontally(tween(180)) { it / 6 * dir } + fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(tween(140)) { -it / 6 * dir } + fadeOut(tween(110)))
+                    },
+                    label = "dock_page_switch"
+                ) { (_, page) ->
+                    val rows = page.tiles.chunked(3)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        rows.forEach { rowTiles ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                rowTiles.forEach { tile ->
+                                    DockTileButton(
+                                        tile = tile,
+                                        dimmed = false,
+                                        tileHeight = 92,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { triggerTile(tile) }
+                                    )
+                                }
+                                repeat(3 - rowTiles.size) {
+                                    Surface(modifier = Modifier.weight(1f), color = Color.Transparent) {}
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -584,13 +611,13 @@ private fun DeskStandDisplay(
     var use24h by remember { mutableStateOf(true) }
     var chromeVisible by remember { mutableStateOf(true) }
     var lastTapMs by remember { mutableStateOf(System.currentTimeMillis()) }
-    var timeStr by remember { mutableStateOf("") }
-    var dateStr by remember { mutableStateOf("") }
-    var batteryPct by remember { mutableIntStateOf(0) }
+    var timeStr by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) }
+    var dateStr by remember { mutableStateOf(SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date())) }
+    var batteryPct by remember { mutableIntStateOf(100) }
     var tempC by remember { mutableStateOf(0f) }
     var shiftIdx by remember { mutableIntStateOf(0) }
     var dimmedMode by remember { mutableStateOf(false) }
-    var autoDimMode by remember { mutableStateOf(true) }
+    var autoDimMode by remember { mutableStateOf(false) }
     var ambientLux by remember { mutableStateOf<Float?>(null) }
     val cpuHist = remember { mutableStateListOf<Float>() }
     val ramHist = remember { mutableStateListOf<Float>() }
@@ -718,15 +745,19 @@ private fun DeskStandDisplay(
                         }
                     }
 
+                    val compactDesk = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 640
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(if (compactDesk) 4.dp else 6.dp)
                     ) {
-                        Text(
-                            "$linkLabel · $batteryPct% · ${"%.0f".format(tempC)}°C",
-                            color = Color(0xFF94A3B8),
-                            style = MaterialTheme.typography.labelMedium.merge(TextStyle(fontFeatureSettings = "tnum"))
-                        )
+                        if (!compactDesk) {
+                            Text(
+                                "$linkLabel · $batteryPct% · ${"%.0f".format(tempC)}°C",
+                                color = Color(0xFF94A3B8),
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelMedium.merge(TextStyle(fontFeatureSettings = "tnum"))
+                            )
+                        }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = Color(0xFF141821),
@@ -736,14 +767,16 @@ private fun DeskStandDisplay(
                                 if (use24h) "24h" else "12h",
                                 color = Color(0xFFCBD5E1),
                                 fontSize = 11.5.sp,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                             )
                         }
-                        FilterChip(
-                            selected = autoDimMode,
-                            onClick = { autoDimMode = !autoDimMode; lastTapMs = System.currentTimeMillis() },
-                            label = { Text("Auto-Dim", maxLines = 1) }
-                        )
+                        if (!compactDesk) {
+                            FilterChip(
+                                selected = autoDimMode,
+                                onClick = { autoDimMode = !autoDimMode; lastTapMs = System.currentTimeMillis() },
+                                label = { Text("Auto-Dim", maxLines = 1) }
+                            )
+                        }
                         FilterChip(
                             selected = dimmedMode,
                             onClick = { dimmedMode = !dimmedMode; lastTapMs = System.currentTimeMillis() },
@@ -756,25 +789,27 @@ private fun DeskStandDisplay(
                 }
             }
 
+            val compactHud = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 360
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.weight(1f).fillMaxWidth()
             ) { pageIdx ->
                 when (pageIdx) {
                     0 -> {
                         Row(
                             modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(22.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (compactHud) 12.dp else 22.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(
                                 modifier = Modifier.weight(0.52f),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                verticalArrangement = Arrangement.spacedBy(if (compactHud) 6.dp else 12.dp)
                             ) {
                                 Text(
                                     timeStr,
                                     color = Color(0xFFF1F5F9),
-                                    fontSize = 86.sp,
+                                    fontSize = if (compactHud) 52.sp else 86.sp,
+                                    maxLines = 1,
                                     fontWeight = FontWeight.Light,
                                     style = TextStyle(fontFeatureSettings = "tnum")
                                 )

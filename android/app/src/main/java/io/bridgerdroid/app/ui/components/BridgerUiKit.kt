@@ -23,8 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddBox
-import androidx.compose.material.icons.rounded.AlignHorizontalLeft
-import androidx.compose.material.icons.rounded.AlignHorizontalRight
+import androidx.compose.material.icons.automirrored.rounded.AlignHorizontalLeft
+import androidx.compose.material.icons.automirrored.rounded.AlignHorizontalRight
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bolt
@@ -314,8 +314,8 @@ fun dockIconForAction(actionId: String, label: String): ImageVector {
         "new tab" in key || "new_tab" in key || "ctrl+t" in key -> Icons.Rounded.AddBox
         "close tab" in key || "close_tab" in key || "ctrl+w" in key -> Icons.Rounded.Close
         "reopen" in key || "ctrl+shift+t" in key -> Icons.Rounded.History
-        "snap left" in key || "snap_l" in key || "win+left" in key -> Icons.Rounded.AlignHorizontalLeft
-        "snap right" in key || "snap_r" in key || "win+right" in key -> Icons.Rounded.AlignHorizontalRight
+        "snap left" in key || "snap_l" in key || "win+left" in key -> Icons.AutoMirrored.Rounded.AlignHorizontalLeft
+        "snap right" in key || "snap_r" in key || "win+right" in key -> Icons.AutoMirrored.Rounded.AlignHorizontalRight
         "next desk" in key || "desk_r" in key || "virtual" in key -> Icons.Rounded.ViewCarousel
         "snip" in key || "screenshot" in key -> Icons.Rounded.ScreenshotMonitor
         "lock" in key -> Icons.Rounded.Lock

@@ -42,11 +42,19 @@ class MirrorConsentActivity : ComponentActivity() {
             io.bridgerdroid.app.service.MirrorForegroundService.onStopRequested = {
                 serviceRef?.mirrorModule?.stopMirroring()
             }
-            io.bridgerdroid.app.service.MirrorForegroundService.start(applicationContext)
-            window.decorView.postDelayed({
-                serviceRef?.mirrorModule?.onConsentGranted(lifecycleScope, res.resultCode, data)
-                cleanupAndFinish()
-            }, 120L)
+            var delivered = false
+            val deliver = {
+                if (!delivered) {
+                    delivered = true
+                    serviceRef?.mirrorModule?.onConsentGranted(lifecycleScope, res.resultCode, data)
+                    cleanupAndFinish()
+                }
+            }
+            io.bridgerdroid.app.service.MirrorForegroundService.start(applicationContext) {
+                runOnUiThread { deliver() }
+            }
+            // Safety fallback if the service was already started before callback registration
+            window.decorView.postDelayed({ deliver() }, 600L)
         } else {
             cleanupAndFinish()
         }

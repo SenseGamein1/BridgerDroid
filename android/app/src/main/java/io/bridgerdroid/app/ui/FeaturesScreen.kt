@@ -1,5 +1,13 @@
 package io.bridgerdroid.app.ui
 
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,23 +25,41 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.bridgerdroid.app.service.BridgeForegroundService
 import io.bridgerdroid.app.service.FeatureModuleInfo
 
+private val FEATURE_CATEGORIES = listOf("All", "Sync", "Control", "Media")
+
+private fun categoryForModule(key: String): Int = when (key) {
+    "clipboard", "otp_bridge", "notifications", "calls_sms", "gallery" -> 1
+    "pc_dock", "peripherals", "termux_hooks" -> 2
+    "mic_only", "audio_relay", "virtual_camera", "screen_mirror" -> 3
+    else -> 0
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FeaturesScreen(
     service: BridgeForegroundService?,
@@ -42,6 +68,8 @@ fun FeaturesScreen(
     onOpenClipboard: () -> Unit,
     onOpenHealth: () -> Unit
 ) {
+    val view = LocalView.current
+    var categoryIdx by remember { mutableIntStateOf(0) }
     val states by (service?.moduleManager?.states?.collectAsState() ?: remember {
         mutableStateOf(emptyMap())
     })
@@ -49,39 +77,86 @@ fun FeaturesScreen(
         service?.moduleManager?.descriptors(states).orEmpty()
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item(key = "feat_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     "Features & Modules",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    "Toggle any module on/off anytime. Disabled modules stay unloaded in RAM.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    "Disabled modules stay unloaded in RAM.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                FEATURE_CATEGORIES.forEachIndexed { idx, label ->
+                    SegmentedButton(
+                        selected = categoryIdx == idx,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            categoryIdx = idx
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = FEATURE_CATEGORIES.size),
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        icon = {},
+                        label = {
+                            Text(
+                                label,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (categoryIdx == idx) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    )
+                }
+            }
         }
 
-        items(descriptors, key = { it.key }, contentType = { "feature_card" }) { info ->
-            val onOpen: (() -> Unit)? = when (info.key) {
-                "clipboard" -> onOpenClipboard
-                "otp_bridge", "notifications", "calls_sms", "gallery" -> onOpenHealth
-                "pc_dock" -> onOpenDock
-                "peripherals", "mic_only", "virtual_camera", "screen_mirror" -> onOpenTrackpad
-                else -> null
+        AnimatedContent(
+            targetState = categoryIdx,
+            transitionSpec = {
+                val dir = if (targetState > initialState) 1 else -1
+                (slideInHorizontally(tween(180)) { it / 6 * dir } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(140)) { -it / 6 * dir } + fadeOut(tween(110)))
+            },
+            label = "feature_cat_switch"
+        ) { idx ->
+            val filtered = remember(descriptors, idx) {
+                if (idx == 0) descriptors else descriptors.filter { categoryForModule(it.key) == idx }
             }
-            FeatureCard(
-                info = info,
-                onToggle = { enabled -> service?.moduleManager?.setModuleEnabled(info.key, enabled) },
-                onOpen = onOpen
-            )
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(filtered, key = { it.key }, contentType = { "feature_card" }) { info ->
+                    val onOpen: (() -> Unit)? = when (info.key) {
+                        "clipboard" -> onOpenClipboard
+                        "otp_bridge", "notifications", "calls_sms", "gallery" -> onOpenHealth
+                        "pc_dock" -> onOpenDock
+                        "peripherals", "mic_only", "virtual_camera", "screen_mirror" -> onOpenTrackpad
+                        else -> null
+                    }
+                    FeatureCard(
+                        info = info,
+                        onToggle = { enabled -> service?.moduleManager?.setModuleEnabled(info.key, enabled) },
+                        onOpen = onOpen
+                    )
+                }
+            }
         }
     }
 }
@@ -128,7 +203,6 @@ private fun FeatureCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Clean status dot instead of button-like outlined box!
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)

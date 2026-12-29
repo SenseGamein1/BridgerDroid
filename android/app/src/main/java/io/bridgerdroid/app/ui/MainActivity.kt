@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -50,7 +51,19 @@ import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
@@ -66,7 +79,13 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import io.bridgerdroid.app.core.AndroidUpdateInfo
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -90,6 +109,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import java.io.File
@@ -220,6 +240,18 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
     var permRefreshSignal by remember { mutableIntStateOf(0) }
     var showQrScanner by remember { mutableStateOf(false) }
     var bannerMessage by remember { mutableStateOf<String?>(null) }
+    val prefs = remember(context) { context.getSharedPreferences("bridgerdroid_prefs", Context.MODE_PRIVATE) }
+    var fullScreenUpdate by remember { mutableStateOf<AndroidUpdateInfo?>(null) }
+
+    LaunchedEffect(Unit) {
+        if (prefs.getBoolean("auto_update_check", true)) {
+            val info = UpdateChecker.checkLatest(context)
+            val skipped = prefs.getString("skipped_update_ver", "")
+            if (info.updateAvailable && info.latestVersion != skipped) {
+                fullScreenUpdate = info
+            }
+        }
+    }
 
     fun navigateTo(nextTab: NavTab, nextMoreSub: Int = moreSubTab) {
         if (nextTab == tab && (nextTab != NavTab.MORE || nextMoreSub == moreSubTab)) return
@@ -278,6 +310,17 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
     val sessionState by (service?.session?.state?.collectAsState() ?: remember {
         mutableStateOf(SessionState())
     })
+    val activeTransfers by (service?.transferModule?.transfers?.collectAsState() ?: remember {
+        mutableStateOf(emptyList())
+    })
+    var dismissedTransferIds by remember { mutableStateOf(setOf<String>()) }
+
+    LaunchedEffect(bannerMessage) {
+        val current = bannerMessage ?: return@LaunchedEffect
+        val isErr = listOf("failed", "error", "denied", "mismatch", "timeout").any { current.contains(it, ignoreCase = true) }
+        kotlinx.coroutines.delay(if (isErr) 6500L else 4000L)
+        if (bannerMessage == current) bannerMessage = null
+    }
 
     if (showQrScanner && service != null) {
         QrScannerDialog(
@@ -323,36 +366,32 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
         bottomBar = {
             if (!deskStandActive && !isExpanded) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                    NavigationBarItem(
-                        selected = tab == NavTab.CONNECT,
-                        onClick = { navigateTo(NavTab.CONNECT) },
-                        icon = { Icon(Icons.Default.Link, contentDescription = null) },
-                        label = { Text(NavTab.CONNECT.label) }
+                    val navItems = listOf(
+                        Triple(NavTab.CONNECT, Icons.Default.Link, 0),
+                        Triple(NavTab.DOCK, Icons.Default.Dashboard, 0),
+                        Triple(NavTab.TRACKPAD, Icons.Default.TouchApp, 0),
+                        Triple(NavTab.FEATURES, Icons.Default.Apps, 0),
+                        Triple(NavTab.MORE, Icons.Default.HealthAndSafety, 0),
                     )
-                    NavigationBarItem(
-                        selected = tab == NavTab.DOCK,
-                        onClick = { navigateTo(NavTab.DOCK) },
-                        icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
-                        label = { Text(NavTab.DOCK.label) }
-                    )
-                    NavigationBarItem(
-                        selected = tab == NavTab.TRACKPAD,
-                        onClick = { navigateTo(NavTab.TRACKPAD) },
-                        icon = { Icon(Icons.Default.TouchApp, contentDescription = null) },
-                        label = { Text(NavTab.TRACKPAD.label) }
-                    )
-                    NavigationBarItem(
-                        selected = tab == NavTab.FEATURES,
-                        onClick = { navigateTo(NavTab.FEATURES) },
-                        icon = { Icon(Icons.Default.Apps, contentDescription = null) },
-                        label = { Text(NavTab.FEATURES.label) }
-                    )
-                    NavigationBarItem(
-                        selected = tab == NavTab.MORE,
-                        onClick = { navigateTo(NavTab.MORE, 0) },
-                        icon = { Icon(Icons.Default.HealthAndSafety, contentDescription = null) },
-                        label = { Text(NavTab.MORE.label) }
-                    )
+                    navItems.forEach { (itemTab, icon, subIdx) ->
+                        NavigationBarItem(
+                            selected = tab == itemTab,
+                            onClick = {
+                                if (itemTab == NavTab.MORE) navigateTo(itemTab, subIdx)
+                                else navigateTo(itemTab)
+                            },
+                            icon = { Icon(icon, contentDescription = itemTab.label) },
+                            label = {
+                                Text(
+                                    text = itemTab.label,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -449,36 +488,166 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
                         }
                     }
                 }
+                val liveBatch = remember(activeTransfers, dismissedTransferIds) {
+                    activeTransfers.filter { it.id !in dismissedTransferIds && (it.state == "sending" || it.state == "receiving") }
+                }
+                val recentDone = remember(activeTransfers, dismissedTransferIds) {
+                    activeTransfers.firstOrNull { it.id !in dismissedTransferIds && (it.state == "completed" || it.state == "failed") }
+                }
+                AnimatedVisibility(visible = liveBatch.isNotEmpty() && !deskStandActive) {
+                    val sendingCount = liveBatch.count { it.state == "sending" }
+                    val recvCount = liveBatch.count { it.state == "receiving" }
+                    val totalB = liveBatch.sumOf { it.totalBytes }.coerceAtLeast(1L)
+                    val doneB = liveBatch.sumOf { it.transferredBytes }
+                    val pct = (doneB.toFloat() / totalB.toFloat()).coerceIn(0f, 1f)
+                    val headline = when {
+                        sendingCount > 0 && recvCount > 0 -> "Transferring ${liveBatch.size} file(s)…"
+                        sendingCount > 0 -> "Sending $sendingCount file${if (sendingCount == 1) "" else "s"}…"
+                        else -> "Receiving $recvCount file${if (recvCount == 1) "" else "s"}…"
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        tonalElevation = 2.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.UploadFile,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        headline,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Text(
+                                        liveBatch.firstOrNull()?.filename.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                    )
+                                }
+                                Text(
+                                    "${(pct * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelMedium.merge(TextStyle(fontFeatureSettings = "tnum")),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { pct },
+                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(99.dp))
+                            )
+                        }
+                    }
+                }
+                AnimatedVisibility(visible = liveBatch.isEmpty() && recentDone != null && !deskStandActive && tab != NavTab.CONNECT) {
+                    recentDone?.let { tr ->
+                        val ok = tr.state == "completed"
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (ok) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = if (ok) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    if (ok) "Sent ${tr.filename}" else "Failed: ${tr.filename}",
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (ok) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                IconButton(
+                                    modifier = Modifier.size(28.dp),
+                                    onClick = { dismissedTransferIds = dismissedTransferIds + tr.id }
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Dismiss",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = if (ok) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 AnimatedVisibility(visible = bannerMessage != null) {
                 bannerMessage?.let { msg ->
                     val isErr = listOf("failed", "error", "denied", "mismatch", "timeout").any { msg.contains(it, ignoreCase = true) }
-                    Card(
+                    val isOk = listOf("sent", "granted", "copied", "connected", "synced", "ran ", "triggered", "locked", "pair").any { msg.contains(it, ignoreCase = true) }
+                    val container = if (isErr) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+                    val content = if (isErr) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
+                    val accent = when {
+                        isErr -> MaterialTheme.colorScheme.error
+                        isOk -> Color(0xFF34D399)
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .padding(horizontal = 16.dp, vertical = 5.dp),
                         shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isErr) MaterialTheme.colorScheme.errorContainer
-                            else MaterialTheme.colorScheme.primaryContainer
-                        )
+                        color = container,
+                        tonalElevation = 3.dp,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.28f))
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Icon(
+                                when {
+                                    isErr -> Icons.Rounded.ErrorOutline
+                                    isOk -> Icons.Rounded.CheckCircle
+                                    else -> Icons.Rounded.Info
+                                },
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Text(
                                 msg,
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (isErr) MaterialTheme.colorScheme.onErrorContainer
-                                else MaterialTheme.colorScheme.onPrimaryContainer
+                                fontWeight = FontWeight.Medium,
+                                color = content
                             )
-                            TextButton(onClick = { bannerMessage = null }) {
-                                Text(
-                                    "OK",
-                                    color = if (isErr) MaterialTheme.colorScheme.onErrorContainer
-                                    else MaterialTheme.colorScheme.onPrimaryContainer
+                            IconButton(
+                                modifier = Modifier.size(30.dp),
+                                onClick = { bannerMessage = null }
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Dismiss notification",
+                                    tint = content.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -544,6 +713,80 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
                 }
             }
         }
+        }
+
+        fullScreenUpdate?.let { upd ->
+            Dialog(
+                onDismissRequest = { fullScreenUpdate = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                "Update Available",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                "BridgerDroid v${upd.latestVersion}",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Installed: v${upd.currentVersion}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                upd.notes.ifBlank { "New features, UI improvements, and bug fixes are ready to install." },
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.releaseUrl)))
+                                    }
+                                    fullScreenUpdate = null
+                                }
+                            ) {
+                                Text("Update Now")
+                            }
+                            OutlinedButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { fullScreenUpdate = null }
+                            ) {
+                                Text("Not Now")
+                            }
+                            TextButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    prefs.edit().putString("skipped_update_ver", upd.latestVersion).apply()
+                                    fullScreenUpdate = null
+                                }
+                            ) {
+                                Text("Skip v${upd.latestVersion}")
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -962,16 +1205,36 @@ private fun ConnectScreen(
                                     maxLines = 1
                                 )
                             }
-                            Row {
-                                androidx.compose.material3.TextButton(onClick = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                IconButton(onClick = {
                                     service?.commsModule?.sendMediaCommand(scope, io.bridgerdroid.app.proto.MediaAction.MEDIA_PREV)
-                                }) { Text("⏮") }
-                                androidx.compose.material3.TextButton(onClick = {
+                                }) {
+                                    Icon(
+                                        Icons.Rounded.SkipPrevious,
+                                        contentDescription = "Previous track",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                FilledTonalIconButton(onClick = {
                                     service?.commsModule?.sendMediaCommand(scope, io.bridgerdroid.app.proto.MediaAction.MEDIA_PLAY_PAUSE)
-                                }) { Text(if (pcMedia.isPlaying) "⏸" else "▶") }
-                                androidx.compose.material3.TextButton(onClick = {
+                                }) {
+                                    Icon(
+                                        if (pcMedia.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (pcMedia.isPlaying) "Pause" else "Play"
+                                    )
+                                }
+                                IconButton(onClick = {
                                     service?.commsModule?.sendMediaCommand(scope, io.bridgerdroid.app.proto.MediaAction.MEDIA_NEXT)
-                                }) { Text("⏭") }
+                                }) {
+                                    Icon(
+                                        Icons.Rounded.SkipNext,
+                                        contentDescription = "Next track",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                         Row(

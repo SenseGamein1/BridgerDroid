@@ -32,7 +32,9 @@ interface CachedRelease {
   body: string;
   exe_url: string;
   apk_url: string;
+  apk_standard_url: string;
   dmg_url: string;
+  linux_url: string;
   checksums_url: string;
 }
 
@@ -51,12 +53,14 @@ function githubHeaders(env: Env, accept = "application/vnd.github+json"): Record
 async function getLatestReleaseCached(env: Env, ctx: ExecutionContext): Promise<CachedRelease> {
   const repo = env.GITHUB_REPO || "SenseGamein1/BridgerDroid";
   const fallback: CachedRelease = {
-    tag_name: "v3.5.0",
+    tag_name: "v3.5.1",
     html_url: `https://github.com/${repo}/releases/latest`,
     body: "",
     exe_url: `https://github.com/${repo}/releases/latest`,
     apk_url: `https://github.com/${repo}/releases/latest`,
+    apk_standard_url: `https://github.com/${repo}/releases/latest`,
     dmg_url: `https://github.com/${repo}/releases/latest`,
+    linux_url: `https://github.com/${repo}/releases/latest`,
     checksums_url: `https://github.com/${repo}/releases/latest`,
   };
   const cacheKey = new Request(`https://cache.bridgerbase.local/latest/${repo}`);
@@ -83,8 +87,10 @@ async function getLatestReleaseCached(env: Env, ctx: ExecutionContext): Promise<
       html_url: raw.html_url || fallback.html_url,
       body: (raw.body || "").slice(0, 800),
       exe_url: assets.find((a) => a.name.endsWith(".exe"))?.browser_download_url || fallback.html_url,
-      apk_url: assets.find((a) => a.name.endsWith(".apk"))?.browser_download_url || fallback.html_url,
+      apk_url: assets.find((a) => a.name === "app-release.apk" || a.name.endsWith("-full.apk") || a.name.endsWith(".apk"))?.browser_download_url || fallback.html_url,
+      apk_standard_url: assets.find((a) => a.name.endsWith("-standard.apk"))?.browser_download_url || assets.find((a) => a.name.endsWith(".apk"))?.browser_download_url || fallback.html_url,
       dmg_url: assets.find((a) => a.name.endsWith(".dmg"))?.browser_download_url || fallback.html_url,
+      linux_url: assets.find((a) => a.name.endsWith(".AppImage") || a.name.endsWith(".deb"))?.browser_download_url || fallback.html_url,
       checksums_url: assets.find((a) => a.name === "SHA256SUMS.txt")?.browser_download_url || fallback.html_url,
     };
     ctx.waitUntil(
@@ -262,7 +268,10 @@ export default {
     const path = url.pathname;
     const origin = url.origin;
     const reqOrigin = request.headers.get("Origin");
-    const hdrs = securityHeaders(reqOrigin, reqOrigin === origin ? origin : null);
+    const baseHdrs = securityHeaders(reqOrigin, reqOrigin === origin ? origin : null);
+    const hdrs: Record<string, string> = path.startsWith("/api/admin/")
+      ? { ...baseHdrs, "Cache-Control": "no-store, private", "X-Robots-Tag": "noindex, nofollow" }
+      : baseHdrs;
     const siteName = env.SITE_NAME || "BridgerBase";
     const repo = env.GITHUB_REPO || "SenseGamein1/BridgerDroid";
 
@@ -293,7 +302,7 @@ export default {
           ]);
           const ver = rel.tag_name.replace(/^v/, "");
           return new Response(
-            renderHomePage(siteName, ver, rel.exe_url, rel.apk_url, rel.dmg_url, repo, nonce, ghStats.total_downloads, ghStats.stars, origin),
+            renderHomePage(siteName, ver, rel.exe_url, rel.apk_standard_url, rel.dmg_url, repo, nonce, ghStats.total_downloads, ghStats.stars, origin, rel.apk_url, rel.linux_url),
             {
               headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...pageHdrs },
             }
@@ -310,7 +319,12 @@ export default {
           });
         }
         return new Response(renderAdminPage(siteName, nonce), {
-          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...pageHdrs },
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store, private",
+            "X-Robots-Tag": "noindex, nofollow",
+            ...pageHdrs,
+          },
         });
       }
 
@@ -560,6 +574,10 @@ export default {
 
       // === ADMIN LOGIN / LOGOUT ===
       if (request.method === "POST" && path === "/api/admin/login") {
+        const sfs = request.headers.get("Sec-Fetch-Site");
+        if ((reqOrigin && reqOrigin !== origin) || (sfs && sfs === "cross-site")) {
+          return jsonRes({ error: "Cross-origin admin request blocked" }, 403, hdrs);
+        }
         const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
         const ipHash = (await sha256Hex(`admin-login:${clientIp}`)).slice(0, 24);
         const loginBucket = `admin_login_fail:${ipHash}`;
@@ -583,8 +601,14 @@ export default {
         });
       }
 
-      // === PROTECTED ADMIN API ===
+      // === PROTECTED ADMIN API (Owner-Only + CSRF + no-store) ===
       if (path.startsWith("/api/admin/")) {
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          const sfs = request.headers.get("Sec-Fetch-Site");
+          if ((reqOrigin && reqOrigin !== origin) || (sfs && sfs === "cross-site")) {
+            return jsonRes({ error: "Cross-origin admin request blocked" }, 403, hdrs);
+          }
+        }
         if (!(await verifyAdminCookie(request.headers.get("Cookie"), env.ADMIN_SECRET))) {
           return jsonRes({ error: "Unauthorized" }, 401, hdrs);
         }

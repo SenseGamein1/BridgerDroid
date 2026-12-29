@@ -370,6 +370,9 @@ fn spawn_pip_window_off_main_thread(app: AppHandle, mode: Option<String>) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        if m == "mirror" {
+            app.state::<AppState>().dock.request_mirror_idr();
+        }
         return;
     }
     let url = format!("index.html?view=pip&pip={m}");
@@ -405,6 +408,11 @@ async fn open_pip_window(app: AppHandle, mode: Option<String>) -> Result<(), Str
     })
     .await
     .map_err(|e| format!("open_pip_window join: {e}"))
+}
+
+#[tauri::command]
+fn request_mirror_idr(state: State<'_, AppState>) {
+    state.dock.request_mirror_idr();
 }
 
 #[tauri::command]
@@ -2563,6 +2571,7 @@ pub fn run() {
                 Arc::clone(&gallery).start();
                 Arc::clone(&transfer).start();
                 Arc::clone(&notifications).start();
+                dock.set_app_handle(app_link_handle.clone());
                 Arc::clone(&dock).start();
                 // Listen for incoming ScratchpadSync payloads from phone
                 let mut sp_rx = session.subscribe_inbound();
@@ -2924,6 +2933,7 @@ pub fn run() {
             show_main_window_cmd,
             hide_flyout_cmd,
             open_pip_window,
+            request_mirror_idr,
             hide_pip_window,
             run_system_self_test,
             send_test_notification,

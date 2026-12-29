@@ -881,29 +881,23 @@ impl PlatformBackend for WindowsBackend {
     }
 
     fn register_vcam_dll(&self) -> Result<String, String> {
-        let Some(dll) = find_vcam_dll_path() else {
+        let Some(raw_dll) = find_vcam_dll_path() else {
             return Err("bridgerdroid_vcam.dll not found — compile windows-vcam/ first".to_string());
         };
+        let dll = canonical_win_path(&raw_dll);
+        if !dll.is_file() {
+            return Err(format!("Virtual camera DLL missing at {}", dll.display()));
+        }
         let win11_mf = is_win11_mf_vcam_available();
         // Both Windows 11 FrameServer (LOCAL SERVICE) and Windows 10 DirectShow capture category
-        // require system-wide HKLM registration via elevated regsvr32.
-        let escaped = dll.to_string_lossy().replace('\'', "''");
-        let ps_cmd = format!(
-            "Start-Process -FilePath 'regsvr32.exe' -ArgumentList '/s', '\"{}\"' -Verb RunAs -Wait",
-            escaped
-        );
-        let status = Command::new("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-            .map_err(|e| format!("regsvr32 launch failed: {e}"))?;
-        if status.success() && is_vcam_com_registered(win11_mf) {
+        // require system-wide HKLM registration via elevated regsvr32.exe.
+        run_regsvr32_elevated(&dll)?;
+        if is_vcam_com_registered(win11_mf) {
             *self.vcam_session_error.lock().expect("vcam err") = None;
             let mode = if win11_mf { "Windows 11 Media Foundation" } else { "Windows 10 DirectShow" };
             Ok(format!("Registered BridgerDroid Virtual Camera ({mode})! Ready for Zoom/Discord/OBS."))
         } else {
-            let _ = call_vcam_dll_register(&dll);
-            Err("Windows UAC was cancelled or blocked — accept the prompt to register BridgerDroid Camera system-wide.".to_string())
+            Err("regsvr32 completed but HKLM COM registration could not be verified — check antivirus or run BridgerDroid as Administrator once.".to_string())
         }
     }
 
@@ -2535,23 +2529,74 @@ fn load_library_w(dll: &std::path::Path) -> Result<usize, String> {
     Ok(hmod.0 as usize)
 }
 
-fn call_vcam_dll_register(dll: &std::path::Path) -> Result<(), String> {
-    use windows::core::s;
-    use windows::Win32::Foundation::HMODULE;
-    use windows::Win32::System::LibraryLoader::GetProcAddress;
-    let raw = load_library_w(dll)?;
-    let hmod = HMODULE(raw as *mut core::ffi::c_void);
-    let proc_opt = unsafe { GetProcAddress(hmod, s!("DllRegisterServer")) };
-    let Some(proc_fn) = proc_opt else {
-        return Err("DllRegisterServer export missing".to_string());
-    };
-    let func: unsafe extern "system" fn() -> i32 = unsafe { std::mem::transmute(proc_fn) };
-    let hr = unsafe { func() };
-    if hr >= 0 {
-        Ok(())
+fn canonical_win_path(path: &std::path::Path) -> std::path::PathBuf {
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let s = abs.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        std::path::PathBuf::from(stripped)
     } else {
-        Err(format!("DllRegisterServer HRESULT 0x{:08X}", hr as u32))
+        abs
     }
+}
+
+fn run_regsvr32_elevated(dll: &std::path::Path) -> Result<(), String> {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_TIMEOUT};
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SW_HIDE};
+
+    let params = HSTRING::from(format!("/s \"{}\"", dll.display()));
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        hwnd: unsafe { GetForegroundWindow() },
+        lpVerb: w!("runas"),
+        lpFile: w!("regsvr32.exe"),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+
+    unsafe {
+        let com_hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let com_init = com_hr.is_ok();
+        let exec_res = ShellExecuteExW(&mut sei);
+        if let Err(e) = exec_res {
+            if com_init {
+                CoUninitialize();
+            }
+            if e.code() == ERROR_CANCELLED.to_hresult() {
+                return Err("Windows UAC prompt was cancelled — accept the prompt to register BridgerDroid Camera.".to_string());
+            }
+            return Err(format!("Failed to trigger Windows UAC for regsvr32.exe: {e}"));
+        }
+        if sei.hProcess.is_invalid() {
+            if com_init {
+                CoUninitialize();
+            }
+            return Err("Elevated regsvr32.exe started without a waitable process handle.".to_string());
+        }
+        let wait_rc = WaitForSingleObject(sei.hProcess, 30_000);
+        let mut exit_code = 1u32;
+        let got_code = GetExitCodeProcess(sei.hProcess, &mut exit_code).is_ok();
+        let _ = CloseHandle(sei.hProcess);
+        if com_init {
+            CoUninitialize();
+        }
+        if wait_rc == WAIT_TIMEOUT {
+            return Err("Timed out waiting for elevated regsvr32.exe to finish.".to_string());
+        }
+        if !got_code || exit_code != 0 {
+            return Err(format!(
+                "regsvr32.exe failed with exit code 0x{exit_code:X} — ensure Visual C++ runtime & DLL permissions are intact."
+            ));
+        }
+    }
+    Ok(())
 }
 
 unsafe fn call_vcam_start(raw_hmod: usize) -> Result<i32, String> {

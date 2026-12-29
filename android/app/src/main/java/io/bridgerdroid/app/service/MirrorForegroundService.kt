@@ -39,6 +39,7 @@ class MirrorForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            isForegroundReady = false
             onStopRequested?.invoke()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -50,10 +51,21 @@ class MirrorForegroundService : Service() {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             } else 0
             ServiceCompat.startForeground(this, NOTIF_ID, notif, type)
+            isForegroundReady = true
+            val cb = onForegroundReady
+            onForegroundReady = null
+            cb?.invoke()
         }.onFailure {
+            isForegroundReady = false
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        isForegroundReady = false
+        onForegroundReady = null
+        super.onDestroy()
     }
 
     private fun buildNotification(): Notification {
@@ -80,9 +92,18 @@ class MirrorForegroundService : Service() {
         private const val CHANNEL_ID = "bridgerdroid_mirror"
         private const val NOTIF_ID = 1003
         const val ACTION_STOP = "io.bridgerdroid.app.STOP_MIRROR_FGS"
+        @Volatile var isForegroundReady: Boolean = false
         @Volatile var onStopRequested: (() -> Unit)? = null
+        @Volatile var onForegroundReady: (() -> Unit)? = null
 
-        fun start(context: Context) {
+        fun start(context: Context, onReady: (() -> Unit)? = null) {
+            if (onReady != null) {
+                if (isForegroundReady) {
+                    onReady()
+                } else {
+                    onForegroundReady = onReady
+                }
+            }
             val intent = Intent(context, MirrorForegroundService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -92,6 +113,8 @@ class MirrorForegroundService : Service() {
         }
 
         fun stop(context: Context) {
+            isForegroundReady = false
+            onForegroundReady = null
             context.stopService(Intent(context, MirrorForegroundService::class.java))
         }
     }

@@ -65,45 +65,59 @@ table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{padding:8px 6px
 footer{margin-top:26px;padding-top:14px;border-top:1px solid var(--bd);font-size:12px;color:var(--mu);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
 
 /* === OBSIDIAN EDITORIAL CHAT SHELL === */
-.chat-shell{display:grid;grid-template-columns:232px minmax(0,1fr);background:var(--sf);border:1px solid var(--bd);border-radius:14px;overflow:hidden;height:calc(100vh - 134px);min-height:540px}
-.chat-side{background:var(--rail);border-right:1px solid var(--bd);display:flex;flex-direction:column;padding:12px;gap:6px;overflow-y:auto}
-.side-lbl{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--mu);padding:6px 10px 2px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.room-btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;padding:8px 10px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--mu);cursor:pointer;text-align:left;font:inherit;transition:all .12s}
-.room-btn strong{font-size:13px;color:var(--tx)}
+.chat-shell{display:grid;grid-template-columns:248px minmax(0,1fr);background:var(--sf);border:1px solid var(--bd);border-radius:16px;overflow:hidden;height:calc(100vh - 128px);min-height:560px;box-shadow:0 16px 48px rgba(0,0,0,.22)}
+.chat-side{background:var(--rail);border-right:1px solid var(--bd);display:flex;flex-direction:column;padding:14px;gap:6px;overflow-y:auto}
+.side-lbl{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--mu);padding:6px 10px 4px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.room-btn{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;padding:9px 12px;border-radius:10px;border:1px solid transparent;background:transparent;color:var(--mu);cursor:pointer;text-align:left;font:inherit;transition:background .14s,border-color .14s,color .14s}
+.room-btn strong{font-size:13.2px;color:var(--tx);font-weight:650}
 .room-btn span{font-size:11.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .room-btn:hover{background:var(--sf2)}
-.room-btn.active{background:var(--sf2);border-color:var(--bd2)}
+.room-btn.active{background:var(--ac-bg);border-color:rgba(129,140,248,.28)}
+.room-btn.active::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--ac)}
 .room-btn.active strong{color:var(--tx)}
-.side-id{margin-top:auto;padding:10px;border-radius:10px;background:var(--sf);border:1px solid var(--bd);display:flex;flex-direction:column;gap:6px}
+.side-id{margin-top:auto;padding:12px;border-radius:12px;background:var(--sf);border:1px solid var(--bd);display:flex;flex-direction:column;gap:6px}
 .chat-main{display:flex;flex-direction:column;min-width:0;min-height:0}
-.chat-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid var(--bd);background:var(--sf)}
-.chat-pin{display:none;align-items:center;gap:8px;padding:7px 16px;background:var(--sf2);border-bottom:1px solid var(--bd);font-size:12px;color:var(--tx)}
-.chat-feed{flex:1;overflow-y:auto;padding:16px 18px;display:flex;flex-direction:column;gap:6px;scroll-behavior:smooth}
-.msg-row{display:flex;align-items:flex-end;gap:10px;max-width:86%}
-.msg-row.grouped{margin-top:-2px}
+.chat-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--bd);background:color-mix(in srgb,var(--sf) 92%,var(--rail))}
+.chat-pin{display:none;align-items:center;gap:8px;padding:8px 18px;background:var(--ac-bg);border-bottom:1px solid rgba(129,140,248,.22);font-size:12px;color:var(--tx)}
+.chat-feed{flex:1;overflow-y:auto;padding:18px 20px;display:flex;flex-direction:column;gap:8px;scroll-behavior:smooth}
+.msg-row{display:flex;align-items:flex-end;gap:10px;max-width:82%}
+.msg-row.grouped{margin-top:-3px}
 .msg-row.me{align-self:flex-end;flex-direction:row-reverse}
-.av{width:32px;height:32px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff;user-select:none}
+.av{width:34px;height:34px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff;user-select:none;box-shadow:0 2px 8px rgba(0,0,0,.22)}
 .av.spacer{visibility:hidden}
 .bubble-wrap{display:flex;flex-direction:column;min-width:0;max-width:100%}
 .msg-row.me .bubble-wrap{align-items:flex-end}
 .msg-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px;margin:0 4px 3px}
-.msg-meta strong{font-size:12.5px;color:var(--tx)}
-.bubble{background:var(--sf2);border:1px solid var(--bd);border-radius:12px 12px 12px 4px;padding:9px 13px;position:relative;min-width:72px}
-.msg-row.me .bubble{background:var(--me);border-color:var(--me-bd);border-radius:12px 12px 4px 12px}
-.msg-row.creator .bubble{border-left:2.5px solid var(--ok)}
-.msg-row.pinned .bubble{border-left:2.5px solid var(--ac)}
-.bubble-body{white-space:pre-wrap;word-break:break-word;font-size:13.8px;line-height:1.48}
-.quote-box{border-left:2px solid var(--bd2);background:var(--sf3);padding:5px 9px;border-radius:6px;margin-bottom:6px;font-size:11.5px;color:var(--mu);max-width:440px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.deck-box{margin-top:8px;padding:9px 12px;border-radius:9px;background:var(--sf3);border:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px}
-.b-acts{display:flex;gap:5px;margin:4px 4px 0;opacity:.85}
-.b-act{padding:2px 8px;border-radius:6px;border:1px solid var(--bd);background:var(--sf);color:var(--mu);font-size:11px;font-weight:500;cursor:pointer}
-.b-act:hover{color:var(--tx);border-color:var(--bd2)}
-.composer{border-top:1px solid var(--bd);background:var(--rail);padding:10px 14px;display:flex;flex-direction:column;gap:7px}
-.comp-row{display:flex;align-items:flex-end;gap:8px}
-.comp-row textarea{min-height:42px;max-height:140px;padding:10px 13px;border-radius:10px;background:var(--sf2);resize:none;line-height:1.4}
+.msg-meta strong{font-size:12.6px;color:var(--tx)}
+.bubble{background:var(--sf2);border:1px solid var(--bd);border-radius:14px 14px 14px 4px;padding:10px 14px;position:relative;min-width:72px}
+.msg-row.me .bubble{background:var(--me);border-color:var(--me-bd);border-radius:14px 14px 4px 14px}
+.msg-row.creator .bubble{border-left:3px solid var(--ok)}
+.msg-row.pinned .bubble{border-left:3px solid var(--ac)}
+.bubble-body{white-space:pre-wrap;word-break:break-word;font-size:13.8px;line-height:1.5}
+.quote-box{border-left:2px solid var(--bd2);background:var(--sf3);padding:6px 10px;border-radius:7px;margin-bottom:7px;font-size:11.5px;color:var(--mu);max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.deck-box{margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--sf3);border:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px}
+.b-acts{display:flex;gap:5px;margin:4px 4px 0;opacity:.72;transition:opacity .12s}
+.msg-row:hover .b-acts{opacity:1}
+.b-act{padding:2px 9px;border-radius:6px;border:1px solid var(--bd);background:var(--sf);color:var(--mu);font-size:11px;font-weight:500;cursor:pointer}
+.b-act:hover{color:var(--tx);border-color:var(--bd2);background:var(--sf2)}
+.composer{border-top:1px solid var(--bd);background:var(--rail);padding:12px 16px;display:flex;flex-direction:column;gap:8px}
+.comp-row{display:flex;align-items:flex-end;gap:10px}
+.comp-row textarea{min-height:44px;max-height:140px;padding:11px 14px;border-radius:11px;background:var(--sf2);border:1px solid var(--bd);resize:none;line-height:1.42}
+.comp-row textarea:focus{border-color:rgba(129,140,248,.55);box-shadow:0 0 0 3px rgba(129,140,248,.12)}
 .comp-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:var(--mu)}
-.id-bar{display:none;gap:8px;padding:8px 10px;border-radius:10px;background:var(--sf);border:1px solid var(--bd)}
+.id-bar{display:none;gap:8px;padding:10px 12px;border-radius:11px;background:var(--sf);border:1px solid var(--bd)}
 .id-bar.open{display:grid;grid-template-columns:1fr 1fr auto;align-items:end}
+
+/* === ADMIN OWNER CONSOLE === */
+.adm-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.adm-tabs{display:inline-flex;gap:4px;padding:4px;background:var(--sf);border:1px solid var(--bd);border-radius:12px;margin-bottom:16px;overflow-x:auto;max-width:100%}
+.adm-tab{padding:7px 14px;border-radius:8px;border:0;background:transparent;color:var(--mu);font:inherit;font-size:12.8px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
+.adm-tab:hover{color:var(--tx);background:var(--sf2)}
+.adm-tab.active{background:var(--ac-bg);color:var(--ac);box-shadow:inset 0 0 0 1px rgba(129,140,248,.28)}
+.adm-panel{display:none}.adm-panel.active{display:block}
+.adm-lock-ico{width:46px;height:46px;border-radius:13px;background:var(--ac-bg);border:1px solid rgba(129,140,248,.3);color:var(--ac);display:inline-flex;align-items:center;justify-content:center;margin-bottom:12px}
+.chart-box{position:relative}
+.chart-meta{display:flex;justify-content:space-between;font-size:11px;color:var(--mu);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin-bottom:4px}
 @media(max-width:780px){
   .wrap.chat-wrap{padding:10px 10px 10px}
   .chat-shell{grid-template-columns:1fr;height:calc(100vh - 118px)}
@@ -213,12 +227,16 @@ export function renderHomePage(
   nonce = "",
   totalDownloads = 0,
   stars = 0,
-  origin = "https://bridgerbase.sensegamein.workers.dev"
+  origin = "https://bridgerbase.sensegamein.workers.dev",
+  fullApkUrl = "",
+  linuxUrl = ""
 ): string {
   const ver = escapeHtml(`v${latestVer}`);
   const safeExe = escapeHtml(exeUrl);
   const safeApk = escapeHtml(apkUrl);
+  const safeFullApk = escapeHtml(fullApkUrl || apkUrl);
   const safeDmg = escapeHtml(dmgUrl);
+  const safeLinux = escapeHtml(linuxUrl || `https://github.com/${repo}/releases/latest`);
   const safeRepo = escapeHtml(repo);
   const safeOrigin = escapeHtml(origin);
   const nonceAttr = nonce ? ` nonce="${escapeHtml(nonce)}"` : "";
@@ -416,8 +434,8 @@ export function renderHomePage(
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
         </span>
         <div class="trust-note-body">
-          <div class="trust-note-title">100% MIT Open Source &amp; Zero Cloud Relay <span>SHA-256 Verified</span></div>
-          <div>Every release is built directly from public source with <a href="https://github.com/${safeRepo}/releases/latest" target="_blank" rel="noopener noreferrer">SHA-256 checksum verification</a> and zero cloud relay. Because APKs are sideloaded outside the Play Store, Google Play Protect can show a warning (<code>More details → Install anyway</code>) and VirusTotal/AV engines may flag generic heuristics on new builds. BridgerDroid offers both a clean <strong>Standard APK</strong> (no SMS, Call, or Accessibility permissions) and a <strong>Full APK</strong>.</div>
+          <div class="trust-note-title">100% MIT Open Source &amp; Zero Cloud Relay <span>Play-Protect Clean Standard APK</span></div>
+          <div>The default Android download is the <strong>Standard APK</strong> (zero SMS, Call, Notification Listener, or Accessibility permissions — installs cleanly without Google Play Protect blocking). Need full SMS, Notification Mirroring &amp; Auto-Clipboard? Grab the <a href="${safeFullApk}" rel="noopener noreferrer">Full APK</a> (install via USB ADB or Obtainium) or <a href="${safeLinux}" rel="noopener noreferrer">Linux (.AppImage / .deb)</a>. Every build includes <a href="https://github.com/${safeRepo}/releases/latest" target="_blank" rel="noopener noreferrer">SHA-256 checksums</a>.</div>
         </div>
       </aside>
     </section>
@@ -918,10 +936,17 @@ document.getElementById('fbSend').addEventListener('click', async ()=>{
   } catch(_){ er.textContent = 'Network error — please retry.'; er.style.display = 'block'; }
   btn.disabled = false; btn.textContent = 'Submit Report';
 });
+const PLANNED_ROADMAP = [
+  { category: 'security', status: 'in-progress', message: 'Free open-source code signing for Windows & macOS installers (no SmartScreen or Gatekeeper warnings)' },
+  { category: 'linux', status: 'in-progress', message: 'Full Wayland remote input (libei / xdg-desktop-portal) & PipeWire screen sharing on Linux' },
+  { category: 'ios', status: 'planned', message: 'Native iOS & iPadOS companion app with Local Network pairing, Clipboard & Desk Stand' },
+  { category: 'feature', status: 'planned', message: 'Multi-PC quick switcher, synced custom decks & encrypted LAN profile backup' },
+  { category: 'feature', status: 'planned', message: 'Wireless ADB auto-pair & seamless Bluetooth Low Energy proximity wake' }
+];
 fetch('/v1/roadmap').then(r=>r.json()).then(d=>{
   const box = document.getElementById('roadmap'); box.replaceChildren();
-  if(!d.items || d.items.length===0){ box.appendChild(el('div','mu','No approved roadmap items yet — suggest one!')); return; }
-  for(const it of d.items){
+  const items = [...(d.items || []), ...PLANNED_ROADMAP];
+  for(const it of items){
     const row = el('div','bubble'); row.style.marginBottom='8px'; row.style.borderRadius='14px';
     const hd = el('div','msg-meta'); hd.style.margin='0 0 4px';
     hd.appendChild(el('span','pill ac',it.category));
@@ -937,64 +962,138 @@ fetch('/v1/roadmap').then(r=>r.json()).then(d=>{
 
 export function renderAdminPage(siteName: string, nonce = ""): string {
   const body = `
-<div class="card" id="loginCard" style="max-width:460px;margin:28px auto">
-  <h2 style="margin:0 0 6px">Owner Admin Login</h2>
-  <p class="mu" style="margin:0 0 12px;font-size:12.5px">Constant-time secret verification, HMAC-SHA256 HttpOnly cookie, and 5-attempt / 15m brute-force lockout.</p>
-  <div id="loginErr" class="banner err" style="display:none"></div>
-  <label>ADMIN_SECRET</label>
-  <input id="admPass" type="password" autocomplete="current-password" placeholder="Enter admin secret">
-  <div style="margin-top:12px"><button class="btn" id="loginBtn" type="button" style="width:100%">Sign In</button></div>
+<div class="card" id="loginCard" style="max-width:440px;margin:44px auto;text-align:center;padding:28px 26px">
+  <div class="adm-lock-ico" aria-hidden="true">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+  </div>
+  <h2 style="margin:0 0 6px;letter-spacing:-.02em">Owner Protected Console</h2>
+  <p class="mu" style="margin:0 0 16px;font-size:12.5px">Restricted exclusively to the ${escapeHtml(siteName)} owner. Uses constant-time verification, HMAC-SHA256 HttpOnly cookie, CSRF Origin lock &amp; 5-attempt / 15m lockout.</p>
+  <div class="chips" style="justify-content:center;margin-bottom:14px">
+    <span class="pill ok">CSRF Locked</span>
+    <span class="pill ac">HttpOnly Cookie</span>
+    <span class="pill">No-Index</span>
+  </div>
+  <div id="loginErr" class="banner err" style="display:none;text-align:left"></div>
+  <label style="text-align:left">Owner Secret (ADMIN_SECRET)</label>
+  <input id="admPass" type="password" autocomplete="current-password" placeholder="Enter owner admin secret">
+  <div style="margin-top:14px"><button class="btn" id="loginBtn" type="button" style="width:100%">Unlock Owner Console</button></div>
 </div>
 <div id="dashWrap" style="display:none">
-  <div class="row" style="border:0;padding:0 0 10px">
-    <h2 style="margin:0">${escapeHtml(siteName)} Analytics &amp; Moderation</h2>
-    <button class="btn out sm" id="logoutBtn" type="button">Sign Out</button>
-  </div>
-  <div class="grid" id="kpiGrid"></div>
-  <div class="grid2" style="margin-top:14px">
-    <div class="card"><h3 style="margin:0 0 8px">30-Day App DAU Trend</h3><div id="dauChart"></div></div>
-    <div class="card"><h3 style="margin:0 0 8px">30-Day Website Visitors</h3><div id="siteChart"></div></div>
-  </div>
-  <div class="grid2">
-    <div class="card"><h3 style="margin:0 0 8px">Version Adoption (7d)</h3><div id="verBars"></div></div>
-    <div class="card"><h3 style="margin:0 0 8px">Real Downloads per Release</h3><div id="perVerBox"></div></div>
-  </div>
-  <div class="card"><h3 style="margin:0 0 8px">Live Owner Alert Toggles (Zero Redeploys)</h3><div id="alertControls"></div></div>
-  <div class="card">
-    <div class="row" style="border:0;padding:0 0 10px">
-      <h3 style="margin:0">Unified Feedback &amp; Crash Inbox</h3>
-      <div class="chips"><button class="btn out sm" id="expJsonBtn" type="button">Export JSON</button><button class="btn out sm" id="expCsvBtn" type="button">Export CSV</button></div>
+  <div class="adm-head">
+    <div>
+      <div class="chips" style="margin-bottom:4px">
+        <span class="pill ok"><span class="dot"></span>Owner Protected</span>
+        <span class="pill ac">Live Edge Console</span>
+      </div>
+      <h2 style="margin:0;letter-spacing:-.02em">${escapeHtml(siteName)} Analytics &amp; Moderation</h2>
     </div>
-    <div id="inbox"></div>
-  </div>
-  <div class="card">
-    <h3 style="margin:0 0 8px">Chat Moderation &amp; Verified Creator Reply</h3>
-    <div class="grid2" style="margin-bottom:8px">
-      <select id="modRoom"><option value="general">#general</option><option value="help-and-setup">#help-and-setup</option><option value="deck-sharing">#deck-sharing</option><option value="feature-ideas">#feature-ideas</option></select>
-      <input id="creatorText" maxlength="2000" placeholder="Post reply with verified Creator badge (max 2,000 chars)...">
+    <div class="chips">
+      <button class="btn out sm" id="refreshBtn" type="button">Refresh</button>
+      <button class="btn out sm" id="logoutBtn" type="button">Sign Out</button>
     </div>
-    <button class="btn sm tonal" id="creatorSend" type="button">Post as Creator</button>
-    <div id="modList" style="margin-top:12px"></div>
+  </div>
+  <div class="adm-tabs" role="tablist" id="admTabBar">
+    <button class="adm-tab active" data-tab="overview" type="button">Overview</button>
+    <button class="adm-tab" data-tab="alerts" type="button">Alerts</button>
+    <button class="adm-tab" data-tab="inbox" type="button">Inbox</button>
+    <button class="adm-tab" data-tab="moderation" type="button">Moderation</button>
+  </div>
+  <div class="adm-panel active" id="panel-overview">
+    <div class="grid" id="kpiGrid"></div>
+    <div class="grid" id="channelGrid" style="margin-top:12px"></div>
+    <div class="grid2" style="margin-top:14px">
+      <div class="card"><h3 style="margin:0 0 8px">30-Day App DAU Trend</h3><div id="dauChart"></div></div>
+      <div class="card"><h3 style="margin:0 0 8px">30-Day Website Visitors</h3><div id="siteChart"></div></div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h3 style="margin:0 0 8px">Version Adoption (7d)</h3><div id="verBars"></div></div>
+      <div class="card"><h3 style="margin:0 0 8px">Real Downloads per Release</h3><div id="perVerBox"></div></div>
+    </div>
+  </div>
+  <div class="adm-panel" id="panel-alerts">
+    <div class="card"><h3 style="margin:0 0 8px">Live Owner Alert Toggles (Zero Redeploys)</h3><div id="alertControls"></div></div>
+  </div>
+  <div class="adm-panel" id="panel-inbox">
+    <div class="card">
+      <div class="row" style="border:0;padding:0 0 10px">
+        <div class="chips"><h3 style="margin:0">Unified Feedback &amp; Crash Inbox</h3><span class="pill ac" id="inboxCount">0</span></div>
+        <div class="chips"><button class="btn out sm" id="expJsonBtn" type="button">Export JSON</button><button class="btn out sm" id="expCsvBtn" type="button">Export CSV</button></div>
+      </div>
+      <div class="grid3" style="margin-bottom:10px">
+        <input id="inboxSearch" placeholder="Search message, device, contact, #id...">
+        <select id="inboxCatFilter"><option value="all">All Categories</option><option value="crash">Crash</option><option value="bug">Bug</option><option value="feature">Feature</option><option value="help">Help / Question</option><option value="praise">Praise</option></select>
+        <select id="inboxStatusFilter"><option value="all">All Statuses</option><option value="new">New</option><option value="replied">Replied</option><option value="fixed">Fixed</option></select>
+      </div>
+      <div id="inbox"></div>
+    </div>
+  </div>
+  <div class="adm-panel" id="panel-moderation">
+    <div class="card">
+      <h3 style="margin:0 0 8px">Chat Moderation &amp; Verified Creator Reply</h3>
+      <div class="grid2" style="margin-bottom:8px">
+        <select id="modRoom"><option value="general">#general</option><option value="help-and-setup">#help-and-setup</option><option value="deck-sharing">#deck-sharing</option><option value="feature-ideas">#feature-ideas</option></select>
+        <input id="creatorText" maxlength="2000" placeholder="Post reply with verified Creator badge (max 2,000 chars)...">
+      </div>
+      <button class="btn sm tonal" id="creatorSend" type="button">Post as Creator</button>
+      <div id="modList" style="margin-top:12px"></div>
+    </div>
   </div>
 </div>`;
   const js = `
 let lastData = null;
+document.querySelectorAll('#admTabBar .adm-tab').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    document.querySelectorAll('#admTabBar .adm-tab').forEach(b=>b.classList.remove('active'));
+    document.querySelectorAll('.adm-panel').forEach(p=>p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('panel-'+btn.dataset.tab)?.classList.add('active');
+  });
+});
 function sparkSvg(points, color){
   if(!points || points.length===0) return el('div','mu','No data yet.');
   const max = Math.max(1, ...points.map(p=>p.v));
-  const w=360, h=120, pad=10;
+  const w=380, h=132, pad=12;
   const ns = 'http://www.w3.org/2000/svg';
+  const wrap = el('div','chart-box');
+  const meta = el('div','chart-meta');
+  meta.appendChild(el('span','', (points[0]?.date||'') + ' → ' + (points[points.length-1]?.date||'')));
+  meta.appendChild(el('span','', 'Peak: ' + max));
+  wrap.appendChild(meta);
   const svg = document.createElementNS(ns,'svg');
   svg.setAttribute('viewBox','0 0 '+w+' '+h); svg.setAttribute('class','chart-svg');
-  const d = points.map((p,i)=>{
-    const x = pad + (points.length===1 ? w/2 : i*(w-pad*2)/(points.length-1));
+  [0.25, 0.5, 0.75, 1].forEach(f=>{
+    const y = h - pad - f*(h-pad*2);
+    const gl = document.createElementNS(ns,'line');
+    gl.setAttribute('x1', String(pad)); gl.setAttribute('x2', String(w-pad));
+    gl.setAttribute('y1', y.toFixed(1)); gl.setAttribute('y2', y.toFixed(1));
+    gl.setAttribute('stroke','rgba(255,255,255,0.07)'); gl.setAttribute('stroke-width','1');
+    svg.appendChild(gl);
+  });
+  const coords = points.map((p,i)=>{
+    const x = pad + (points.length===1 ? (w-pad*2)/2 : i*(w-pad*2)/(points.length-1));
     const y = h - pad - (p.v/max)*(h-pad*2);
-    return (i===0?'M':'L')+x.toFixed(1)+','+y.toFixed(1);
-  }).join(' ');
+    return {x, y, p};
+  });
+  const lineD = coords.map((c,i)=>(i===0?'M':'L')+c.x.toFixed(1)+','+c.y.toFixed(1)).join(' ');
+  const areaD = lineD + ' L'+coords[coords.length-1].x.toFixed(1)+','+(h-pad)+' L'+coords[0].x.toFixed(1)+','+(h-pad)+' Z';
+  const area = document.createElementNS(ns,'path');
+  area.setAttribute('d', areaD); area.setAttribute('fill', color); area.setAttribute('fill-opacity','0.14');
+  svg.appendChild(area);
   const path = document.createElementNS(ns,'path');
-  path.setAttribute('d',d); path.setAttribute('fill','none'); path.setAttribute('stroke',color); path.setAttribute('stroke-width','2.6');
+  path.setAttribute('d', lineD); path.setAttribute('fill','none'); path.setAttribute('stroke',color); path.setAttribute('stroke-width','2.4');
+  path.setAttribute('stroke-linecap','round'); path.setAttribute('stroke-linejoin','round');
   svg.appendChild(path);
-  return svg;
+  coords.forEach(c=>{
+    const dot = document.createElementNS(ns,'circle');
+    dot.setAttribute('cx', c.x.toFixed(1)); dot.setAttribute('cy', c.y.toFixed(1));
+    dot.setAttribute('r', points.length <= 16 ? '3.5' : '2.2'); dot.setAttribute('fill', color);
+    const tip = document.createElementNS(ns,'title');
+    tip.textContent = (c.p.date||'') + ': ' + c.p.v;
+    dot.appendChild(tip);
+    svg.appendChild(dot);
+  });
+  wrap.appendChild(svg);
+  return wrap;
 }
 function makeSwitch(label, val, onToggle, badge){
   const r = el('div','row');
@@ -1017,14 +1116,32 @@ async function loadDash(){
 
   const kg = document.getElementById('kpiGrid'); kg.replaceChildren();
   const snap = d.latest_snapshot || {};
+  const openNew = (d.feedback||[]).filter(f=>f.status==='new').length;
   [
     ['Real Downloads (.exe / .apk)', (snap.exe_downloads||0)+' / '+(snap.apk_downloads||0)],
     ["Today's App DAU", String(d.dau_today||0)],
     ['7-Day Avg DAU', String(d.dau_7d_avg||0)],
     ['Site Visitors (Today / 7d)', (d.site_today||0)+' / '+(d.site_7d||0)],
     ['New Installs (Today)', String(d.new_today||0)],
-    ['GitHub Stars', String(snap.stars||0)]
+    ['Unread Inbox / Stars', openNew+' / '+(snap.stars||0)]
   ].forEach(([l,v])=>{ const k=el('div','kpi'); k.appendChild(el('div','lbl',l)); k.appendChild(el('div','val',v)); kg.appendChild(k); });
+
+  const cg = document.getElementById('channelGrid'); cg.replaceChildren();
+  const as = d.alert_settings || {};
+  const chCfg = d.channels_configured || {};
+  const chStatus = (cfg, on)=> !cfg ? 'Not Set' : (as.master_enabled && on ? 'Active' : 'Paused');
+  [
+    ['Alert Master', as.master_enabled ? 'Online' : 'Muted', !!as.master_enabled],
+    ['ntfy.sh Push', chStatus(chCfg.ntfy, as.ntfy_enabled), !!(chCfg.ntfy && as.master_enabled && as.ntfy_enabled)],
+    ['WhatsApp', chStatus(chCfg.wa, as.wa_enabled), !!(chCfg.wa && as.master_enabled && as.wa_enabled)],
+    ['Telegram / Discord', chStatus(chCfg.extra, as.extra_enabled), !!(chCfg.extra && as.master_enabled && as.extra_enabled)]
+  ].forEach(([l,v,ok])=>{
+    const k=el('div','kpi');
+    k.appendChild(el('div','lbl',l));
+    const badge = el('span','pill'+(ok?' ok':''),v); badge.style.marginTop='6px'; badge.style.display='inline-flex';
+    k.appendChild(badge);
+    cg.appendChild(k);
+  });
 
   document.getElementById('dauChart').replaceChildren(sparkSvg(d.dau_series||[], '#7c8cff'));
   document.getElementById('siteChart').replaceChildren(sparkSvg(d.site_series||[], '#34d399'));
@@ -1118,13 +1235,33 @@ async function loadDash(){
   testRow.appendChild(testBtn); testRow.appendChild(testOut);
   ac.appendChild(testRow);
 
-  const ib = document.getElementById('inbox'); ib.replaceChildren();
-  if(!(d.feedback||[]).length) ib.appendChild(el('div','mu','Inbox is spotless!'));
-  for(const f of (d.feedback||[])){
+  renderInbox();
+  loadModChat();
+}
+function renderInbox(){
+  const ib = document.getElementById('inbox'); if(!ib) return;
+  ib.replaceChildren();
+  const all = lastData?.feedback || [];
+  const q = (document.getElementById('inboxSearch')?.value || '').trim().toLowerCase();
+  const cat = document.getElementById('inboxCatFilter')?.value || 'all';
+  const stf = document.getElementById('inboxStatusFilter')?.value || 'all';
+  const rows = all.filter(f=>{
+    if(cat!=='all' && f.category!==cat) return false;
+    if(stf!=='all' && f.status!==stf) return false;
+    if(q){
+      const hay = ('#'+f.id+' '+(f.category||'')+' '+(f.status||'')+' '+(f.source||'')+' '+(f.device_model||'')+' '+(f.contact||'')+' '+(f.message||'')+' '+(f.crash_log||'')).toLowerCase();
+      if(!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const cnt = document.getElementById('inboxCount');
+  if(cnt) cnt.textContent = rows.length + (rows.length!==all.length ? ' / '+all.length : '');
+  if(!rows.length){ ib.appendChild(el('div','mu', all.length ? 'No matching items.' : 'Inbox is spotless!')); return; }
+  for(const f of rows){
     const box = el('div','bubble'); box.style.marginBottom='10px'; box.style.borderRadius='16px';
     const hd = el('div','msg-meta'); hd.style.margin='0 0 6px';
     hd.appendChild(el('span','pill ac',f.category));
-    hd.appendChild(el('span','pill ok',f.status));
+    hd.appendChild(el('span','pill'+(f.status==='fixed'?' ok':''),f.status));
     hd.appendChild(el('span','pill',f.source));
     if(f.device_model) hd.appendChild(el('span','pill',f.device_model));
     if(f.contact) hd.appendChild(el('span','pill',f.contact));
@@ -1144,7 +1281,6 @@ async function loadDash(){
     box.appendChild(acts);
     ib.appendChild(box);
   }
-  loadModChat();
 }
 async function loadModChat(){
   const room = document.getElementById('modRoom').value;
@@ -1178,6 +1314,12 @@ document.getElementById('loginBtn').addEventListener('click', async ()=>{
   const d = await r.json();
   if(!r.ok){ er.textContent = d.error||'Invalid secret'; er.style.display='block'; } else { document.getElementById('admPass').value=''; loadDash(); }
 });
+document.getElementById('admPass').addEventListener('keydown', (e)=>{ if(e.key==='Enter') document.getElementById('loginBtn').click(); });
+document.getElementById('creatorText').addEventListener('keydown', (e)=>{ if(e.key==='Enter') document.getElementById('creatorSend').click(); });
+document.getElementById('refreshBtn').addEventListener('click', loadDash);
+document.getElementById('inboxSearch').addEventListener('input', renderInbox);
+document.getElementById('inboxCatFilter').addEventListener('change', renderInbox);
+document.getElementById('inboxStatusFilter').addEventListener('change', renderInbox);
 document.getElementById('logoutBtn').addEventListener('click', async ()=>{ await fetch('/api/admin/logout',{method:'POST'}); loadDash(); });
 document.getElementById('modRoom').addEventListener('change', loadModChat);
 document.getElementById('creatorSend').addEventListener('click', async ()=>{

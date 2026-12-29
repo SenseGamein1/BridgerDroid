@@ -216,7 +216,7 @@ export function isWithinQuietHours(hour: number, startHour: number, endHour: num
 
 export const ALLOWED_PLATFORMS = new Set(["win11", "android", "macos", "ios", "linux", "unknown"]);
 export const ALLOWED_PAGES = new Set(["home", "chat", "feedback"]);
-export const ALLOWED_SOURCES = new Set(["web", "win11", "android", "macos", "ios"]);
+export const ALLOWED_SOURCES = new Set(["web", "win11", "android", "macos", "ios", "linux"]);
 export const SEMVER_RE = /^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[a-zA-Z0-9.]{1,12})?$/;
 export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 

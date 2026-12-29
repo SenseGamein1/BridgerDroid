@@ -5,6 +5,13 @@ import android.content.pm.PackageManager
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -136,28 +143,45 @@ fun TrackpadScreen(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = bridgerScrollPadding(horizontal = 16, top = 12, extraBottom = 96),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item(key = "control_switcher") {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                listOf("Trackpad", "Cam & Mic", "Sketch").forEachIndexed { idx, lbl ->
-                    SegmentedButton(
-                        selected = subMode == idx,
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            subMode = idx
-                        },
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = 3),
-                        label = { Text(lbl, maxLines = 1) }
-                    )
-                }
+    Column(modifier = Modifier.fillMaxSize()) {
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            listOf("Trackpad", "Cam & Mic", "Sketch").forEachIndexed { idx, lbl ->
+                SegmentedButton(
+                    selected = subMode == idx,
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        subMode = idx
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = 3),
+                    colors = SegmentedButtonDefaults.colors(
+                        activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    label = { Text(lbl, maxLines = 1) }
+                )
             }
         }
 
-        if (subMode == 0) item(key = "mod_bar") {
+        AnimatedContent(
+            targetState = subMode,
+            transitionSpec = {
+                val dir = if (targetState > initialState) 1 else -1
+                (slideInHorizontally(tween(180)) { it / 6 * dir } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(140)) { -it / 6 * dir } + fadeOut(tween(110)))
+            },
+            label = "trackpad_sub_switch",
+            modifier = Modifier.weight(1f)
+        ) { activeMode ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = bridgerScrollPadding(horizontal = 16, top = 4, extraBottom = 96),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+        if (activeMode == 0) item(key = "mod_bar") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item {
                     FilterChip(
@@ -178,7 +202,7 @@ fun TrackpadScreen(
             }
         }
 
-        if (subMode == 0 && presentationMode) {
+        if (activeMode == 0 && presentationMode) {
             item(key = "present_controls") {
                 Row(
                     modifier = Modifier.fillMaxWidth().height(150.dp),
@@ -204,11 +228,12 @@ fun TrackpadScreen(
             }
         }
 
-        if (subMode == 0) item(key = "pad") {
+        if (activeMode == 0) item(key = "pad") {
+            val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
             val padHeight = when (padSize) {
-                "large" -> 360.dp
-                "huge" -> 500.dp
-                else -> 230.dp
+                "large" -> (screenH * 0.42f).coerceIn(200f, 360f).dp
+                "huge" -> (screenH * 0.56f).coerceIn(240f, 480f).dp
+                else -> (screenH * 0.30f).coerceIn(155f, 230f).dp
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -300,7 +325,7 @@ fun TrackpadScreen(
             }
         }
 
-        if (subMode == 0) item(key = "buttons") {
+        if (activeMode == 0) item(key = "buttons") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -320,7 +345,7 @@ fun TrackpadScreen(
             }
         }
 
-        if (subMode == 0) item(key = "scroll_gestures") {
+        if (activeMode == 0) item(key = "scroll_gestures") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -340,7 +365,7 @@ fun TrackpadScreen(
             }
         }
 
-        if (subMode == 0) item(key = "sensitivity") {
+        if (activeMode == 0) item(key = "sensitivity") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -357,7 +382,7 @@ fun TrackpadScreen(
             }
         }
 
-        if (subMode == 0) item(key = "live_keyboard") {
+        if (activeMode == 0) item(key = "live_keyboard") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -455,7 +480,7 @@ fun TrackpadScreen(
             }
         }
 
-        if (subMode == 1) item(key = "wireless_headset_combo") {
+        if (activeMode == 1) item(key = "wireless_headset_combo") {
             val relayState by (service?.audioRelayModule?.state?.collectAsState() ?: remember {
                 mutableStateOf(io.bridgerdroid.app.modules.AudioRelayUiState())
             })
@@ -503,7 +528,7 @@ fun TrackpadScreen(
             }
         }
 
-        if (subMode == 1) item(key = "mic_only") {
+        if (activeMode == 1) item(key = "mic_only") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -584,7 +609,7 @@ fun TrackpadScreen(
             }
         }
 
-        if (subMode == 1) item(key = "use_as_camera") {
+        if (activeMode == 1) item(key = "use_as_camera") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -680,11 +705,11 @@ fun TrackpadScreen(
             }
         }
 
-        if (subMode == 2) item(key = "sketch_pad") {
+        if (activeMode == 2) item(key = "sketch_pad") {
             SketchPadCard(service = service, onBanner = onBanner)
         }
 
-        if (subMode == 2) item(key = "power") {
+        if (activeMode == 2) item(key = "power") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -704,6 +729,8 @@ fun TrackpadScreen(
                         }
                     }
                 }
+            }
+        }
             }
         }
     }

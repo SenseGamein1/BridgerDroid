@@ -6,10 +6,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.service.notification.NotificationListenerService
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -28,10 +26,10 @@ import io.bridgerdroid.app.core.WakeOnLan
 import io.bridgerdroid.app.proto.PowerAction
 import io.bridgerdroid.app.core.DiagnosticsLog
 import io.bridgerdroid.app.core.DiscoveryManager
+import io.bridgerdroid.app.core.EditionCapabilities
 import io.bridgerdroid.app.core.IdentityManager
 import io.bridgerdroid.app.core.SessionClient
 import io.bridgerdroid.app.modules.AudioRelayModule
-import io.bridgerdroid.app.modules.BridgeNotificationListener
 import io.bridgerdroid.app.modules.CameraStreamModule
 import io.bridgerdroid.app.modules.ClipboardModule
 import io.bridgerdroid.app.modules.CommsModule
@@ -39,7 +37,6 @@ import io.bridgerdroid.app.modules.DockModule
 import io.bridgerdroid.app.modules.GalleryModule
 import io.bridgerdroid.app.modules.MicModule
 import io.bridgerdroid.app.modules.MirrorModule
-import io.bridgerdroid.app.modules.TermuxBridge
 import io.bridgerdroid.app.modules.TransferModule
 import io.bridgerdroid.app.tiles.ClipboardGrabActivity
 import io.bridgerdroid.app.ui.MainActivity
@@ -85,8 +82,6 @@ class BridgeForegroundService : Service() {
         private set
     lateinit var mirrorModule: MirrorModule
         private set
-    lateinit var termuxBridge: TermuxBridge
-        private set
     lateinit var moduleManager: ModuleManager
         private set
 
@@ -115,7 +110,7 @@ class BridgeForegroundService : Service() {
         audioRelayModule = AudioRelayModule(session)
         cameraStreamModule = CameraStreamModule(this, session)
         mirrorModule = MirrorModule(this, session)
-        termuxBridge = TermuxBridge(this, session, clipboardModule)
+        EditionCapabilities.initTermux(this, session, clipboardModule)
         val prefs = getSharedPreferences("bridgerdroid_prefs", Context.MODE_PRIVATE)
         _minimizeNotif.value = prefs.getBoolean("minimize_persistent_notif", false)
         _connectionAlertsEnabled.value = prefs.getBoolean("connection_alerts_enabled", true)
@@ -130,7 +125,7 @@ class BridgeForegroundService : Service() {
                 "audio_relay" -> if (enabled) audioRelayModule.startListener(serviceScope) else audioRelayModule.stopAll()
                 "virtual_camera" -> if (enabled) cameraStreamModule.startListener(serviceScope) else cameraStreamModule.stopAll()
                 "screen_mirror" -> if (enabled) mirrorModule.startListener(serviceScope) else mirrorModule.stopAll()
-                "termux_hooks" -> if (enabled) termuxBridge.start(serviceScope) else termuxBridge.stop()
+                "termux_hooks" -> if (enabled) EditionCapabilities.startTermux(serviceScope) else EditionCapabilities.stopTermux()
             }
         }
 
@@ -142,9 +137,8 @@ class BridgeForegroundService : Service() {
         transferModule.start(serviceScope)
         if (moduleManager.isEnabled("clipboard")) clipboardModule.start(serviceScope)
         if (moduleManager.isEnabled("gallery")) galleryModule.start(serviceScope)
-        if (moduleManager.isEnabled("notifications") || moduleManager.isEnabled("calls_sms")) {
-            commsModule.start(serviceScope)
-        }
+        // Always start commsModule so Find My Phone, Ringer, DND, Telemetry & PC media work in BOTH editions!
+        commsModule.start(serviceScope)
         if (moduleManager.isEnabled("pc_dock") || moduleManager.isEnabled("peripherals")) {
             dockModule.start(serviceScope)
         }
@@ -161,24 +155,26 @@ class BridgeForegroundService : Service() {
             mirrorModule.startListener(serviceScope)
         }
         if (moduleManager.isEnabled("termux_hooks")) {
-            termuxBridge.start(serviceScope)
+            EditionCapabilities.startTermux(serviceScope)
         }
 
-        BridgeNotificationListener.onOtpDetected = { otp ->
-            if (moduleManager.isEnabled("otp_bridge")) {
-                clipboardModule.sendOtpAlert(serviceScope, otp)
-            }
-        }
-        BridgeNotificationListener.onNotificationEvent = { event ->
-            if (moduleManager.isEnabled("notifications") && session.state.value.connected) {
-                session.sendEnvelope(serviceScope) {
-                    setNotificationEvent(event)
+        EditionCapabilities.bindNotificationCallbacks(
+            onOtp = { otp ->
+                if (moduleManager.isEnabled("otp_bridge")) {
+                    clipboardModule.sendOtpAlert(serviceScope, otp)
                 }
-                true
-            } else {
-                false
+            },
+            onEvent = { event ->
+                if (moduleManager.isEnabled("notifications") && session.state.value.connected) {
+                    session.sendEnvelope(serviceScope) {
+                        setNotificationEvent(event)
+                    }
+                    true
+                } else {
+                    false
+                }
             }
-        }
+        )
 
         serviceScope.launch {
             session.state.collectLatest { st ->
@@ -229,17 +225,7 @@ class BridgeForegroundService : Service() {
     }
 
     private fun requestNotifListenerRebind() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
-            BridgeNotificationListener.isEnabled(this) &&
-            BridgeNotificationListener.instance == null
-        ) {
-            runCatching {
-                NotificationListenerService.requestRebind(
-                    ComponentName(this, BridgeNotificationListener::class.java)
-                )
-                DiagnosticsLog.info("Service", "Requested NotificationListenerService rebind")
-            }
-        }
+        EditionCapabilities.requestNotificationListenerRebind(this)
     }
 
     private fun registerNetworkWake() {
@@ -270,6 +256,7 @@ class BridgeForegroundService : Service() {
                 audioRelayModule.stopAll()
                 mirrorModule.stopMirroring()
             }
+            ACTION_STOP_RINGING -> commsModule.stopRinging()
             ACTION_PUSH_CLIPBOARD -> clipboardModule.pushCurrentClipboard(serviceScope)
             ACTION_LOCK_PC -> dockModule.sendPower(serviceScope, PowerAction.POWER_LOCK)
             ACTION_MUTE_PC_MIC -> dockModule.triggerTile(
@@ -372,9 +359,8 @@ class BridgeForegroundService : Service() {
             runCatching { cm?.unregisterNetworkCallback(cb) }
         }
         networkCallback = null
-        BridgeNotificationListener.onOtpDetected = null
-        BridgeNotificationListener.onNotificationEvent = null
-        termuxBridge.stop()
+        EditionCapabilities.clearNotificationCallbacks()
+        EditionCapabilities.stopTermux()
         mirrorModule.stopAll()
         cameraStreamModule.stopAll()
         audioRelayModule.stopAll()
@@ -524,6 +510,7 @@ class BridgeForegroundService : Service() {
         private const val EVENT_NOTIF_ID = 1002
         const val ACTION_STOP = "io.bridgerdroid.app.STOP_BRIDGE"
         const val ACTION_STOP_MEDIA_STREAMS = "io.bridgerdroid.app.STOP_MEDIA_STREAMS"
+        const val ACTION_STOP_RINGING = "io.bridgerdroid.app.STOP_RINGING"
         const val ACTION_PUSH_CLIPBOARD = "io.bridgerdroid.app.PUSH_CLIPBOARD"
         const val ACTION_LOCK_PC = "io.bridgerdroid.app.LOCK_PC"
         const val ACTION_WAKE_PC = "io.bridgerdroid.app.WAKE_PC"

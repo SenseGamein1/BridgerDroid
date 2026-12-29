@@ -1,5 +1,6 @@
 package io.bridgerdroid.app.service
 
+import io.bridgerdroid.app.BuildConfig
 import io.bridgerdroid.app.core.DiagnosticsLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,13 +21,15 @@ data class FeatureModuleInfo(
 class ModuleManager(
     private val onToggleChanged: (key: String, enabled: Boolean) -> Unit = { _, _ -> }
 ) {
+    private val fullOnlyKeys = setOf("otp_bridge", "notifications", "calls_sms", "termux_hooks")
+
     private val _states = MutableStateFlow(
         linkedMapOf(
             "clipboard" to true,
-            "otp_bridge" to true,
+            "otp_bridge" to BuildConfig.IS_FULL_EDITION,
             "gallery" to true,
-            "notifications" to true,
-            "calls_sms" to true,
+            "notifications" to BuildConfig.IS_FULL_EDITION,
+            "calls_sms" to BuildConfig.IS_FULL_EDITION,
             "pc_dock" to true,
             "peripherals" to true,
             "mic_only" to true,
@@ -39,6 +42,7 @@ class ModuleManager(
     val states: StateFlow<Map<String, Boolean>> = _states.asStateFlow()
 
     fun setModuleEnabled(key: String, enabled: Boolean) {
+        if (!BuildConfig.IS_FULL_EDITION && key in fullOnlyKeys) return
         val next = LinkedHashMap(_states.value)
         next[key] = enabled
         _states.value = next
@@ -46,13 +50,20 @@ class ModuleManager(
         DiagnosticsLog.info("Modules", "Module '$key' -> ${if (enabled) "enabled" else "disabled (unloaded)"}")
     }
 
-    fun isEnabled(key: String): Boolean = _states.value[key] == true
+    fun isEnabled(key: String): Boolean {
+        if (!BuildConfig.IS_FULL_EDITION && key in fullOnlyKeys) return false
+        return _states.value[key] == true
+    }
 
     fun descriptors(statesMap: Map<String, Boolean>): List<FeatureModuleInfo> = listOf(
         FeatureModuleInfo(
             key = "clipboard",
             title = "Clipboard & History Sync",
-            summary = "Two-way PC ↔ Phone clipboard sync with searchable history, pinning & 60s sensitive auto-purge.",
+            summary = if (BuildConfig.IS_FULL_EDITION) {
+                "Two-way PC ↔ Phone clipboard sync with searchable history, pinning & 60s sensitive auto-purge."
+            } else {
+                "PC → Phone auto-sync plus instant Phone → PC push via Quick Settings tile or Share Sheet (Play-Protect clean)."
+            },
             availableNow = true,
             enabled = statesMap["clipboard"] == true
         ),
@@ -60,14 +71,14 @@ class ModuleManager(
             key = "otp_bridge",
             title = "OTP Auto-Detect & PC Auto-Type",
             summary = "Detects SMS & app OTPs locally, copies to Windows clipboard & types via Ctrl+Shift+V.",
-            availableNow = true,
+            availableNow = BuildConfig.IS_FULL_EDITION,
             enabled = statesMap["otp_bridge"] == true
         ),
         FeatureModuleInfo(
             key = "notifications",
             title = "ALL Notifications (incl. Android System)",
             summary = "Mirrors every app AND Android/One UI system notification to Windows Toasts with Quick Reply & synced dismissal.",
-            availableNow = true,
+            availableNow = BuildConfig.IS_FULL_EDITION,
             enabled = statesMap["notifications"] == true
         ),
         FeatureModuleInfo(
@@ -81,7 +92,7 @@ class ModuleManager(
             key = "calls_sms",
             title = "Calls, SMS, Telemetry & Find Phone",
             summary = "Incoming call banners, SMTC auto-pause PC media, SMS sync, battery alerts & ring on Silent mode.",
-            availableNow = true,
+            availableNow = BuildConfig.IS_FULL_EDITION,
             enabled = statesMap["calls_sms"] == true
         ),
         FeatureModuleInfo(
@@ -115,7 +126,7 @@ class ModuleManager(
         FeatureModuleInfo(
             key = "virtual_camera",
             title = "Phone Virtual Webcam",
-            summary = "Stream Front or Rear Camera2 frames to Windows 11 Virtual Camera (BridgerDroid Camera).",
+            summary = "Stream Front or Rear Camera2 frames to Windows Virtual Camera (BridgerDroid Camera).",
             availableNow = true,
             enabled = statesMap["virtual_camera"] == true
         ),
@@ -123,7 +134,7 @@ class ModuleManager(
             key = "termux_hooks",
             title = "Two-Way Termux Hooks",
             summary = "Trigger Termux scripts from PC Dock tiles and post alerts/clipboard from local curl endpoint.",
-            availableNow = true,
+            availableNow = BuildConfig.IS_FULL_EDITION,
             enabled = statesMap["termux_hooks"] == true
         ),
         FeatureModuleInfo(
@@ -133,5 +144,5 @@ class ModuleManager(
             availableNow = true,
             enabled = statesMap["screen_mirror"] == true
         )
-    )
+    ).filter { it.availableNow }
 }

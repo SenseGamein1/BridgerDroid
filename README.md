@@ -65,11 +65,11 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 ### Desktop (Windows 11 · Unified Material 3 · Phone Wallpaper Dynamic Theme)
 
 <p align="center">
-  <img src="docs/demo.gif" width="92%" alt="BridgerDroid v3.5.0 Desktop Walkthrough" />
+  <img src="docs/demo.gif" width="92%" alt="BridgerDroid v3.5.1 Desktop Walkthrough" />
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/desktop-dock.png" width="92%" alt="BridgerDroid v3.5.0 Material 3 Desktop — PC Dock & Audio Mixer" />
+  <img src="docs/screenshots/desktop-dock.png" width="92%" alt="BridgerDroid v3.5.1 Material 3 Desktop — PC Dock & Audio Mixer" />
 </p>
 
 | Calls, SMS & Find My Phone | Segmented Mirror & Cam (Single-App + PiP) |
@@ -84,13 +84,13 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 | :---: | :---: |
 | ![Desktop Settings](docs/screenshots/desktop-settings.png) | ![Web ShareDrop](docs/screenshots/desktop-sharedrop.png) |
 
-> *Screenshots captured live on Windows 11 + Samsung Galaxy F42 5G (`SM-E426B`) with personal content omitted. See [QA_AUDIT.md](QA_AUDIT.md) and [PRIVACY.md](PRIVACY.md) for verified v3.5.0 details.*
+> *Screenshots captured live on Windows 11 + Samsung Galaxy F42 5G (`SM-E426B`) with personal content omitted. See [QA_AUDIT.md](QA_AUDIT.md) and [PRIVACY.md](PRIVACY.md) for verified v3.5.1 details.*
 
 ---
 
 ## Why BridgerDroid?
 
-| Capability | BridgerDroid v3.4 | Microsoft Phone Link |
+| Capability | BridgerDroid v3.5 | Microsoft Phone Link |
 | :--- | :---: | :---: |
 | **Desktop Idle Tray RAM** | **30.1 MB WS / 9.6 MB private** (`0` idle WebView2 procs!) | 180–350+ MB |
 | **Idle CPU** | **0.013%** (`0.016 s` / 10 s; event-driven `WM_CLIPBOARDUPDATE`) | Elevated background |
@@ -114,9 +114,9 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 
 ## Features
 
-### Tier 1 — Native Windows 11 & Android (`v3.5.0`, Live Hardware Verified)
+### Tier 1 — Native Windows 11, Linux & Android (`v3.5.1`, Live Hardware Verified)
 
-- **BridgerBase Community Hub & Zero-PII Transparency (`v3.5.0`)**
+- **BridgerBase Community Hub, Full-Screen Auto-Updater & Zero-PII Transparency (`v3.5.1`)**
   - Official free, zero-account hub at **[bridgerbase.sensegamein.workers.dev](https://bridgerbase.sensegamein.workers.dev)** — unified frameless obsidian `#09090B` editorial design with interlocking bridge **`/favicon.svg`**, sun/moon icon theme toggle across all 4 pages, verified `390×844` mobile layout (`0px` overflow), community chat rooms (`#general`, `#help-and-setup`, `#deck-sharing` w/ `.bdeck` cards, `#feature-ideas`), feedback & crash inbox, public approved roadmap, and real binary download tracking.
   - Hardened Cloudflare Worker + index-first D1 SQLite: **per-request CSP script nonces**, `textContent` XSS-safe rendering, 12-bit SHA-256 PoW anti-spam, HMAC-SHA256 `HttpOnly` admin auth w/ brute-force lockout, and daily retention cleanup.
   - **Self-healing & transparent:** In-app **Quick Feedback**, 1-click **Send Crash Report**, **Inspect Exact Request** URL preview, and toggleable **Anonymous Daily Count** (OFF = **0 bytes** sent; fallback directly to GitHub Releases if unreachable). Plain-English **[PRIVACY.md](PRIVACY.md)**.
@@ -152,16 +152,21 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 | :--- | :---: | :--- |
 | **macOS Desktop (`platform/macos.rs`)** | CI Checked / Preview | Shared Tauri/Rust core; automated macOS `.dmg` workflow in `.github/workflows/release.yml` |
 | **iOS Companion (`/ios` SwiftUI)** | Community Preview | SwiftUI protocol scaffold (requires Xcode); iPhone/iPad works day-1 via **Web ShareDrop** |
-| **Chrome Extension (`browser-ext/`)** | Packaged (`v3.5.0`) | Manifest V3 `.zip` with right-click send link/image/text to phone + timestamp-preserving tab handoff |
+| **Linux Desktop (`platform/linux.rs`)** | Packaged (`v3.5.1`) | Native `.AppImage` & `.deb` with PipeWire/PulseAudio, MPRIS, `xdotool`/`wtype`, `notify-send` & UFW support |
+| **Chrome Extension (`browser-ext/`)** | Packaged (`v3.5.1`) | Manifest V3 `.zip` with right-click send link/image/text to phone + timestamp-preserving tab handoff |
 
 ---
 
 ## 3-Step Setup
 
 1. **Download from [Releases](https://github.com/SenseGamein1/BridgerDroid/releases/latest):**
-   - Windows: `BridgerDroid_3.5.0_x64-setup.exe` (configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll`).
-   - `winget` manifest: `winget/manifests/s/SenseGamein1/BridgerDroid/3.5.0/`.
-   - Android: `app-release.apk` (signed, R8-minified, Android 8.0+ / API 26–35) — or import [`obtainium.json`](obtainium.json) into **[Obtainium](https://github.com/ImranR98/Obtainium)** for automatic APK updates straight from GitHub Releases!
+   - Windows: `BridgerDroid_3.5.1_x64-setup.exe` (configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll`).
+   - Linux: `.AppImage` or `.deb` package.
+   - `winget` manifest: `winget/manifests/s/SenseGamein1/BridgerDroid/3.5.1/`.
+   - Android (signed, R8-minified, Android 8.0+ / API 26–35):
+     - **Standard APK (recommended):** `BridgerDroid-3.5.1-standard.apk` — Play-Protect clean (zero SMS, Call, Notification Listener, or Accessibility permissions/code).
+     - **Full APK (opt-in power users):** `BridgerDroid-3.5.1-full.apk` — adds Notification Mirroring, OTP Auto-Type, Auto-Clipboard (`READ_LOGS` / Overlay / Accessibility), Calls/SMS, and Termux hooks.
+     - Import [`obtainium.json`](obtainium.json) into **[Obtainium](https://github.com/ImranR98/Obtainium)** for automatic APK updates straight from GitHub Releases!
    - Optional: `BridgerDroid-ChromeExt.zip` (load unpacked in `chrome://extensions`).
 2. **Install & Launch Both Apps:**
    - Run the Windows installer — starts cleanly with zero taskbar clutter when minimized to tray.
@@ -190,8 +195,8 @@ cargo clippy --release --manifest-path desktop/src-tauri/Cargo.toml -- -D warnin
 cargo test --release --manifest-path desktop/src-tauri/Cargo.toml
 npm --prefix desktop run tauri build
 
-# Android (lint, unit tests, signed R8 release APK)
-.\android\gradlew.bat -p android lintDebug testDebugUnitTest assembleRelease
+# Android (lint, unit tests, signed R8 Standard & Full APKs)
+.\android\gradlew.bat -p android testFullDebugUnitTest testStandardDebugUnitTest lintVitalFullRelease lintVitalStandardRelease assembleFullRelease assembleStandardRelease
 ```
 
 ---
@@ -203,7 +208,7 @@ npm --prefix desktop run tauri build
 - `windows-vcam/` — MSVC COM `MFCreateVirtualCamera` DLL (`bridgerdroid_vcam.dll`) with zero-admin per-user `HKCU` registration.
 - `android/app/src/main/java/io/bridgerdroid/app/` — Kotlin + Jetpack Compose M3, `BridgeForegroundService` + Android 14+ `MirrorForegroundService`, `MirrorModule`, `CameraStreamModule`, `ClipboardModule` (3-tier), `OfflineQueue`, `BiometricApproval`, Home Widget & Quick Settings Tiles.
 - `installer/firewall-hooks.nsh` — NSIS Private-LAN firewall, Explorer context menu & clean uninstall hooks.
-- `browser-ext/` & `ios/` — Manifest V3 Chrome extension (`v3.5.0`) & community SwiftUI scaffold.
+- `browser-ext/` & `ios/` — Manifest V3 Chrome extension (`v3.5.1`) & community SwiftUI scaffold.
 - `telemetry-worker/` — **BridgerBase** Cloudflare Worker + D1 community hub, zero-PII daily check-in, and multi-channel owner alerts.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md), [PROTOCOL.md](PROTOCOL.md), and [QA_AUDIT.md](QA_AUDIT.md).
@@ -212,6 +217,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md), [PROTOCOL.md](PROTOCOL.md), and [QA_AUDI
 
 ## Credits & Contact
 
+- **Made in India**
 - **Creator:** **Shreyansh Mishra**
 - **Help & Feedback:** [sensegamein@gmail.com](mailto:sensegamein@gmail.com)
 - **Issues & PRs:** [GitHub Issues](https://github.com/SenseGamein1/BridgerDroid/issues)

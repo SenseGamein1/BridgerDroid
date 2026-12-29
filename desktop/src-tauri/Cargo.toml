@@ -1,7 +1,7 @@
 [package]
 name = "bridgerdroid-desktop"
-version = "3.5.0"
-description = "BridgerDroid zero-bloat Windows/macOS continuity & control suite"
+version = "3.5.1"
+description = "BridgerDroid zero-bloat Windows/Linux/macOS continuity & control suite"
 authors = ["BridgerDroid Contributors"]
 edition = "2021"
 

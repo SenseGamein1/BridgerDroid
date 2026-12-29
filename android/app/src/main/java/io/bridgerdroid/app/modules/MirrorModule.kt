@@ -81,6 +81,10 @@ class MirrorModule(
                 if (env.hasMirrorControl()) {
                     val c = env.mirrorControl
                     if (c.start) {
+                        if (c.requestIdr && c.maxDimension == 0) {
+                            if (_active.value) requestKeyFrame()
+                            return@collect
+                        }
                         val params = MirrorParams(
                             maxDimension = c.maxDimension.coerceIn(360, 1080),
                             maxFps = c.maxFps.coerceIn(15, 60),
@@ -119,7 +123,8 @@ class MirrorModule(
     fun onConsentGranted(callerScope: CoroutineScope, resultCode: Int, data: Intent) {
         // Always run encoder & audio jobs on the foreground service's scope — never the dying MirrorConsentActivity scope!
         val scope = ownerScope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO).also { ownerScope = it }
-        stopMirroring()
+        // Release any prior capture resources WITHOUT stopping MirrorForegroundService (Android 14+ requires it running!)
+        stopMirroring(stopFgs = false)
         val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
             ?: run {
                 _lastError.value = "MediaProjectionManager unavailable"
@@ -161,6 +166,16 @@ class MirrorModule(
         val enc = runCatching {
             MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
                 configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
+        }.recoverCatching {
+            val safeFmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, p.bitrateBps)
+                setInteger(MediaFormat.KEY_FRAME_RATE, p.maxFps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            }
+            MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+                configure(safeFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             }
         }.getOrElse { err ->
             _lastError.value = "H.264 encoder failed: ${err.message}"
@@ -319,9 +334,11 @@ class MirrorModule(
         _screenOffOverlay.value = false
     }
 
-    fun stopMirroring() {
+    fun stopMirroring(stopFgs: Boolean = true) {
         _active.value = false
         _screenOffOverlay.value = false
+        cachedConfigNal = null
+        sendingFrame.set(false)
         encodeJob?.cancel(); encodeJob = null
         audioJob?.cancel(); audioJob = null
         runCatching { virtualDisplay?.release() }; virtualDisplay = null
@@ -329,7 +346,9 @@ class MirrorModule(
         runCatching { codec?.release() }; codec = null
         runCatching { inputSurface?.release() }; inputSurface = null
         runCatching { projection?.stop() }; projection = null
-        runCatching { io.bridgerdroid.app.service.MirrorForegroundService.stop(context) }
+        if (stopFgs) {
+            runCatching { io.bridgerdroid.app.service.MirrorForegroundService.stop(context) }
+        }
     }
 
     fun stopAll() {

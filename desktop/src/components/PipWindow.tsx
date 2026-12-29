@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, Circle, Layers, X } from "lucide-react";
 import type { PeripheralsSnapshotDto, StreamFrameDto } from "../types";
 
@@ -7,41 +8,75 @@ function isJpeg(b64: string): boolean {
   return b64.startsWith("/9j/");
 }
 
-/**
- * Borderless always-on-top Picture-in-Picture window for Phone Screen Mirroring or Camera preview.
- * Hover-only controls (Back, Home, Recents, Close) — zero chrome clutter.
- */
+function b64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 export function PipWindow() {
   const mode = window.location.search.includes("pip=cam") ? "cam" : "mirror";
   const [frame, setFrame] = useState<StreamFrameDto | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
+  const configRef = useRef<Uint8Array | null>(null);
+  const lastDimsRef = useRef<string>("");
   const lastSeq = useRef(0);
 
   useEffect(() => {
-    const id = window.setInterval(() => {
-      invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot")
-        .then((snap) => {
-          const next = mode === "cam" ? snap.latest_camera_frame : snap.latest_mirror_frame;
-          if (next && next.seq !== lastSeq.current) {
-            lastSeq.current = next.seq;
-            setFrame(next);
-          }
-        })
-        .catch(() => {});
-    }, 100);
+    invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot")
+      .then((snap) => {
+        const next = mode === "cam" ? snap.latest_camera_frame : snap.latest_mirror_frame;
+        if (next) {
+          lastSeq.current = next.seq;
+          setFrame(next);
+        }
+      })
+      .catch(() => {});
+
+    if (mode === "mirror") {
+      invoke("request_mirror_idr").catch(() => {});
+    }
+
+    const evName = mode === "cam" ? "bridgerdroid-camera-frame" : "bridgerdroid-mirror-frame";
+    const unlisten = listen<StreamFrameDto>(evName, (ev) => {
+      if (ev.payload && ev.payload.seq !== lastSeq.current) {
+        lastSeq.current = ev.payload.seq;
+        setFrame(ev.payload);
+      }
+    });
+
     return () => {
-      window.clearInterval(id);
+      unlisten.then((fn) => fn()).catch(() => {});
       try {
         decoderRef.current?.close();
       } catch {
         // ignore
       }
+      decoderRef.current = null;
     };
   }, [mode]);
 
   useEffect(() => {
     if (!frame || !frame.nal_b64 || isJpeg(frame.nal_b64) || typeof VideoDecoder === "undefined") return;
+    let bytes: Uint8Array;
+    try {
+      bytes = b64ToBytes(frame.nal_b64);
+    } catch {
+      return;
+    }
+    if (frame.is_config) {
+      configRef.current = bytes;
+      return;
+    }
+    const dims = `${frame.width || 0}x${frame.height || 0}`;
+    if (frame.width && frame.height && lastDimsRef.current && lastDimsRef.current !== dims && decoderRef.current) {
+      try { decoderRef.current.close(); } catch { /* ignore */ }
+      decoderRef.current = null;
+    }
+    if (frame.width && frame.height) lastDimsRef.current = dims;
+
     if (!decoderRef.current || decoderRef.current.state === "closed") {
       try {
         const dec = new VideoDecoder({
@@ -54,31 +89,39 @@ export function PipWindow() {
             }
             vf.close();
           },
-          error: () => {},
+          error: () => {
+            try { decoderRef.current?.close(); } catch { /* ignore */ }
+            decoderRef.current = null;
+            if (mode === "mirror") invoke("request_mirror_idr").catch(() => {});
+          },
         });
-        dec.configure({ codec: "avc1.42E01F", optimizeForLatency: true });
+        dec.configure({ codec: "avc1.42E01F", optimizeForLatency: true, hardwareAcceleration: "prefer-software" });
         decoderRef.current = dec;
       } catch {
         return;
       }
     }
-    if (!frame.is_config && decoderRef.current.state === "configured") {
-      const bin = atob(frame.nal_b64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      try {
-        decoderRef.current.decode(
-          new EncodedVideoChunk({
-            type: frame.is_keyframe ? "key" : "delta",
-            timestamp: frame.pts_us || frame.seq * 33333,
-            data: bytes,
-          })
-        );
-      } catch {
-        // wait for IDR
-      }
+    const dec = decoderRef.current;
+    if (!dec || dec.state !== "configured") return;
+    if (!frame.is_keyframe && dec.decodeQueueSize > 3) return;
+    let chunkData = bytes;
+    if (frame.is_keyframe && configRef.current && bytes[4] !== 0x67 && bytes[3] !== 0x67) {
+      chunkData = new Uint8Array(configRef.current.length + bytes.length);
+      chunkData.set(configRef.current, 0);
+      chunkData.set(bytes, configRef.current.length);
     }
-  }, [frame]);
+    try {
+      dec.decode(
+        new EncodedVideoChunk({
+          type: frame.is_keyframe ? "key" : "delta",
+          timestamp: frame.pts_us || frame.seq * 33333,
+          data: chunkData,
+        })
+      );
+    } catch {
+      if (mode === "mirror") invoke("request_mirror_idr").catch(() => {});
+    }
+  }, [frame, mode]);
 
   return (
     <div className="m3-pip-root" data-tauri-drag-region>

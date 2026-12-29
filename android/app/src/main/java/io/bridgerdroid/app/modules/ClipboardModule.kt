@@ -1,24 +1,17 @@
 package io.bridgerdroid.app.modules
 
-import android.Manifest
 import android.app.AppOpsManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
-import android.provider.Settings
-import android.view.Gravity
-import android.view.View
-import android.view.WindowManager
-import androidx.core.content.ContextCompat
 import com.google.protobuf.ByteString
 import io.bridgerdroid.app.core.DiagnosticsLog
+import io.bridgerdroid.app.core.EditionCapabilities
 import io.bridgerdroid.app.core.IdentityManager
 import io.bridgerdroid.app.core.OfflineQueue
 import io.bridgerdroid.app.core.SessionClient
@@ -36,8 +29,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -69,10 +60,9 @@ private enum class ClipReadResult {
 }
 
 /**
- * 3-Tier Zero-Button Android -> PC Auto-Clipboard Engine (hardened for low-end & OEM devices):
- * 1. ADB READ_LOGS + SYSTEM_ALERT_WINDOW instant kernel-blocking logcat hook (0% idle CPU, cross-OEM)
- * 2. Opt-in Accessibility copy/toast listener (zero ADB needed, handles slow-commit clicks)
- * 3. Direct foreground/AppOp listener + Quick Settings tile + Share Sheet (+ offline queue)
+ * Multi-Tier Android -> PC Clipboard Engine (flavor-isolated via EditionCapabilities):
+ * - Full edition: ADB logcat hook / optional Accessibility copy listener / 1x1 overlay focus read
+ * - Standard edition: Play-Protect-clean foreground listener + Quick Settings tile + Share Sheet (+ offline queue)
  */
 class ClipboardModule(
     private val context: Context,
@@ -92,12 +82,9 @@ class ClipboardModule(
     @Volatile private var lastSentHash: String = ""
     @Volatile private var lastLocalWriteMs: Long = 0L
     @Volatile private var lastOverlayAttemptMs: Long = 0L
-    @Volatile private var overlayInFlight: Boolean = false
     @Volatile private var pendingRetryScheduled: Boolean = false
     private var inboundJob: Job? = null
     private var expiryJob: Job? = null
-    private var logWatcherJob: Job? = null
-    private var logProc: java.lang.Process? = null
     private var activeScope: CoroutineScope? = null
 
     private val prefs = context.getSharedPreferences("bridgerdroid_prefs", Context.MODE_PRIVATE)
@@ -141,7 +128,7 @@ class ClipboardModule(
         if (inboundJob != null) return
         activeScope = scope
         runCatching { clipboard.addPrimaryClipChangedListener(clipListener) }
-        BridgerClipboardAccessibilityService.onCopyHint = { isClickHint ->
+        EditionCapabilities.setAccessibilityCopyHintListener { isClickHint ->
             if (_autoSyncEnabled.value && System.currentTimeMillis() - lastLocalWriteMs >= 1200L) {
                 // Click hints fire slightly BEFORE the source app commits setPrimaryClip() on slow devices.
                 val direct = readAndPushClipboardDetailed(scope, silentIfEmpty = true)
@@ -163,12 +150,10 @@ class ClipboardModule(
                 delay(5000L)
                 purgeExpiredSensitiveItems()
                 ticks++
-                // Auto-arm logcat hook if ADB Booster or Settings granted permissions while app stayed closed.
-                if (ticks % 3 == 0 && _autoSyncEnabled.value && logWatcherJob == null) {
-                    val readLogs = ContextCompat.checkSelfPermission(
-                        context, Manifest.permission.READ_LOGS
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (readLogs && (Settings.canDrawOverlays(context) || hasReadClipboardAppOp())) {
+                // Auto-arm logcat hook if Full edition booster granted permissions while app stayed closed.
+                if (ticks % 3 == 0 && _autoSyncEnabled.value && !EditionCapabilities.isLogWatcherRunning()) {
+                    val readLogs = EditionCapabilities.hasReadLogsPermission(context)
+                    if (readLogs && (EditionCapabilities.canDrawOverlays(context) || hasReadClipboardAppOp())) {
                         refreshEngineAndWatchers(scope)
                     }
                 }
@@ -195,83 +180,27 @@ class ClipboardModule(
         val st = boosterStatus()
         _engineLabel.value = st.activeEngine
         val s = scope ?: return
-        if (_autoSyncEnabled.value && st.readLogsGranted && (st.overlayAllowed || st.readClipboardAppOp) && logWatcherJob == null) {
-            startLogcatClipboardWatcher(s)
-        } else if ((!_autoSyncEnabled.value || !st.readLogsGranted || (!st.overlayAllowed && !st.readClipboardAppOp)) && logWatcherJob != null) {
+        val running = EditionCapabilities.isLogWatcherRunning()
+        if (_autoSyncEnabled.value && st.readLogsGranted && (st.overlayAllowed || st.readClipboardAppOp) && !running) {
+            EditionCapabilities.startLogcatClipboardWatcher(
+                scope = s,
+                shouldSkip = { !_autoSyncEnabled.value || System.currentTimeMillis() - lastLocalWriteMs < 1500L },
+                onCopyTrigger = { scheduleOverlayRead(s, expectDelayedCommit = false) }
+            )
+        } else if ((!_autoSyncEnabled.value || !st.readLogsGranted || (!st.overlayAllowed && !st.readClipboardAppOp)) && running) {
             stopLogcatWatcher()
         }
     }
 
-    private fun startLogcatClipboardWatcher(scope: CoroutineScope) {
-        logWatcherJob?.cancel()
-        logWatcherJob = scope.launch(Dispatchers.IO) {
-            while (isActive) {
-                val proc = runCatching {
-                    // Kernel-blocks in logd at 0% idle CPU until a real Android/OEM copy event fires.
-                    // Covers AOSP/Pixel/Moto/Android Go, Samsung One UI, Xiaomi MIUI/HyperOS, and OPPO/Realme/OnePlus.
-                    ProcessBuilder(
-                        "logcat", "-v", "brief", "-T", "1",
-                        "ClipboardService:I",
-                        "SemClipboardService:I",
-                        "Toast:V",
-                        "IceCone:I",
-                        "ClipboardOverlay:I",
-                        "ClipboardOverlayController:I",
-                        "ClipboardUIController:I",
-                        "ClipboardListener:I",
-                        "MiuiClipBoard:I",
-                        "ClipboardServiceImpl:I",
-                        "OplusClipboardService:I",
-                        "*:S"
-                    ).redirectErrorStream(true).start()
-                }.getOrNull() ?: break
-                logProc = proc
-                try {
-                    BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
-                        while (isActive) {
-                            val line = reader.readLine() ?: break
-                            val now = System.currentTimeMillis()
-                            if (!_autoSyncEnabled.value) continue
-                            if (now - lastLocalWriteMs < 1500L) continue
-                            // Strict copy-only triggers — never fires on keystrokes or suggestion bar refresh.
-                            val isCopyTrigger =
-                                line.contains("Denying clipboard access") ||
-                                    line.contains("SemClipboardToastController") ||
-                                    line.contains("a success to copy to clipboard", ignoreCase = true) ||
-                                    line.contains("setPrimaryClip") ||
-                                    line.contains("onPrimaryClipChanged") ||
-                                    line.contains("ClipboardOverlay") ||
-                                    line.contains("ClipboardUIController") ||
-                                    line.contains("ClipboardListener") ||
-                                    line.contains("MiuiClipBoard") ||
-                                    line.contains("OplusClipboard")
-                            if (!isCopyTrigger) continue
-                            scheduleOverlayRead(scope, expectDelayedCommit = false)
-                        }
-                    }
-                } catch (_: Exception) {
-                } finally {
-                    runCatching { proc.destroy() }
-                    logProc = null
-                }
-                delay(1500L)
-            }
-        }
-        DiagnosticsLog.info("Clipboard", "Zero-button cross-OEM READ_LOGS clipboard hook started (0% idle CPU)")
-    }
-
     private fun stopLogcatWatcher() {
-        logWatcherJob?.cancel()
-        logWatcherJob = null
-        runCatching { logProc?.destroy() }
-        logProc = null
+        EditionCapabilities.stopLogcatClipboardWatcher()
     }
 
     private fun scheduleOverlayRead(scope: CoroutineScope, expectDelayedCommit: Boolean) {
         val now = System.currentTimeMillis()
         val elapsed = now - lastOverlayAttemptMs
         val initialDelay = if (expectDelayedCommit) 140L else 0L
-        if (elapsed >= 300L && !overlayInFlight) {
+        if (elapsed >= 300L && !EditionCapabilities.isOverlayInFlight()) {
             lastOverlayAttemptMs = now
             if (initialDelay > 0L) {
                 Handler(Looper.getMainLooper()).postDelayed({
@@ -299,118 +228,21 @@ class ClipboardModule(
         val direct = readAndPushClipboardDetailed(scope, silentIfEmpty = true)
         if (direct == ClipReadResult.SYNCED_NEW) return
         if (direct == ClipReadResult.DUPLICATE_OR_SUPPRESSED && !expectDelayedCommit) return
-        readClipboardViaOverlayFocus(scope, expectDelayedCommit)
-    }
-
-    private fun readClipboardViaOverlayFocus(scope: CoroutineScope, expectDelayedCommit: Boolean) {
-        if (!_autoSyncEnabled.value || overlayInFlight) return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        if (!Settings.canDrawOverlays(context)) return
-        overlayInFlight = true
-        val handler = Handler(Looper.getMainLooper())
-        handler.post {
-            val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: run {
-                overlayInFlight = false
-                return@post
+        EditionCapabilities.readClipboardViaOverlayFocus(
+            context = context,
+            expectDelayedCommit = expectDelayedCommit,
+            isEnabled = { _autoSyncEnabled.value }
+        ) { allowDoneOnDuplicate ->
+            when (readAndPushClipboardDetailed(scope, silentIfEmpty = true)) {
+                ClipReadResult.SYNCED_NEW -> true
+                ClipReadResult.DUPLICATE_OR_SUPPRESSED -> allowDoneOnDuplicate
+                ClipReadResult.EMPTY_OR_BLOCKED -> false
             }
-            var finished = false
-            var viewRef: View? = null
-            val pendingCallbacks = mutableListOf<Runnable>()
-            fun cleanup() {
-                if (finished) return
-                finished = true
-                pendingCallbacks.forEach { handler.removeCallbacks(it) }
-                pendingCallbacks.clear()
-                viewRef?.let { v -> runCatching { wm.removeViewImmediate(v) } }
-                viewRef = null
-                overlayInFlight = false
-            }
-            fun tryRead(allowDoneOnDuplicate: Boolean): Boolean {
-                if (finished) return true
-                val result = runCatching {
-                    readAndPushClipboardDetailed(scope, silentIfEmpty = true)
-                }.getOrDefault(ClipReadResult.EMPTY_OR_BLOCKED)
-                return when (result) {
-                    ClipReadResult.SYNCED_NEW -> {
-                        cleanup()
-                        true
-                    }
-                    ClipReadResult.DUPLICATE_OR_SUPPRESSED -> {
-                        if (allowDoneOnDuplicate) {
-                            cleanup()
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    ClipReadResult.EMPTY_OR_BLOCKED -> false
-                }
-            }
-            // Must be explicitly focusable with tiny non-zero alpha so Android 12–16 & low-end OEM
-            // WindowManagers (MIUI/HyperOS/ColorOS/One UI Core) grant input focus reliably without showing IME.
-            val view = object : View(context) {
-                override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
-                    super.onWindowFocusChanged(hasWindowFocus)
-                    if (hasWindowFocus && !finished) {
-                        handler.post { tryRead(allowDoneOnDuplicate = !expectDelayedCommit) }
-                        if (expectDelayedCommit) {
-                            val delayed = Runnable { tryRead(allowDoneOnDuplicate = true) }
-                            pendingCallbacks += delayed
-                            handler.postDelayed(delayed, 220L)
-                        }
-                    }
-                }
-            }.apply {
-                isFocusable = true
-                isFocusableInTouchMode = true
-            }
-            viewRef = view
-            val params = WindowManager.LayoutParams(
-                1,
-                1,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-                x = 0
-                y = 0
-                alpha = 0.005f
-                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-            }
-            val added = runCatching {
-                wm.addView(view, params)
-                view.requestFocus()
-                true
-            }.getOrDefault(false)
-            if (!added) {
-                overlayInFlight = false
-                return@post
-            }
-            // Adaptive schedule: tears down in ~30-90ms on fast devices, survives up to 1400ms on slow/low-RAM phones.
-            val schedule = longArrayOf(60L, 150L, 300L, 520L, 850L, 1180L)
-            for (delayMs in schedule) {
-                val r = Runnable {
-                    tryRead(allowDoneOnDuplicate = !expectDelayedCommit || delayMs >= 520L)
-                }
-                pendingCallbacks += r
-                handler.postDelayed(r, delayMs)
-            }
-            val hardCap = Runnable {
-                if (!finished) {
-                    tryRead(allowDoneOnDuplicate = true)
-                    cleanup()
-                }
-            }
-            pendingCallbacks += hardCap
-            handler.postDelayed(hardCap, 1400L)
         }
     }
 
     fun stop() {
-        BridgerClipboardAccessibilityService.onCopyHint = null
+        EditionCapabilities.setAccessibilityCopyHintListener(null)
         runCatching { clipboard.removePrimaryClipChangedListener(clipListener) }
         stopLogcatWatcher()
         inboundJob?.cancel()
@@ -575,10 +407,8 @@ class ClipboardModule(
     }
 
     fun boosterStatus(): ClipboardBoosterStatus {
-        val readLogs = ContextCompat.checkSelfPermission(
-            context, Manifest.permission.READ_LOGS
-        ) == PackageManager.PERMISSION_GRANTED
-        val overlay = Settings.canDrawOverlays(context)
+        val readLogs = EditionCapabilities.hasReadLogsPermission(context)
+        val overlay = EditionCapabilities.canDrawOverlays(context)
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
         val mode = runCatching {
             @Suppress("DEPRECATION")
@@ -592,7 +422,7 @@ class ClipboardModule(
                 AppOpsManager.MODE_ALLOWED
             }
         }.getOrDefault(AppOpsManager.MODE_DEFAULT)
-        val a11y = BridgerClipboardAccessibilityService.isEnabled(context)
+        val a11y = EditionCapabilities.isAccessibilityEnabled(context)
         val shizukuInstalled = runCatching {
             context.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
             true
@@ -603,22 +433,22 @@ class ClipboardModule(
             a11y && (overlay || mode == AppOpsManager.MODE_ALLOWED) -> "Auto (Accessibility Hook)"
             a11y -> "Semi-Auto (Enable Overlay)"
             overlay -> "Tile / Share (Run ADB Booster)"
-            else -> "Manual (Run ADB Booster)"
+            else -> "Tile / Share / Manual Push"
         }
 
         return ClipboardBoosterStatus(
             readLogsGranted = readLogs,
             overlayAllowed = overlay,
             readClipboardAppOp = mode == AppOpsManager.MODE_ALLOWED,
-            notifListenerEnabled = BridgeNotificationListener.isEnabled(context),
+            notifListenerEnabled = EditionCapabilities.isNotificationListenerEnabled(context),
             accessibilityEnabled = a11y,
             shizukuInstalled = shizukuInstalled,
             activeEngine = engine
         )
     }
 
-    fun openAccessibilitySettingsIntent(): Intent =
-        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun openAccessibilitySettingsIntent(): Intent? =
+        EditionCapabilities.openAccessibilitySettingsIntent()
 
     private fun handleRemoteClipboard(sync: ClipboardSync) {
         if (sync.sourceDeviceId == identity.deviceId) return

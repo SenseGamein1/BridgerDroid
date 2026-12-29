@@ -14,6 +14,8 @@ use crate::core::config::app_data_dir;
 use crate::core::diagnostics::DiagnosticsStore;
 use crate::core::session::SessionManager;
 use crate::platform::{AudioMixerSnapshot, PlatformBackend, VcamStatusDto};
+use tauri::{AppHandle, Emitter};
+
 use crate::proto::v1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -153,6 +155,7 @@ pub struct DockAndPeripheralsModule {
     inner: Arc<Mutex<DockInner>>,
     rnnoise: Arc<Mutex<MicRnnoiseState>>,
     vcam_slot: VcamSlot,
+    app_handle: Mutex<Option<AppHandle>>,
 }
 
 impl DockAndPeripheralsModule {
@@ -193,6 +196,7 @@ impl DockAndPeripheralsModule {
             platform,
             diag,
             vcam_slot,
+            app_handle: Mutex::new(None),
             inner: Arc::new(Mutex::new(DockInner {
                 config,
                 config_path,
@@ -408,6 +412,38 @@ impl DockAndPeripheralsModule {
             return run_whitelisted_command(&cmd_str);
         }
         self.platform.execute_power_action(action)
+    }
+
+    pub fn set_app_handle(&self, handle: AppHandle) {
+        *self.app_handle.lock().expect("dock app_handle lock") = Some(handle);
+    }
+
+    pub fn request_mirror_idr(&self) {
+        let (active, frame) = {
+            let g = self.inner.lock().expect("dock lock");
+            (g.mirroring_active, g.latest_mirror_frame.clone())
+        };
+        if !active {
+            return;
+        }
+        if let (Some(h), Some(f)) = (
+            self.app_handle.lock().expect("dock app_handle lock").as_ref(),
+            frame,
+        ) {
+            let _ = h.emit("bridgerdroid-mirror-frame", &f);
+        }
+        let _ = self.session.send_payload_blocking(v1::envelope::Payload::MirrorControl(
+            v1::MirrorControl {
+                start: true,
+                max_dimension: 0,
+                max_fps: 0,
+                bitrate_bps: 0,
+                codec: "h264".to_string(),
+                screen_off: false,
+                forward_audio: false,
+                request_idr: true,
+            },
+        ));
     }
 
     pub fn control_mirror(
@@ -739,42 +775,50 @@ impl DockAndPeripheralsModule {
                             }
                         }
                         Some(v1::envelope::Payload::MirrorVideo(frame)) => {
-                            let mut g = me.inner.lock().expect("dock lock");
-                            if !g.mirroring_active {
-                                continue;
+                            let dto = {
+                                let mut g = me.inner.lock().expect("dock lock");
+                                if !g.mirroring_active {
+                                    continue;
+                                }
+                                g.mirror_seq += 1;
+                                let d = StreamFrameDto {
+                                    seq: g.mirror_seq,
+                                    pts_us: frame.pts_us,
+                                    is_keyframe: frame.is_keyframe,
+                                    is_config: frame.is_config,
+                                    width: frame.width,
+                                    height: frame.height,
+                                    nal_b64: base64::engine::general_purpose::STANDARD.encode(frame.nal_data),
+                                };
+                                g.latest_mirror_frame = Some(d.clone());
+                                d
+                            };
+                            if let Some(h) = me.app_handle.lock().expect("dock app_handle lock").as_ref() {
+                                let _ = h.emit("bridgerdroid-mirror-frame", &dto);
                             }
-                            g.mirror_seq += 1;
-                            let seq = g.mirror_seq;
-                            g.latest_mirror_frame = Some(StreamFrameDto {
-                                seq,
-                                pts_us: frame.pts_us,
-                                is_keyframe: frame.is_keyframe,
-                                is_config: frame.is_config,
-                                width: frame.width,
-                                height: frame.height,
-                                nal_b64: base64::engine::general_purpose::STANDARD.encode(frame.nal_data),
-                            });
                         }
                         Some(v1::envelope::Payload::CameraVideo(frame)) => {
-                            let (mirror_h, push_shm) = {
+                            let (dto, mirror_h, push_shm) = {
                                 let mut g = me.inner.lock().expect("dock lock");
                                 if !g.webcam_active {
-                                    // Stale in-flight frame arriving right after Stop — ignore so preview stays clear!
                                     continue;
                                 }
                                 g.cam_seq += 1;
-                                let seq = g.cam_seq;
-                                g.latest_camera_frame = Some(StreamFrameDto {
-                                    seq,
+                                let d = StreamFrameDto {
+                                    seq: g.cam_seq,
                                     pts_us: frame.pts_us,
                                     is_keyframe: frame.is_keyframe,
                                     is_config: frame.is_config,
                                     width: frame.width,
                                     height: frame.height,
                                     nal_b64: base64::engine::general_purpose::STANDARD.encode(&frame.nal_data),
-                                });
-                                (g.cam_mirror_h, g.cached_vcam.session_active)
+                                };
+                                g.latest_camera_frame = Some(d.clone());
+                                (d, g.cam_mirror_h, g.cached_vcam.session_active)
                             };
+                            if let Some(h) = me.app_handle.lock().expect("dock app_handle lock").as_ref() {
+                                let _ = h.emit("bridgerdroid-camera-frame", &dto);
+                            }
                             if push_shm && !frame.nal_data.is_empty() {
                                 if let Ok(mut slot) = me.vcam_slot.0.lock() {
                                     *slot = Some((frame.nal_data, mirror_h));

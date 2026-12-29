@@ -4,6 +4,8 @@ use serde::Serialize;
 mod windows;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "linux")]
+mod linux;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct FirewallStatus {
@@ -226,16 +228,20 @@ pub fn create_backend() -> Box<dyn PlatformBackend> {
     {
         Box::new(macos::MacosBackend)
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxBackend::new())
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         Box::new(FallbackBackend)
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 struct FallbackBackend;
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 impl PlatformBackend for FallbackBackend {
     fn platform_name(&self) -> &'static str {
         "linux"

@@ -26,7 +26,7 @@ registerHooks({
   },
 });
 
-const { renderHomePage } = await import("../src/ui.ts");
+const { renderAdminPage, renderHomePage } = await import("../src/ui.ts");
 
 test("escapeHtml neutralizes XSS vectors", () => {
   assert.equal(escapeHtml(`<script>alert("x")</script>`), "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;");
@@ -106,18 +106,20 @@ test("sanitizeHeaderValue strips CRLF and nonNegInt clamps bad values", () => {
   assert.equal(nonNegInt(42.9), 42);
 });
 
-test("renderHomePage includes Windows 10/11, macOS .dmg, and Play Protect trust copy", () => {
+test("renderHomePage includes Windows 10/11, macOS .dmg, Linux, and Play-Protect-clean APK copy", () => {
   const html = renderHomePage(
     "BridgerBase",
-    "3.5.0",
-    "https://example.com/BridgerDroid-3.5.0.exe",
-    "https://example.com/BridgerDroid-3.5.0.apk",
-    "https://example.com/BridgerDroid-3.5.0.dmg",
+    "3.5.1",
+    "https://example.com/BridgerDroid-3.5.1.exe",
+    "https://example.com/BridgerDroid-3.5.1-standard.apk",
+    "https://example.com/BridgerDroid-3.5.1.dmg",
     "SenseGamein1/BridgerDroid",
     "test-nonce-123",
     120,
     45,
-    "https://bridgerbase.example.com"
+    "https://bridgerbase.example.com",
+    "https://example.com/BridgerDroid-3.5.1-full.apk",
+    "https://example.com/BridgerDroid-3.5.1.AppImage"
   );
   assert.ok(html.includes("Download for Windows 10 / 11"));
   assert.ok(html.includes("Windows 10/11, macOS &amp; Android"));
@@ -125,17 +127,25 @@ test("renderHomePage includes Windows 10/11, macOS .dmg, and Play Protect trust 
   assert.ok(html.includes("Any Windows 10 / 11 PC"));
   assert.ok(html.includes("Win 10 &amp; 11 · Built-in"));
   assert.ok(html.includes("Download for macOS (.dmg)"));
-  assert.ok(html.includes("https://example.com/BridgerDroid-3.5.0.dmg"));
-  assert.ok(html.includes("Play Protect"));
-  assert.ok(html.includes("More details → Install anyway"));
-  assert.ok(html.includes("VirusTotal"));
+  assert.ok(html.includes("https://example.com/BridgerDroid-3.5.1.dmg"));
+  assert.ok(html.includes("https://example.com/BridgerDroid-3.5.1-standard.apk"));
+  assert.ok(html.includes("https://example.com/BridgerDroid-3.5.1-full.apk"));
+  assert.ok(html.includes("https://example.com/BridgerDroid-3.5.1.AppImage"));
+  assert.ok(html.includes("Play-Protect Clean Standard APK"));
   assert.ok(html.includes("SHA-256"));
   assert.ok(html.includes("Standard APK"));
   assert.ok(html.includes("Full APK"));
-  assert.ok(html.includes("zero cloud relay"));
+  assert.ok(html.includes("Zero Cloud Relay"));
   assert.ok(html.includes(`<div class="metric-val">120</div><div class="metric-label">Real Downloads</div>`));
   assert.ok(html.includes(`<div class="metric-val">45</div><div class="metric-label">GitHub Stars</div>`));
   assert.ok(!html.includes("Download for Windows 11<"));
+});
+
+test("renderAdminPage renders owner-only hardened console with CSP nonce", () => {
+  const html = renderAdminPage("BridgerBase", "nonce-abc");
+  assert.ok(html.includes("Owner Protected Console"));
+  assert.ok(html.includes("CSRF Locked"));
+  assert.ok(html.includes(`nonce="nonce-abc"`));
 });
 
 test("renderHomePage escapes dynamic inputs against raw HTML injection", () => {

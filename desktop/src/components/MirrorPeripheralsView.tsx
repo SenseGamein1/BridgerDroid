@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import {
   AlertTriangle,
   AppWindow,
@@ -46,6 +47,7 @@ function H264OrJpegCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const lastSeqRef = useRef<number>(0);
+  const lastDimsRef = useRef<string>("");
   const configRef = useRef<Uint8Array | null>(null);
   const [jpegSrc, setJpegSrc] = useState<string | null>(null);
   const [stats, setStats] = useState<string>("");
@@ -86,6 +88,12 @@ function H264OrJpegCanvas({
     }
     if (frame.seq === lastSeqRef.current) return;
     lastSeqRef.current = frame.seq;
+    const dims = `${frame.width || 0}x${frame.height || 0}`;
+    if (frame.width && frame.height && lastDimsRef.current && lastDimsRef.current !== dims && decoderRef.current) {
+      try { decoderRef.current.close(); } catch { /* ignore */ }
+      decoderRef.current = null;
+    }
+    if (frame.width && frame.height) lastDimsRef.current = dims;
 
     let bytes: Uint8Array;
     try {
@@ -245,11 +253,30 @@ export function MirrorPeripheralsView({
     invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot").then(setSnap).catch(() => {});
   };
 
+  const [liveMirrorFrame, setLiveMirrorFrame] = useState<StreamFrameDto | null>(null);
+  const [liveCamFrame, setLiveCamFrame] = useState<StreamFrameDto | null>(null);
+
   useEffect(() => {
     load();
-    const id = window.setInterval(load, 550);
-    return () => window.clearInterval(id);
+    const id = window.setInterval(load, 800);
+    const unMirror = listen<StreamFrameDto>("bridgerdroid-mirror-frame", (ev) => {
+      setLiveMirrorFrame(ev.payload);
+    });
+    const unCam = listen<StreamFrameDto>("bridgerdroid-camera-frame", (ev) => {
+      setLiveCamFrame(ev.payload);
+    });
+    return () => {
+      window.clearInterval(id);
+      unMirror.then((fn) => fn()).catch(() => {});
+      unCam.then((fn) => fn()).catch(() => {});
+    };
   }, []);
+
+  useEffect(() => {
+    if (subTab === "mirror" && snap?.mirroring_active) {
+      invoke("request_mirror_idr").catch(() => {});
+    }
+  }, [subTab, snap?.mirroring_active]);
 
   const presetParams =
     mirrorPreset === "light"
@@ -346,7 +373,7 @@ export function MirrorPeripheralsView({
             </div>
 
             <H264OrJpegCanvas
-              frame={snap?.mirroring_active ? snap.latest_mirror_frame : null}
+              frame={snap?.mirroring_active ? (liveMirrorFrame ?? snap.latest_mirror_frame) : null}
               emptyLabel="Tap Start Mirroring, then accept Android's capture prompt on your phone."
             />
           </div>
@@ -575,7 +602,7 @@ export function MirrorPeripheralsView({
           </div>
 
           <H264OrJpegCanvas
-            frame={snap?.webcam_active ? snap.latest_camera_frame : null}
+            frame={snap?.webcam_active ? (liveCamFrame ?? snap.latest_camera_frame) : null}
             emptyLabel="Start Virtual Camera to preview live video before joining Zoom, Discord, or Meet."
             mirrorX={camMirror}
           />

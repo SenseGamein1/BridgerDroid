@@ -112,9 +112,23 @@ export async function dispatchOwnerAlert(
       (async () => {
         const baseUrl = (env.NTFY_URL || "https://ntfy.sh").replace(/\/+$/, "");
         const priority = kind === "crash" ? "urgent" : kind === "chat" ? "low" : "default";
+        const tag =
+          kind === "crash"
+            ? "rotating_light"
+            : kind === "bug"
+            ? "bug"
+            : kind === "feature"
+            ? "sparkles"
+            : kind === "question"
+            ? "question"
+            : kind === "chat"
+            ? "speech_balloon"
+            : "bell";
+        const safeTitle = sanitizeHeaderValue(`BridgerBase - ${title}`, 80).replace(/[^\x20-\x7E]/g, " ");
         const ntfyHeaders: Record<string, string> = {
-          Title: "BridgerBase",
+          Title: safeTitle,
           Priority: priority,
+          Tags: tag,
           Click: adminUrl,
         };
         if (env.NTFY_TOKEN) {
@@ -124,7 +138,7 @@ export async function dispatchOwnerAlert(
           method: "POST",
           signal: AbortSignal.timeout(6000),
           headers: ntfyHeaders,
-          body: "There's one new message.",
+          body: cleanBody || "Open BridgerBase /admin to view.",
         });
         if (r.ok) sent.push("ntfy");
         else errors.push(`ntfy HTTP ${r.status}`);

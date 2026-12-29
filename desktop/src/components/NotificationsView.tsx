@@ -222,8 +222,9 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
               className="m3-btn tonal"
               style={{ padding: "6px 12px", fontSize: 12 }}
               onClick={() => {
-                invoke("send_test_notification", { style: activeStyle });
-                notify("info", `Sent live ${activeStyleMeta.label} test alert`);
+                invoke("send_test_notification", { style: activeStyle })
+                  .then(() => notify("info", `Sent live ${activeStyleMeta.label} test alert`))
+                  .catch((e) => notify("warn", String(e)));
               }}
             >
               <Bell size={13} /> Test
@@ -235,12 +236,24 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
               className="m3-btn outlined"
               style={{ padding: "6px 9px" }}
               title="Sync active notifications"
-              onClick={() => invoke("sync_notifications_from_phone").then(() => notify("info", "Synced active notifications"))}
+              onClick={() =>
+                invoke("sync_notifications_from_phone")
+                  .then(() => notify("info", "Synced active notifications"))
+                  .catch((e) => notify("warn", String(e)))
+              }
             >
               <RefreshCw size={13} />
             </button>
             {view === "active" ? (
-              <button className="m3-btn danger" style={{ padding: "6px 12px", fontSize: 12 }} onClick={() => invoke("notification_dismiss_all").then(load)}>
+              <button
+                className="m3-btn danger"
+                style={{ padding: "6px 12px", fontSize: 12 }}
+                onClick={() =>
+                  invoke("notification_dismiss_all")
+                    .then(load)
+                    .catch((e) => notify("warn", String(e)))
+                }
+              >
                 <Trash2 size={13} /> Clear
               </button>
             ) : (

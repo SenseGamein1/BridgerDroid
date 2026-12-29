@@ -1,0 +1,6 @@
+BridgerDroid v3.5.1:
+- Native Linux desktop backend (.AppImage & .deb) with PipeWire/PulseAudio, MPRIS, xdotool/wtype, notify-send & UFW support
+- Fixed Android 14/15/16 MediaProjection foreground service handshake & IDR keyframe recovery for instant Mirror/PiP streaming
+- Fixed compact 480x800 screen layouts: single-line bottom nav labels, non-clipping More segmented tabs, adaptive Trackpad height, and Desk Stand virtual-display/landscape fix
+- Upgraded Android Home media controls to Material 3 vector icons & hardened Camera/Clipboard modules
+- Fixed elevated Virtual Camera registration on Windows 11 and BridgerBase /admin inbox filters & alerts
