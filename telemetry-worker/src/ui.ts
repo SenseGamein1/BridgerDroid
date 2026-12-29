@@ -535,10 +535,15 @@ export function renderHomePage(
       </div>
     </section>
     <section id="roadmap" aria-label="Future goals and roadmap">
-      <div class="section-eyebrow">Future Goals &amp; Roadmap</div>
+      <div class="section-eyebrow">Future Projects &amp; Roadmap</div>
       <h2 class="section-title">What we're building next.</h2>
       <p class="section-desc">Combining the best of extended displays, PC Remote (Monect), KDE Connect, and native Linux/Apple continuity — still zero-bloat, local-first, and open source. Vote or pitch ideas on <a href="/feedback" style="color:var(--text);text-decoration:underline;text-underline-offset:2px">Feedback &amp; Roadmap</a>.</p>
       <div class="roadmap-grid">
+        <article class="rm-card">
+          <div class="rm-top"><span class="rm-cat">Wireless Display</span><span class="rm-status ip">Live &amp; Expanding</span></div>
+          <h3>True Extended 2nd Monitor Driver</h3>
+          <p>Zero-driver PC Second Screen (mirror + touch-to-click) is live in <code>v3.7.0</code>. Next: Windows Indirect Display Driver (IDD) for a true extended 2nd desktop with 60 fps H.264/HEVC, stylus pressure &amp; auto DPI matching.</p>
+        </article>
         <article class="rm-card">
           <div class="rm-top"><span class="rm-cat">Linux Desktop</span><span class="rm-status ip">In Progress</span></div>
           <h3>Full Wayland &amp; PipeWire Parity</h3>
@@ -550,19 +555,14 @@ export function renderHomePage(
           <p>Automated open-source signing (eliminating Windows SmartScreen &amp; macOS Gatekeeper warnings), reproducible F-Droid / IzzyOnDroid builds, plus official Winget, Scoop &amp; Homebrew packages.</p>
         </article>
         <article class="rm-card">
-          <div class="rm-top"><span class="rm-cat">Wireless Display</span><span class="rm-status ip">Live &amp; Expanding</span></div>
-          <h3>Extend / Mirror PC as a 2nd Monitor</h3>
-          <p>Turn any Android tablet or phone into a silky low-latency extended PC display over USB or LAN — with touch input, stylus passthrough, and automatic resolution/DPI matching.</p>
+          <div class="rm-top"><span class="rm-cat">PC Remote &amp; Gaming</span><span class="rm-status pl">Planned</span></div>
+          <h3>Virtual Xbox Gamepad, Gyro &amp; Air-Mouse</h3>
+          <p>Monect-style customizable Xbox/XInput controller layouts on your phone, gyroscope steering wheel, racing pedals, laser pointer air-mouse, and low-latency game key-mapping macros (building on our PPT Presenter Remote).</p>
         </article>
         <article class="rm-card">
           <div class="rm-top"><span class="rm-cat">Multi-Device Control</span><span class="rm-status pl">Planned</span></div>
-          <h3>Cross-OS Unify Control &amp; Roaming</h3>
-          <p>Push your cursor effortlessly off any screen edge across Windows, Linux, macOS, phones, and tablets — sharing clipboard and drag-drop files seamlessly without switching hotkeys.</p>
-        </article>
-        <article class="rm-card">
-          <div class="rm-top"><span class="rm-cat">PC Remote &amp; Gaming</span><span class="rm-status pl">Planned</span></div>
-          <h3>Virtual Gamepad, Gyro &amp; Air-Mouse</h3>
-          <p>Monect-style customizable Xbox/XInput controller layouts on your phone, gyroscope steering wheel &amp; laser pointer air-mouse, racing pedals, and low-latency game key-mapping macros.</p>
+          <h3>Cross-OS Unify Control &amp; Mesh</h3>
+          <p>Push your cursor effortlessly off any screen edge across Windows, Linux, macOS, phones, and tablets — sharing clipboard, drag-drop files, and encrypted LAN <code>.bprofile</code> sync across multiple PCs.</p>
         </article>
         <article class="rm-card">
           <div class="rm-top"><span class="rm-cat">Apple Ecosystem</span><span class="rm-status pl">Planned</span></div>
@@ -570,9 +570,19 @@ export function renderHomePage(
           <p>Dedicated SwiftUI companion for iPhone &amp; iPad (Local Network pairing, Handoff clipboard, Share Sheet &amp; Desk Stand) alongside full ScreenCaptureKit &amp; CoreAudio parity on macOS.</p>
         </article>
         <article class="rm-card">
+          <div class="rm-top"><span class="rm-cat">Community &amp; Decks</span><span class="rm-status pl">Planned</span></div>
+          <h3>BridgerBase .bdeck Marketplace</h3>
+          <p>One-click browse, preview &amp; install community-made PC Dock decks for OBS, VS Code, Premiere, DaVinci Resolve, Spotify &amp; gaming right inside BridgerDroid.</p>
+        </article>
+        <article class="rm-card">
           <div class="rm-top"><span class="rm-cat">Wireless &amp; Power</span><span class="rm-status pl">Planned</span></div>
           <h3>Wireless ADB Auto-Pair &amp; BLE Wake</h3>
-          <p>Automatic mDNS QR wireless ADB setup without cables, Bluetooth Low Energy proximity auto-unlock/lock, and multi-PC quick switching with encrypted LAN <code>.bprofile</code> sync.</p>
+          <p>Automatic mDNS QR wireless ADB setup without cables, Bluetooth Low Energy proximity auto-unlock/lock, and seamless Tailscale / WireGuard remote continuity.</p>
+        </article>
+        <article class="rm-card">
+          <div class="rm-top"><span class="rm-cat">Camera &amp; Creator Pro</span><span class="rm-status ex">Exploring</span></div>
+          <h3>Hardware H.264 Webcam &amp; NDI Output</h3>
+          <p>Upgrading our live two-way Camera Studio (zoom, filters, 30 fps) with H.264 hardware transport, optional local background blur, and direct OBS / NDI stream output.</p>
         </article>
         <article class="rm-card">
           <div class="rm-top"><span class="rm-cat">Offline &amp; Next-Gen</span><span class="rm-status ex">Exploring</span></div>
@@ -996,14 +1006,16 @@ document.getElementById('fbSend').addEventListener('click', async ()=>{
   btn.disabled = false; btn.textContent = 'Submit Report';
 });
 const PLANNED_ROADMAP = [
+  { category: 'display', status: 'in-progress', message: 'True Extended 2nd Monitor Driver (Windows IDD) — upgrading live v3.7.0 PC Second Screen with 60 fps H.264/HEVC, stylus pressure & auto DPI matching' },
   { category: 'linux', status: 'in-progress', message: 'Full Wayland remote input (libei / xdg-desktop-portal), PipeWire screen & audio streaming, Flatpak & AUR packages' },
   { category: 'security', status: 'in-progress', message: 'Free open-source code signing for Windows & macOS installers + reproducible F-Droid / IzzyOnDroid, Winget, Scoop & Homebrew channels' },
-  { category: 'display', status: 'in-progress', message: 'Extend or Mirror PC display to any Android tablet/phone as a wired USB or LAN 2nd monitor with touch & stylus support' },
-  { category: 'control', status: 'planned', message: 'Cross-OS Unify Control: glide mouse, keyboard, clipboard & drag-drop files seamlessly across Windows, Linux, macOS & Android' },
-  { category: 'pc-remote', status: 'planned', message: 'Monect-style virtual Xbox/XInput gamepad, gyroscope steering wheel, laser air-mouse & customizable gaming macro layouts' },
+  { category: 'pc-remote', status: 'planned', message: 'Monect-style virtual Xbox/XInput gamepad, gyroscope steering wheel, racing pedals, laser air-mouse & customizable gaming macro layouts' },
+  { category: 'control', status: 'planned', message: 'Cross-OS Unify Control & Multi-PC Mesh: glide mouse, keyboard, clipboard & drag-drop files seamlessly across Windows, Linux, macOS, phones & tablets' },
+  { category: 'community', status: 'planned', message: 'BridgerBase .bdeck Marketplace: browse, preview & 1-click install OBS, VS Code, Premiere, DaVinci & gaming decks' },
   { category: 'ios/macos', status: 'planned', message: 'Native SwiftUI iOS & iPadOS companion app + full macOS ScreenCaptureKit & CoreAudio parity' },
-  { category: 'wireless', status: 'planned', message: 'Wireless ADB auto-pair via mDNS QR, BLE proximity wake/auto-lock & encrypted multi-PC .bprofile sync' },
-  { category: 'exploring', status: 'exploring', message: 'Driverless Bluetooth HID mode (offline/BIOS/TV control), 100% local Whisper.cpp voice-to-PC dictation, AV1/H.265 streaming, Wear OS tiles & BridgerBase .bdeck marketplace' }
+  { category: 'wireless', status: 'planned', message: 'Wireless ADB auto-pair via mDNS QR, BLE proximity wake/auto-lock & seamless Tailscale/WireGuard remote continuity' },
+  { category: 'creator-pro', status: 'exploring', message: 'Hardware H.264 webcam transport, optional local background blur & OBS / NDI output' },
+  { category: 'exploring', status: 'exploring', message: 'Driverless Bluetooth HID mode (offline/BIOS/TV control), 100% local Whisper.cpp voice-to-PC dictation, AV1/H.265 streaming & Wear OS quick tiles' }
 ];
 fetch('/v1/roadmap').then(r=>r.json()).then(d=>{
   const box = document.getElementById('roadmap'); box.replaceChildren();
