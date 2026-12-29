@@ -1,22 +1,22 @@
 {
   "date": "2026-12-29",
-  "exe_downloads": 44,
-  "apk_downloads": 71,
+  "exe_downloads": 45,
+  "apk_downloads": 75,
   "dmg_downloads": 0,
-  "zip_downloads": 14,
-  "stars": 14,
+  "zip_downloads": 15,
+  "stars": 16,
   "views_14d": 0,
   "clones_14d": 0,
   "per_version": {
     "v3.5.0": {
-      "exe": 0,
-      "apk": 0,
+      "exe": 1,
+      "apk": 2,
       "dmg": 0,
-      "zip": 0
+      "zip": 1
     },
     "v3.4.3": {
       "exe": 26,
-      "apk": 40,
+      "apk": 42,
       "dmg": 0,
       "zip": 4
     },
