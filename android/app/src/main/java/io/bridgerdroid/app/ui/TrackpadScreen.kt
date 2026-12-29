@@ -12,9 +12,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.focus.onFocusChanged
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,7 +87,7 @@ import io.bridgerdroid.app.service.BridgeForegroundService
 import io.bridgerdroid.app.ui.components.BridgerSlider
 import io.bridgerdroid.app.ui.components.bridgerScrollPadding
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TrackpadScreen(
     service: BridgeForegroundService?,
@@ -96,6 +104,16 @@ fun TrackpadScreen(
     val prefs = remember { context.getSharedPreferences("bridgerdroid_prefs", android.content.Context.MODE_PRIVATE) }
     var subMode by remember { mutableIntStateOf(0) } // 0=Trackpad, 1=Cam & Mic, 2=Sketch & Power
     var padSize by remember { mutableStateOf(prefs.getString("trackpad_size", "normal") ?: "normal") }
+    var talkTimerRunning by remember { mutableStateOf(false) }
+    var talkTimerSec by remember { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
+    val kbdBringIntoView = remember { BringIntoViewRequester() }
+    androidx.compose.runtime.LaunchedEffect(talkTimerRunning) {
+        while (talkTimerRunning) {
+            delay(1000L)
+            talkTimerSec += 1
+        }
+    }
     var camLens by remember { mutableStateOf("front") }
     var camTorch by remember { mutableStateOf(false) }
     var camPreviewOff by remember { mutableStateOf(false) }
@@ -177,7 +195,8 @@ fun TrackpadScreen(
             modifier = Modifier.weight(1f)
         ) { activeMode ->
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier.fillMaxSize().imePadding(),
                 contentPadding = bridgerScrollPadding(horizontal = 16, top = 4, extraBottom = 96),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -204,26 +223,77 @@ fun TrackpadScreen(
 
         if (activeMode == 0 && presentationMode) {
             item(key = "present_controls") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(150.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                 ) {
-                    Button(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        shape = RoundedCornerShape(22.dp),
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            service?.dockModule?.sendGesture(scope, "prev_slide")
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val mm = talkTimerSec / 60
+                        val ss = talkTimerSec % 60
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("PPT Presenter Remote", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Talk timer: %02d:%02d".format(mm, ss),
+                                    style = MaterialTheme.typography.labelLarge.merge(
+                                        androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+                                    ),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(onClick = { talkTimerRunning = !talkTimerRunning }) {
+                                    Text(if (talkTimerRunning) "Pause" else "Timer", maxLines = 1)
+                                }
+                                OutlinedButton(onClick = { talkTimerRunning = false; talkTimerSec = 0 }) {
+                                    Text("Reset", maxLines = 1)
+                                }
+                            }
                         }
-                    ) { Text("← Previous", style = MaterialTheme.typography.titleMedium) }
-                    Button(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        shape = RoundedCornerShape(22.dp),
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            service?.dockModule?.sendGesture(scope, "next_slide")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(modifier = Modifier.weight(1f), onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                sendVk(0x74) // F5 Start Slideshow
+                            }) { Text("Start (F5)", maxLines = 1) }
+                            OutlinedButton(modifier = Modifier.weight(1f), onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                service?.dockModule?.sendGesture(scope, "blank_screen")
+                            }) { Text("Blank (B)", maxLines = 1) }
+                            OutlinedButton(modifier = Modifier.weight(1f), onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                sendVk(0x1B) // Esc End Slideshow
+                            }) { Text("End", maxLines = 1) }
                         }
-                    ) { Text("Next Slide →", style = MaterialTheme.typography.titleMedium) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(132.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                shape = RoundedCornerShape(22.dp),
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    service?.dockModule?.sendGesture(scope, "prev_slide")
+                                }
+                            ) { Text("← Previous", style = MaterialTheme.typography.titleMedium) }
+                            Button(
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                shape = RoundedCornerShape(22.dp),
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    service?.dockModule?.sendGesture(scope, "next_slide")
+                                }
+                            ) { Text("Next Slide →", style = MaterialTheme.typography.titleMedium) }
+                        }
+                    }
                 }
             }
         }
@@ -384,7 +454,7 @@ fun TrackpadScreen(
 
         if (activeMode == 0) item(key = "live_keyboard") {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().bringIntoViewRequester(kbdBringIntoView),
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
@@ -446,7 +516,16 @@ fun TrackpadScreen(
                             placeholder = {
                                 Text(if (liveKeyboard) "Start typing or dictating..." else "Type message to send...")
                             },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).onFocusChanged { fs ->
+                                if (fs.isFocused) {
+                                    scope.launch {
+                                        delay(140L)
+                                        val lastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                        runCatching { listState.animateScrollToItem(lastIdx) }
+                                        runCatching { kbdBringIntoView.bringIntoView() }
+                                    }
+                                }
+                            },
                             singleLine = true
                         )
                         if (!liveKeyboard) {
@@ -530,7 +609,7 @@ fun TrackpadScreen(
 
         if (activeMode == 1) item(key = "mic_only") {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().bringIntoViewRequester(kbdBringIntoView),
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
@@ -611,7 +690,7 @@ fun TrackpadScreen(
 
         if (activeMode == 1) item(key = "use_as_camera") {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().bringIntoViewRequester(kbdBringIntoView),
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
@@ -711,7 +790,7 @@ fun TrackpadScreen(
 
         if (activeMode == 2) item(key = "power") {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().bringIntoViewRequester(kbdBringIntoView),
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {

@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +70,7 @@ fun FeaturesScreen(
     onOpenHealth: () -> Unit
 ) {
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
     var categoryIdx by remember { mutableIntStateOf(0) }
     val states by (service?.moduleManager?.states?.collectAsState() ?: remember {
         mutableStateOf(emptyMap())
@@ -142,6 +144,44 @@ fun FeaturesScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (idx == 0 || idx == 3) {
+                    item(key = "glidex_pc_screen") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    "PC Second Screen (GlideX Mode)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    "Stream your Windows screen onto this phone/tablet with touch-to-click — zero virtual driver required.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f)
+                                )
+                                Button(onClick = {
+                                    service?.dockModule?.triggerTile(
+                                        scope,
+                                        io.bridgerdroid.app.modules.DockTileUi(
+                                            id = "glidex_pc_screen",
+                                            label = "PC Second Screen",
+                                            icon = "monitor",
+                                            color = "#818CF8",
+                                            actionKind = "pc_screen_start",
+                                            payload = "{}"
+                                        )
+                                    )
+                                }) {
+                                    Text("Cast PC Screen Here", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
                 items(filtered, key = { it.key }, contentType = { "feature_card" }) { info ->
                     val onOpen: (() -> Unit)? = when (info.key) {
                         "clipboard" -> onOpenClipboard

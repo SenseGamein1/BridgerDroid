@@ -387,6 +387,39 @@ fun PermissionHealthScreen(
                                     }) {
                                         Text(if (a11yOk) "Accessibility Fallback: ON" else "Enable Accessibility Fallback")
                                     }
+                                    if (!a11yOk || !listenerOk) {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    "Seeing \"Restricted setting\" on Android 13+?",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    "Android locks Accessibility & Notification access for every sideloaded APK (not Play Store). Unlock in 3 taps:\n1. Tap Open App Info below\n2. Tap ⋮ (top-right corner)\n3. Tap \"Allow restricted settings\"\nOr install the Standard Edition APK if you don't need mirroring or auto-clipboard.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                OutlinedButton(onClick = {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                                data = Uri.parse("package:${context.packageName}")
+                                                            }
+                                                        )
+                                                    }
+                                                }) {
+                                                    Text("Open App Info")
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -745,10 +745,24 @@ export function FilesShareDropView({
           <span className="m3-muted" style={{ fontSize: 12.5 }}>
             Scan from any iPhone, iPad, Mac, or guest phone on Wi-Fi — instant AirDrop-style file &amp; text sharing in Safari/Chrome.
           </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <M3ToggleChip
+              checked={Boolean(sd?.require_approval)}
+              label="Save browser uploads to Pending/"
+              onChange={(next) =>
+                invoke("set_sharedrop_require_approval", { required: next })
+                  .then(() => {
+                    load();
+                    notify("info", next ? "Guest uploads route into ShareDrop/Pending" : "Guest uploads save directly to ShareDrop");
+                  })
+                  .catch((e) => notify("warn", String(e)))
+              }
+            />
+          </div>
           {sd?.running && sd.qr_svg && (
-            <div className="m3-qr-layout">
-              <div className="m3-qr-frame" dangerouslySetInnerHTML={{ __html: sd.qr_svg }} />
-              <div style={{ flex: 1, minWidth: 160 }}>
+            <div className="m3-qr-layout" style={{ gap: 16 }}>
+              <div className="m3-qr-frame" style={{ width: 160, height: 160, padding: 12 }} dangerouslySetInnerHTML={{ __html: sd.qr_svg }} />
+              <div style={{ flex: 1, minWidth: 180 }}>
                 <div className="m3-mono" style={{ wordBreak: "break-all" }}>{sd.url}</div>
                 <div className="m3-muted m3-num" style={{ marginTop: 4 }}>Received: {sd.received_count} file(s)</div>
                 <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
@@ -946,6 +960,32 @@ export function FilesShareDropView({
                       {t.speed_kbps > 0 ? ` · ${t.speed_kbps} KB/s` : ""}
                       {t.error ? ` · ${t.error}` : ""}
                     </div>
+                    {t.state === "awaiting_approval" && (
+                      <div className="m3-chips" style={{ marginTop: 4 }}>
+                        <button
+                          className="m3-btn"
+                          style={{ padding: "4px 12px", fontSize: 11.5 }}
+                          onClick={() =>
+                            invoke("approve_transfer", { transferId: t.transfer_id })
+                              .then(load)
+                              .catch((e) => notify("warn", String(e)))
+                          }
+                        >
+                          Accept File
+                        </button>
+                        <button
+                          className="m3-btn danger"
+                          style={{ padding: "4px 10px", fontSize: 11.5 }}
+                          onClick={() =>
+                            invoke("reject_transfer", { transferId: t.transfer_id })
+                              .then(load)
+                              .catch((e) => notify("warn", String(e)))
+                          }
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    )}
                     {t.state === "completed" && t.direction === "receive" && t.local_path && (
                       <div className="m3-chips" style={{ marginTop: 2 }}>
                         <button

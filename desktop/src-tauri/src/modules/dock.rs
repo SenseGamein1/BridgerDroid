@@ -14,7 +14,7 @@ use crate::core::config::app_data_dir;
 use crate::core::diagnostics::DiagnosticsStore;
 use crate::core::session::SessionManager;
 use crate::platform::{AudioMixerSnapshot, PlatformBackend, VcamStatusDto};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::proto::v1;
 
@@ -106,6 +106,7 @@ pub struct PeripheralsSnapshotDto {
     pub mic: MicStatusDto,
     pub audio_relay: AudioRelayStatusDto,
     pub vcam: VcamStatusDto,
+    pub latest_mirror_config: Option<StreamFrameDto>,
     pub latest_mirror_frame: Option<StreamFrameDto>,
     pub latest_camera_frame: Option<StreamFrameDto>,
     pub pc_cpu_pct: f32,
@@ -125,8 +126,12 @@ struct DockInner {
     mirroring_active: bool,
     webcam_active: bool,
     cam_mirror_h: bool,
+    latest_mirror_config: Option<StreamFrameDto>,
+    latest_mirror_keyframe: Option<StreamFrameDto>,
     latest_mirror_frame: Option<StreamFrameDto>,
     latest_camera_frame: Option<StreamFrameDto>,
+    last_mirror_emit: Option<std::time::Instant>,
+    last_cam_emit: Option<std::time::Instant>,
     last_fg_proc: String,
     audio_cache: HashMap<String, usize>,
     mic_packets: u64,
@@ -156,6 +161,7 @@ pub struct DockAndPeripheralsModule {
     rnnoise: Arc<Mutex<MicRnnoiseState>>,
     vcam_slot: VcamSlot,
     app_handle: Mutex<Option<AppHandle>>,
+    pc_screen_launcher: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 impl DockAndPeripheralsModule {
@@ -197,6 +203,7 @@ impl DockAndPeripheralsModule {
             diag,
             vcam_slot,
             app_handle: Mutex::new(None),
+            pc_screen_launcher: Mutex::new(None),
             inner: Arc::new(Mutex::new(DockInner {
                 config,
                 config_path,
@@ -205,8 +212,12 @@ impl DockAndPeripheralsModule {
                 mirroring_active: false,
                 webcam_active: false,
                 cam_mirror_h: false,
+                latest_mirror_config: None,
+                latest_mirror_keyframe: None,
                 latest_mirror_frame: None,
                 latest_camera_frame: None,
+                last_mirror_emit: None,
+                last_cam_emit: None,
                 last_fg_proc: String::new(),
                 audio_cache: HashMap::new(),
                 mic_packets: 0,
@@ -236,7 +247,15 @@ impl DockAndPeripheralsModule {
         self.inner.lock().expect("dock lock").last_hw_poll = None;
     }
 
+    pub fn set_pc_screen_launcher(&self, cb: Arc<dyn Fn() + Send + Sync>) {
+        *self.pc_screen_launcher.lock().expect("pc_screen_launcher lock") = Some(cb);
+    }
+
     pub fn snapshot(&self) -> PeripheralsSnapshotDto {
+        self.snapshot_with_frames(false)
+    }
+
+    pub fn snapshot_with_frames(&self, include_frames: bool) -> PeripheralsSnapshotDto {
         // Cache heavy Windows COM/CoreAudio/waveOut/VCam probes for 2s so 200ms video polling stays <0.3% CPU!
         let need_poll = {
             let g = self.inner.lock().expect("dock lock");
@@ -306,8 +325,13 @@ impl DockAndPeripheralsModule {
                     .load(std::sync::atomic::Ordering::Relaxed),
             },
             vcam,
-            latest_mirror_frame: g.latest_mirror_frame.clone(),
-            latest_camera_frame: g.latest_camera_frame.clone(),
+            latest_mirror_config: if include_frames { g.latest_mirror_config.clone() } else { None },
+            latest_mirror_frame: if include_frames {
+                g.latest_mirror_keyframe.clone().or_else(|| g.latest_mirror_frame.clone())
+            } else {
+                None
+            },
+            latest_camera_frame: if include_frames { g.latest_camera_frame.clone() } else { None },
             pc_cpu_pct: cpu,
             pc_ram_pct: ram,
         }
@@ -419,18 +443,32 @@ impl DockAndPeripheralsModule {
     }
 
     pub fn request_mirror_idr(&self) {
-        let (active, frame) = {
+        let (active, cfg_frame, key_frame, latest_frame) = {
             let g = self.inner.lock().expect("dock lock");
-            (g.mirroring_active, g.latest_mirror_frame.clone())
+            (
+                g.mirroring_active,
+                g.latest_mirror_config.clone(),
+                g.latest_mirror_keyframe.clone(),
+                g.latest_mirror_frame.clone(),
+            )
         };
         if !active {
             return;
         }
-        if let (Some(h), Some(f)) = (
-            self.app_handle.lock().expect("dock app_handle lock").as_ref(),
-            frame,
-        ) {
-            let _ = h.emit("bridgerdroid-mirror-frame", &f);
+        // Emit SPS/PPS config FIRST, then latest IDR keyframe so newly opened PiP decodes instantly!
+        if let Some(h) = self.app_handle.lock().expect("dock app_handle lock").as_ref() {
+            for label in ["pip", "main"] {
+                if let Some(win) = h.get_webview_window(label) {
+                    if win.is_visible().unwrap_or(false) {
+                        if let Some(ref cfg) = cfg_frame {
+                            let _ = h.emit_to(label, "bridgerdroid-mirror-frame", cfg);
+                        }
+                        if let Some(ref kf) = key_frame.as_ref().or(latest_frame.as_ref()) {
+                            let _ = h.emit_to(label, "bridgerdroid-mirror-frame", kf);
+                        }
+                    }
+                }
+            }
         }
         let _ = self.session.send_payload_blocking(v1::envelope::Payload::MirrorControl(
             v1::MirrorControl {
@@ -459,11 +497,15 @@ impl DockAndPeripheralsModule {
             let mut g = self.inner.lock().expect("dock lock");
             g.mirroring_active = start;
             if !start {
+                g.latest_mirror_config = None;
+                g.latest_mirror_keyframe = None;
                 g.latest_mirror_frame = None;
+                g.last_mirror_emit = None;
             }
         }
         if !start {
             self.platform.stop_phone_audio_playback();
+            self.platform.release_stuck_modifiers();
         }
         self.session
             .send_payload_blocking(v1::envelope::Payload::MirrorControl(v1::MirrorControl {
@@ -775,7 +817,7 @@ impl DockAndPeripheralsModule {
                             }
                         }
                         Some(v1::envelope::Payload::MirrorVideo(frame)) => {
-                            let dto = {
+                            let (dto, should_emit) = {
                                 let mut g = me.inner.lock().expect("dock lock");
                                 if !g.mirroring_active {
                                     continue;
@@ -790,15 +832,39 @@ impl DockAndPeripheralsModule {
                                     height: frame.height,
                                     nal_b64: base64::engine::general_purpose::STANDARD.encode(frame.nal_data),
                                 };
+                                if d.is_config {
+                                    g.latest_mirror_config = Some(d.clone());
+                                }
+                                if d.is_keyframe {
+                                    g.latest_mirror_keyframe = Some(d.clone());
+                                }
                                 g.latest_mirror_frame = Some(d.clone());
-                                d
+                                let must = d.is_config || d.is_keyframe;
+                                let now = std::time::Instant::now();
+                                let allow = must
+                                    || g.last_mirror_emit
+                                        .map(|t| now.duration_since(t) >= Duration::from_millis(28))
+                                        .unwrap_or(true);
+                                if allow {
+                                    g.last_mirror_emit = Some(now);
+                                }
+                                (d, allow)
                             };
-                            if let Some(h) = me.app_handle.lock().expect("dock app_handle lock").as_ref() {
-                                let _ = h.emit("bridgerdroid-mirror-frame", &dto);
+                            if should_emit {
+                                if let Some(h) = me.app_handle.lock().expect("dock app_handle lock").as_ref() {
+                                    // Emit strictly to visible main/pip windows so hidden/flyout windows never clog the Win32 UI thread!
+                                    for label in ["pip", "main"] {
+                                        if let Some(win) = h.get_webview_window(label) {
+                                            if win.is_visible().unwrap_or(false) {
+                                                let _ = h.emit_to(label, "bridgerdroid-mirror-frame", &dto);
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                         Some(v1::envelope::Payload::CameraVideo(frame)) => {
-                            let (dto, mirror_h, push_shm) = {
+                            let (dto, mirror_h, push_shm, should_emit) = {
                                 let mut g = me.inner.lock().expect("dock lock");
                                 if !g.webcam_active {
                                     continue;
@@ -814,10 +880,27 @@ impl DockAndPeripheralsModule {
                                     nal_b64: base64::engine::general_purpose::STANDARD.encode(&frame.nal_data),
                                 };
                                 g.latest_camera_frame = Some(d.clone());
-                                (d, g.cam_mirror_h, g.cached_vcam.session_active)
+                                let now = std::time::Instant::now();
+                                let allow = d.is_config
+                                    || d.is_keyframe
+                                    || g.last_cam_emit
+                                        .map(|t| now.duration_since(t) >= Duration::from_millis(33))
+                                        .unwrap_or(true);
+                                if allow {
+                                    g.last_cam_emit = Some(now);
+                                }
+                                (d, g.cam_mirror_h, g.cached_vcam.session_active, allow)
                             };
-                            if let Some(h) = me.app_handle.lock().expect("dock app_handle lock").as_ref() {
-                                let _ = h.emit("bridgerdroid-camera-frame", &dto);
+                            if should_emit {
+                                if let Some(h) = me.app_handle.lock().expect("dock app_handle lock").as_ref() {
+                                    for label in ["pip", "main"] {
+                                        if let Some(win) = h.get_webview_window(label) {
+                                            if win.is_visible().unwrap_or(false) {
+                                                let _ = h.emit_to(label, "bridgerdroid-camera-frame", &dto);
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             if push_shm && !frame.nal_data.is_empty() {
                                 if let Ok(mut slot) = me.vcam_slot.0.lock() {
@@ -967,6 +1050,14 @@ impl DockAndPeripheralsModule {
             "sync_mixer" => {
                 self.push_audio_mixer();
                 Ok(())
+            }
+            "pc_screen_start" => {
+                if let Some(cb) = self.pc_screen_launcher.lock().expect("pc_screen_launcher lock").clone() {
+                    cb();
+                    Ok(())
+                } else {
+                    Err("PC Second Screen module not initialized".to_string())
+                }
             }
             _ => Err(format!("Unsupported action: {}", trig.action_kind)),
         };

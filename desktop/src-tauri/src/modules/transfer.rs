@@ -61,6 +61,8 @@ struct ActiveTransfer {
 
 struct TransferInner {
     download_dir: PathBuf,
+    auto_accept_trusted: bool,
+    open_folder_on_receive: bool,
     transfers: HashMap<String, ActiveTransfer>,
     last_browse: StorageBrowseDto,
 }
@@ -91,6 +93,8 @@ impl TransferModule {
             diag,
             inner: Arc::new(Mutex::new(TransferInner {
                 download_dir: dl,
+                auto_accept_trusted: true,
+                open_folder_on_receive: false,
                 transfers: HashMap::new(),
                 last_browse: StorageBrowseDto {
                     path: String::new(),
@@ -110,6 +114,48 @@ impl TransferModule {
         fs::create_dir_all(&pb).map_err(|e| format!("Invalid download folder: {e}"))?;
         self.inner.lock().expect("transfer lock").download_dir = pb;
         Ok(())
+    }
+
+    pub fn update_file_prefs(&self, auto_accept_trusted: bool, open_folder_on_receive: bool) {
+        let mut g = self.inner.lock().expect("transfer lock");
+        g.auto_accept_trusted = auto_accept_trusted;
+        g.open_folder_on_receive = open_folder_on_receive;
+    }
+
+    pub fn approve_transfer(&self, transfer_id: &str) -> Result<(), String> {
+        let mut g = self.inner.lock().expect("transfer lock");
+        let Some(t) = g.transfers.get_mut(transfer_id) else {
+            return Err("Transfer not found".to_string());
+        };
+        if t.dto.state != "awaiting_approval" {
+            return Ok(());
+        }
+        t.dto.state = "active".to_string();
+        drop(g);
+        self.session
+            .send_payload_blocking(v1::envelope::Payload::TransferAccept(v1::TransferAccept {
+                transfer_id: transfer_id.to_string(),
+                accepted: true,
+                resume_offset: 0,
+                reason: String::new(),
+            }))
+    }
+
+    pub fn reject_transfer(&self, transfer_id: &str) -> Result<(), String> {
+        let mut g = self.inner.lock().expect("transfer lock");
+        let Some(t) = g.transfers.get_mut(transfer_id) else {
+            return Err("Transfer not found".to_string());
+        };
+        t.dto.state = "failed".to_string();
+        t.dto.error = Some("Declined by user".to_string());
+        drop(g);
+        self.session
+            .send_payload_blocking(v1::envelope::Payload::TransferAccept(v1::TransferAccept {
+                transfer_id: transfer_id.to_string(),
+                accepted: false,
+                resume_offset: 0,
+                reason: "Declined by user on PC".to_string(),
+            }))
     }
 
     pub fn list_transfers(&self) -> Vec<TransferItemDto> {
@@ -352,6 +398,11 @@ impl TransferModule {
                 .bind_drag_transfer(offer.transfer_id.clone(), offer.media_id.clone());
         }
 
+        let auto_accept = if offer.is_drag_stage {
+            true
+        } else {
+            self.inner.lock().expect("transfer lock").auto_accept_trusted
+        };
         self.inner.lock().expect("transfer lock").transfers.insert(
             offer.transfer_id.clone(),
             ActiveTransfer {
@@ -361,7 +412,7 @@ impl TransferModule {
                     direction: "receive".to_string(),
                     total_bytes: offer.total_bytes,
                     transferred_bytes: resume_offset,
-                    state: "active".to_string(),
+                    state: if auto_accept { "active".to_string() } else { "awaiting_approval".to_string() },
                     local_path: final_path.to_string_lossy().to_string(),
                     error: None,
                     speed_kbps: 0,
@@ -382,19 +433,27 @@ impl TransferModule {
             },
         );
 
-        let _ = self
-            .session
-            .send_payload_blocking(v1::envelope::Payload::TransferAccept(v1::TransferAccept {
-                transfer_id: offer.transfer_id,
-                accepted: true,
-                resume_offset,
-                reason: String::new(),
-            }));
-        if !offer.is_drag_stage {
-            self.diag.info(
-                "Transfer",
-                format!("Receiving {final_name} ({}) -> {}", format_size(offer.total_bytes), dest_dir.display()),
+        if auto_accept {
+            let _ = self
+                .session
+                .send_payload_blocking(v1::envelope::Payload::TransferAccept(v1::TransferAccept {
+                    transfer_id: offer.transfer_id,
+                    accepted: true,
+                    resume_offset,
+                    reason: String::new(),
+                }));
+            if !offer.is_drag_stage {
+                self.diag.info(
+                    "Transfer",
+                    format!("Receiving {final_name} ({}) -> {}", format_size(offer.total_bytes), dest_dir.display()),
+                );
+            }
+        } else {
+            self.platform.show_native_toast(
+                "Incoming File — Approval Required",
+                &format!("{final_name} ({}). Open Files & ShareDrop to Accept or Decline.", format_size(offer.total_bytes)),
             );
+            self.diag.info("Transfer", format!("Holding incoming file {final_name} awaiting approval"));
         }
     }
 
@@ -556,6 +615,9 @@ impl TransferModule {
             }
         } else {
             self.notify_file_received(&filename, &local_str, actual_size);
+            if self.inner.lock().expect("transfer lock").open_folder_on_receive {
+                let _ = reveal_in_file_manager(&local_str);
+            }
         }
         self.diag.info(
             "Transfer",

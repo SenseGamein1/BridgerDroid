@@ -67,6 +67,26 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Restore optional release signing keystore from GitHub Secrets
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        working-directory: android
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_STORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > release.jks
+            cat > signing.properties <<EOF
+          storeFile=release.jks
+          storePassword=${ANDROID_STORE_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          EOF
+            echo "Configured release signing keystore from GitHub Secrets."
+          else
+            echo "::warning::ANDROID_KEYSTORE_B64 secrets not configured; falling back to runner debug key."
+          fi
       - working-directory: android
         run: |
           chmod +x gradlew
@@ -76,6 +96,7 @@ jobs:
           FULL_APK=$(ls app/build/outputs/apk/full/release/*.apk | head -n 1)
           cp "$STD_APK" "dist-apks/BridgerDroid-${GITHUB_REF_NAME}-standard.apk"
           cp "$FULL_APK" "dist-apks/BridgerDroid-${GITHUB_REF_NAME}-full.apk"
+          rm -f release.jks signing.properties
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk

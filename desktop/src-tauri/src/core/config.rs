@@ -53,6 +53,11 @@ pub struct AppSettings {
     pub gallery_ask_save_path: bool,
     pub wireless_headset_echo_guard: bool,
     pub desk_stand_auto_launch: bool,
+    pub file_auto_accept_trusted: bool,
+    pub file_open_folder_on_receive: bool,
+    pub sharedrop_require_approval: bool,
+    pub clipboard_max_image_mb: u32,
+    pub home_cards: BTreeMap<String, bool>,
     pub device_friendly_names: BTreeMap<String, String>,
     pub modules: BTreeMap<String, bool>,
 }
@@ -91,6 +96,17 @@ impl Default for AppSettings {
                         | "media_sync"
                 ),
             );
+        }
+        let mut home_cards = BTreeMap::new();
+        for key in [
+            "recent_captures",
+            "latest_clipboard",
+            "audio_output",
+            "unread_notifications",
+            "quick_controls",
+            "ongoing_events",
+        ] {
+            home_cards.insert(key.to_string(), true);
         }
         Self {
             schema_version: CURRENT_SCHEMA_VERSION,
@@ -143,6 +159,11 @@ impl Default for AppSettings {
             gallery_ask_save_path: false,
             wireless_headset_echo_guard: true,
             desk_stand_auto_launch: false,
+            file_auto_accept_trusted: true,
+            file_open_folder_on_receive: false,
+            sharedrop_require_approval: false,
+            clipboard_max_image_mb: 5,
+            home_cards,
             device_friendly_names: BTreeMap::new(),
             modules,
         }
@@ -213,6 +234,10 @@ pub fn migrate_settings(mut settings: AppSettings) -> AppSettings {
         for (k, v) in &defaults.modules {
             settings.modules.entry(k.clone()).or_insert(*v);
         }
+        for (k, v) in &defaults.home_cards {
+            settings.home_cards.entry(k.clone()).or_insert(*v);
+        }
+        settings.clipboard_max_image_mb = settings.clipboard_max_image_mb.clamp(1, 20);
         if !matches!(settings.theme.as_str(), "system" | "light" | "dark" | "amoled") {
             settings.theme = "system".to_string();
         }

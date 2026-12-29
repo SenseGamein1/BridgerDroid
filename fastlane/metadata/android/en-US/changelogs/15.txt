@@ -1,0 +1,8 @@
+BridgerDroid v3.6.0:
+- Fixed Alt+Tab & taskbar activation freeze during Screen Mirroring (throttled visible-window-only frame emits, guarded COM taskbar progress & safe modifier key-up release)
+- Rebuilt Pop-Out PiP window with SPS/PPS + IDR caching, draggable top bar, interactive tap/swipe/scroll & keyboard input controls
+- Fixed QR scanning on Motorola/Redmi (TRY_HARDER, inverted fallback, rotation-aware YUV, tap-to-focus, flash, Scan Image & Paste Link) plus clearer port 53317 conflict notice (Smart Connect / LocalSend auto-switch)
+- Fixed Live PC Keyboard hiding behind Android IME & added full PPT Presenter Remote (talk timer, Start F5, Blank B, End Esc)
+- Added Android 13+ "Restricted setting" 3-tap unlock guide in Full edition & optional CI release keystore secrets
+- Added GlideX-style PC Second Screen (zero-driver MJPEG + touch-to-click), customizable Home cards, and File Sharing & Network Port controls
+- Fixed Windows 11 Virtual Camera COM factory interface lookup (E_NOINTERFACE / 0x80004002)

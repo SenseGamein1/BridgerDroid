@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { M3Segmented } from "./BridgerPrimitives";
 import { M3Select, M3ToggleChip } from "./M3Controls";
-import type { PeripheralsSnapshotDto, StreamFrameDto } from "../types";
+import type { PcScreenStatus, PeripheralsSnapshotDto, StreamFrameDto } from "../types";
 
 type NotifyFn = (kind: "info" | "warn" | "err", text: string) => void;
 type SubTab = "mirror" | "camera" | "audio";
@@ -248,17 +248,30 @@ export function MirrorPeripheralsView({
   const [micMuted, setMicMuted] = useState(false);
   const [tabUrl, setTabUrl] = useState("");
   const [adbText, setAdbText] = useState("");
+  const [pcScreen, setPcScreen] = useState<PcScreenStatus | null>(null);
+  const [pcScreenRes, setPcScreenRes] = useState(1280);
+  const [pcScreenFps, setPcScreenFps] = useState(15);
+  const [pcScreenTouch, setPcScreenTouch] = useState(true);
 
-  const load = () => {
-    invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot").then(setSnap).catch(() => {});
+  const load = (includeFrames = false) => {
+    invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot", { forceRefresh: false, includeFrames })
+      .then((next) => {
+        setSnap(next);
+        if (includeFrames) {
+          if (next.latest_mirror_frame) setLiveMirrorFrame(next.latest_mirror_frame);
+          if (next.latest_camera_frame) setLiveCamFrame(next.latest_camera_frame);
+        }
+      })
+      .catch(() => {});
+    invoke<PcScreenStatus>("get_pc_screen_status").then(setPcScreen).catch(() => {});
   };
 
   const [liveMirrorFrame, setLiveMirrorFrame] = useState<StreamFrameDto | null>(null);
   const [liveCamFrame, setLiveCamFrame] = useState<StreamFrameDto | null>(null);
 
   useEffect(() => {
-    load();
-    const id = window.setInterval(load, 800);
+    load(true);
+    const id = window.setInterval(() => load(false), 950);
     const unMirror = listen<StreamFrameDto>("bridgerdroid-mirror-frame", (ev) => {
       setLiveMirrorFrame(ev.payload);
     });
@@ -376,6 +389,101 @@ export function MirrorPeripheralsView({
               frame={snap?.mirroring_active ? (liveMirrorFrame ?? snap.latest_mirror_frame) : null}
               emptyLabel="Tap Start Mirroring, then accept Android's capture prompt on your phone."
             />
+          </div>
+
+          <div className="m3-card">
+            <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+              <div>
+                <h2 className="m3-title">
+                  <MonitorSmartphone size={17} /> PC Second Screen (GlideX Mode)
+                </h2>
+                <span className="m3-muted" style={{ fontSize: 12 }}>
+                  Zero-driver live stream of your Windows screen to any phone, tablet, or iPad browser over LAN/USB with touch-to-click.
+                </span>
+              </div>
+              <span className={`m3-mini-tag ${pcScreen?.running ? "ok" : ""}`}>
+                {pcScreen?.running ? `LIVE · ${pcScreen.active_viewers} viewer(s)` : "Off"}
+              </span>
+            </div>
+            <div className="m3-chips" style={{ flexWrap: "wrap", alignItems: "center" }}>
+              <M3Segmented
+                value={pcScreenRes}
+                onChange={setPcScreenRes}
+                options={[
+                  { value: 960, label: "540p" },
+                  { value: 1280, label: "720p" },
+                  { value: 1600, label: "900p" },
+                ]}
+              />
+              <M3Segmented
+                value={pcScreenFps}
+                onChange={setPcScreenFps}
+                options={[
+                  { value: 10, label: "10 fps" },
+                  { value: 15, label: "15 fps" },
+                  { value: 20, label: "20 fps" },
+                ]}
+              />
+              <M3ToggleChip checked={pcScreenTouch} onChange={setPcScreenTouch} label="Touch Click" />
+              <button
+                className={`m3-btn ${pcScreen?.running ? "danger" : ""}`}
+                onClick={() =>
+                  (pcScreen?.running
+                    ? invoke("stop_pc_screen")
+                    : invoke<PcScreenStatus>("start_pc_screen", {
+                        maxWidth: pcScreenRes,
+                        fps: pcScreenFps,
+                        quality: 72,
+                        allowTouchInput: pcScreenTouch,
+                        beamToPhone: false,
+                      }))
+                    .then(() => {
+                      load(false);
+                      notify("info", pcScreen?.running ? "Stopped PC Second Screen" : "PC Second Screen live — scan QR or beam to phone!");
+                    })
+                    .catch((e) => notify("warn", String(e)))
+                }
+              >
+                {pcScreen?.running ? <Square size={13} /> : <Play size={13} />}
+                {pcScreen?.running ? " Stop Stream" : " Start PC Screen"}
+              </button>
+              <button
+                className="m3-btn tonal"
+                onClick={() =>
+                  invoke<PcScreenStatus>("start_pc_screen", {
+                    maxWidth: pcScreenRes,
+                    fps: pcScreenFps,
+                    quality: 72,
+                    allowTouchInput: pcScreenTouch,
+                    beamToPhone: true,
+                  })
+                    .then((st) => {
+                      setPcScreen(st);
+                      notify("info", "Beamed PC Second Screen link straight to your phone!");
+                    })
+                    .catch((e) => notify("warn", String(e)))
+                }
+              >
+                <Send size={13} /> Beam to Phone
+              </button>
+            </div>
+            {pcScreen?.running && pcScreen.qr_svg && (
+              <div className="m3-qr-layout">
+                <div className="m3-qr-frame" style={{ width: 172, height: 172, padding: 12 }} dangerouslySetInnerHTML={{ __html: pcScreen.qr_svg }} />
+                <div style={{ flex: 1, minWidth: 180 }}>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>Open on Phone / Tablet / iPad</div>
+                  <div className="m3-mono m3-muted" style={{ wordBreak: "break-all", fontSize: 11.5, marginTop: 4 }}>{pcScreen.url}</div>
+                  {pcScreen.usb_url && (
+                    <div className="m3-mono m3-muted" style={{ wordBreak: "break-all", fontSize: 11, marginTop: 4 }}>
+                      USB tunnel: {pcScreen.usb_url}
+                    </div>
+                  )}
+                  <div className="m3-muted m3-num" style={{ fontSize: 11.5, marginTop: 6 }}>
+                    Frames served: {pcScreen.frames_served}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="m3-bento">
@@ -628,7 +736,7 @@ export function MirrorPeripheralsView({
                 onClick={() =>
                   invoke("set_wireless_headset_mode", { start: !headsetOn })
                     .then(() => {
-                      load();
+                      load(false);
                       notify(
                         "info",
                         headsetOn
@@ -642,6 +750,101 @@ export function MirrorPeripheralsView({
                 {headsetOn ? "Stop Headset Mode" : "Start Headset Mode"}
               </button>
             </div>
+          </div>
+
+          <div className="m3-card">
+            <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+              <div>
+                <h2 className="m3-title">
+                  <MonitorSmartphone size={17} /> PC Second Screen (GlideX Mode)
+                </h2>
+                <span className="m3-muted" style={{ fontSize: 12 }}>
+                  Zero-driver live stream of your Windows screen to any phone, tablet, or iPad browser over LAN/USB with touch-to-click.
+                </span>
+              </div>
+              <span className={`m3-mini-tag ${pcScreen?.running ? "ok" : ""}`}>
+                {pcScreen?.running ? `LIVE · ${pcScreen.active_viewers} viewer(s)` : "Off"}
+              </span>
+            </div>
+            <div className="m3-chips" style={{ flexWrap: "wrap", alignItems: "center" }}>
+              <M3Segmented
+                value={pcScreenRes}
+                onChange={setPcScreenRes}
+                options={[
+                  { value: 960, label: "540p" },
+                  { value: 1280, label: "720p" },
+                  { value: 1600, label: "900p" },
+                ]}
+              />
+              <M3Segmented
+                value={pcScreenFps}
+                onChange={setPcScreenFps}
+                options={[
+                  { value: 10, label: "10 fps" },
+                  { value: 15, label: "15 fps" },
+                  { value: 20, label: "20 fps" },
+                ]}
+              />
+              <M3ToggleChip checked={pcScreenTouch} onChange={setPcScreenTouch} label="Touch Click" />
+              <button
+                className={`m3-btn ${pcScreen?.running ? "danger" : ""}`}
+                onClick={() =>
+                  (pcScreen?.running
+                    ? invoke("stop_pc_screen")
+                    : invoke<PcScreenStatus>("start_pc_screen", {
+                        maxWidth: pcScreenRes,
+                        fps: pcScreenFps,
+                        quality: 72,
+                        allowTouchInput: pcScreenTouch,
+                        beamToPhone: false,
+                      }))
+                    .then(() => {
+                      load(false);
+                      notify("info", pcScreen?.running ? "Stopped PC Second Screen" : "PC Second Screen live — scan QR or beam to phone!");
+                    })
+                    .catch((e) => notify("warn", String(e)))
+                }
+              >
+                {pcScreen?.running ? <Square size={13} /> : <Play size={13} />}
+                {pcScreen?.running ? " Stop Stream" : " Start PC Screen"}
+              </button>
+              <button
+                className="m3-btn tonal"
+                onClick={() =>
+                  invoke<PcScreenStatus>("start_pc_screen", {
+                    maxWidth: pcScreenRes,
+                    fps: pcScreenFps,
+                    quality: 72,
+                    allowTouchInput: pcScreenTouch,
+                    beamToPhone: true,
+                  })
+                    .then((st) => {
+                      setPcScreen(st);
+                      notify("info", "Beamed PC Second Screen link straight to your phone!");
+                    })
+                    .catch((e) => notify("warn", String(e)))
+                }
+              >
+                <Send size={13} /> Beam to Phone
+              </button>
+            </div>
+            {pcScreen?.running && pcScreen.qr_svg && (
+              <div className="m3-qr-layout">
+                <div className="m3-qr-frame" style={{ width: 172, height: 172, padding: 12 }} dangerouslySetInnerHTML={{ __html: pcScreen.qr_svg }} />
+                <div style={{ flex: 1, minWidth: 180 }}>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>Open on Phone / Tablet / iPad</div>
+                  <div className="m3-mono m3-muted" style={{ wordBreak: "break-all", fontSize: 11.5, marginTop: 4 }}>{pcScreen.url}</div>
+                  {pcScreen.usb_url && (
+                    <div className="m3-mono m3-muted" style={{ wordBreak: "break-all", fontSize: 11, marginTop: 4 }}>
+                      USB tunnel: {pcScreen.usb_url}
+                    </div>
+                  )}
+                  <div className="m3-muted m3-num" style={{ fontSize: 11.5, marginTop: 6 }}>
+                    Frames served: {pcScreen.frames_served}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="m3-bento">
@@ -709,7 +912,7 @@ export function MirrorPeripheralsView({
                   <label>Output Route</label>
                   <M3Select
                     value={snap?.mic.route_target ?? "auto"}
-                    onChange={(v) => invoke("set_mic_route_target", { target: String(v) }).then(load)}
+                    onChange={(v) => invoke("set_mic_route_target", { target: String(v) }).then(() => load(false))}
                     options={[
                       { value: "auto", label: "Auto (VB-Cable)" },
                       { value: "virtual_cable", label: "Virtual Cable Only" },
@@ -734,12 +937,12 @@ export function MirrorPeripheralsView({
               <div className="m3-chips" style={{ flexWrap: "wrap" }}>
                 <M3ToggleChip
                   checked={snap?.mic.noise_suppress ?? true}
-                  onChange={(v) => invoke("set_mic_noise_suppress", { enabled: v }).then(load)}
+                  onChange={(v) => invoke("set_mic_noise_suppress", { enabled: v }).then(() => load(false))}
                   label="RNNoise Cancellation"
                 />
                 <M3ToggleChip
                   checked={snap?.mic.monitor_enabled ?? false}
-                  onChange={(v) => invoke("set_mic_monitor", { enabled: v }).then(load)}
+                  onChange={(v) => invoke("set_mic_monitor", { enabled: v }).then(() => load(false))}
                   label="Monitor Speakers"
                 />
                 <M3ToggleChip checked={micMuted} onChange={setMicMuted} label="Mute" />

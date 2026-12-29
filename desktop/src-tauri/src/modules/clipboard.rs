@@ -17,7 +17,6 @@ use crate::core::session::SessionManager;
 use crate::proto::v1;
 
 const MAX_HISTORY_ITEMS: usize = 80;
-const MAX_CLIPBOARD_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClipboardHistoryItem {
@@ -52,6 +51,7 @@ struct ClipboardInner {
     history_retention_sec: u32,
     sensitive_expiry_sec: u32,
     otp_auto_copy: bool,
+    max_image_bytes: usize,
     paste_stack_cursor: usize,
 }
 
@@ -87,6 +87,7 @@ impl ClipboardModule {
                 history_retention_sec: settings.clipboard_history_retention_sec,
                 sensitive_expiry_sec: settings.clipboard_sensitive_expiry_sec,
                 otp_auto_copy: settings.otp_auto_copy,
+                max_image_bytes: (settings.clipboard_max_image_mb.clamp(1, 20) as usize) * 1024 * 1024,
                 paste_stack_cursor: 0,
             })),
         })
@@ -119,6 +120,7 @@ impl ClipboardModule {
         g.history_retention_sec = settings.clipboard_history_retention_sec;
         g.sensitive_expiry_sec = settings.clipboard_sensitive_expiry_sec;
         g.otp_auto_copy = settings.otp_auto_copy;
+        g.max_image_bytes = (settings.clipboard_max_image_mb.clamp(1, 20) as usize) * 1024 * 1024;
     }
 
     pub fn list_history(&self) -> Vec<ClipboardHistoryItem> {
@@ -347,9 +349,10 @@ impl ClipboardModule {
 
                 if let Ok(img) = cb.get_image() {
                     let hash = sha256_hex(&img.bytes);
+                    let max_img_bytes = mod_watch.inner.lock().expect("clipboard lock").max_image_bytes;
                     if mod_watch.should_emit_local(&hash) {
                         if let Ok(png_bytes) = encode_rgba_to_png(&img) {
-                            if png_bytes.len() <= MAX_CLIPBOARD_IMAGE_BYTES {
+                            if png_bytes.len() <= max_img_bytes {
                                 let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
                                 let data_url = format!("data:image/png;base64,{b64}");
                                 mod_watch.record_item(
@@ -408,7 +411,8 @@ impl ClipboardModule {
         match kind {
             v1::ClipboardKind::ClipImagePng | v1::ClipboardKind::ClipImageWebp => {
                 let raw = sync.binary_data;
-                if raw.is_empty() || raw.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+                let max_img_bytes = self.inner.lock().expect("clipboard lock").max_image_bytes;
+                if raw.is_empty() || raw.len() > max_img_bytes {
                     return;
                 }
                 if let Ok(dyn_img) = image::load_from_memory(&raw) {

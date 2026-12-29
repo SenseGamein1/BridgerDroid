@@ -30,6 +30,8 @@ pub struct PairingPayloadInfo {
     pub pin: String,
     pub ips: Vec<String>,
     pub port: u16,
+    pub preferred_port: u16,
+    pub port_switched_from: Option<u16>,
     pub fingerprint: String,
     pub expires_unix: i64,
 }
@@ -120,6 +122,7 @@ pub struct SessionManager {
     diag: Arc<DiagnosticsStore>,
     platform_name: &'static str,
     port: AtomicU16,
+    preferred_port: AtomicU16,
     prebound_listener: Mutex<Option<std::net::TcpListener>>,
     host_mac: Mutex<String>,
     state: Arc<Mutex<SessionInner>>,
@@ -152,6 +155,7 @@ impl SessionManager {
             diag,
             platform_name,
             port: AtomicU16::new(port),
+            preferred_port: AtomicU16::new(port),
             prebound_listener: Mutex::new(None),
             host_mac: Mutex::new(String::new()),
             state: Arc::new(Mutex::new(SessionInner {
@@ -170,6 +174,12 @@ impl SessionManager {
 
     pub fn active_port(&self) -> u16 {
         self.port.load(Ordering::Relaxed)
+    }
+
+    pub fn port_switched_from(&self) -> Option<u16> {
+        let pref = self.preferred_port.load(Ordering::Relaxed);
+        let active = self.active_port();
+        (pref != active).then_some(pref)
     }
 
     /// Synchronously binds the listener before starting mDNS/ADB/QR.
@@ -258,7 +268,14 @@ impl SessionManager {
     pub fn generate_pairing_qr(&self) -> Result<PairingPayloadInfo, String> {
         let (secret, pin, exp) = self.identity.start_pairing_window();
         let active_port = self.active_port();
-        let ordered_ips: Vec<String> = ordered_lan_ips().into_iter().map(|(ip, _)| ip).collect();
+        let preferred_port = self.preferred_port.load(Ordering::Relaxed);
+        let port_switched_from = (preferred_port != active_port).then_some(preferred_port);
+        // Cap QR IPs to top 3 real LAN interfaces so the QR matrix stays sparse & easy for Moto/Redmi cameras to scan!
+        let ordered_ips: Vec<String> = ordered_lan_ips()
+            .into_iter()
+            .map(|(ip, _)| ip)
+            .take(3)
+            .collect();
 
         let json_obj = serde_json::json!({
             "v": 1,
@@ -276,7 +293,8 @@ impl SessionManager {
         let code = QrCode::new(uri.as_bytes()).map_err(|e| format!("qr encode: {e}"))?;
         let qr_svg = code
             .render::<svg::Color>()
-            .min_dimensions(220, 220)
+            .min_dimensions(260, 260)
+            .quiet_zone(true)
             .dark_color(svg::Color("#0F172A"))
             .light_color(svg::Color("#FFFFFF"))
             .build();
@@ -291,6 +309,8 @@ impl SessionManager {
             pin,
             ips: ordered_ips,
             port: active_port,
+            preferred_port,
+            port_switched_from,
             fingerprint: self.identity.spki_sha256.clone(),
             expires_unix: exp,
         })

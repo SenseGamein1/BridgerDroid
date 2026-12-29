@@ -1292,15 +1292,16 @@ public:
             flt->Release();
             return hr;
         }
-        if (riid == IID_IMFActivate || riid == IID_IMFAttributes) {
-            auto* act = new BridgerActivate();
-            HRESULT hr = act->QueryInterface(riid, ppv);
-            act->Release();
+        // Windows 11 FrameServer queries IID_IUnknown first and then QI(IID_IMFActivate)!
+        if (riid == IID_IMFMediaSource || riid == IID_IMFMediaSourceEx || riid == IID_IMFGetService) {
+            auto* src = new BridgerMediaSource();
+            HRESULT hr = src->QueryInterface(riid, ppv);
+            src->Release();
             return hr;
         }
-        auto* src = new BridgerMediaSource();
-        HRESULT hr = src->QueryInterface(riid, ppv);
-        src->Release();
+        auto* act = new BridgerActivate();
+        HRESULT hr = act->QueryInterface(riid, ppv);
+        act->Release();
         return hr;
     }
     IFACEMETHODIMP LockServer(BOOL lock) override {

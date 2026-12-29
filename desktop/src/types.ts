@@ -108,6 +108,11 @@ export interface AppSettings {
   gallery_ask_save_path: boolean;
   wireless_headset_echo_guard: boolean;
   desk_stand_auto_launch: boolean;
+  file_auto_accept_trusted: boolean;
+  file_open_folder_on_receive: boolean;
+  sharedrop_require_approval: boolean;
+  clipboard_max_image_mb: number;
+  home_cards: Record<string, boolean>;
   device_friendly_names: Record<string, string>;
   modules: Record<string, boolean>;
 }
@@ -136,6 +141,7 @@ export interface DashboardSnapshot {
   platform: string;
   spki_sha256: string;
   listen_port: number;
+  port_switched_from: number | null;
   ram_mb: number;
   system_accent_hex: string | null;
   launch_on_startup_active: boolean;
@@ -160,6 +166,8 @@ export interface PairingPayloadInfo {
   pin: string;
   ips: string[];
   port: number;
+  preferred_port: number;
+  port_switched_from: number | null;
   fingerprint: string;
   expires_unix: number;
 }
@@ -528,8 +536,23 @@ export interface PeripheralsSnapshotDto {
   mic: MicStatusDto;
   audio_relay: AudioRelayStatusDto;
   vcam: VcamStatusDto;
+  latest_mirror_config: StreamFrameDto | null;
   latest_mirror_frame: StreamFrameDto | null;
   latest_camera_frame: StreamFrameDto | null;
   pc_cpu_pct: number;
   pc_ram_pct: number;
+}
+
+export interface PcScreenStatus {
+  running: boolean;
+  url: string | null;
+  usb_url: string | null;
+  port: number;
+  qr_svg: string | null;
+  max_width: number;
+  fps: number;
+  quality: number;
+  allow_touch_input: boolean;
+  active_viewers: number;
+  frames_served: number;
 }

@@ -37,6 +37,7 @@ struct PersistentInputShell {
 pub struct AdbManager {
     pub adb_path: Option<PathBuf>,
     devices: Arc<Mutex<Vec<AdbDevice>>>,
+    screen_sizes: Arc<Mutex<std::collections::HashMap<String, (u32, u32)>>>,
     input_shell: Mutex<Option<PersistentInputShell>>,
     diag: Arc<DiagnosticsStore>,
 }
@@ -52,9 +53,45 @@ impl AdbManager {
         Self {
             adb_path,
             devices: Arc::new(Mutex::new(Vec::new())),
+            screen_sizes: Arc::new(Mutex::new(std::collections::HashMap::new())),
             input_shell: Mutex::new(None),
             diag,
         }
+    }
+
+    pub fn get_screen_size(&self, serial: Option<&str>) -> Option<(u32, u32)> {
+        let adb = self.adb_path.as_ref()?;
+        let target_serial = self.first_serial(serial).ok()?;
+        if let Some(sz) = self.screen_sizes.lock().expect("screen_sizes lock").get(&target_serial).copied() {
+            return Some(sz);
+        }
+        let mut cmd = Command::new(adb);
+        cmd.args(["-s", &target_serial, "shell", "wm", "size"]);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd.output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        // Prefer "Override size:" if present, else "Physical size:"
+        let mut found: Option<(u32, u32)> = None;
+        for line in text.lines() {
+            if let Some(rhs) = line.split(':').nth(1) {
+                let parts: Vec<&str> = rhs.trim().split('x').collect();
+                if parts.len() == 2 {
+                    if let (Ok(w), Ok(h)) = (parts[0].trim().parse::<u32>(), parts[1].trim().parse::<u32>()) {
+                        if w >= 240 && h >= 240 {
+                            found = Some((w, h));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(sz) = found {
+            self.screen_sizes.lock().expect("screen_sizes lock").insert(target_serial, sz);
+        }
+        found
     }
 
     pub fn devices_snapshot(&self) -> Vec<AdbDevice> {

@@ -105,7 +105,7 @@ impl PlatformBackend for WindowsBackend {
     fn ensure_private_firewall_rule(&self, port: u16) -> Result<String, String> {
         let exe = std::env::current_exe().map_err(|e| format!("current_exe failed: {e}"))?;
         let exe_str = exe.to_string_lossy();
-        let port_str = port.to_string();
+        let _port_str = port.to_string();
 
         let _ = Command::new("netsh")
             .args([
@@ -118,6 +118,17 @@ impl PlatformBackend for WindowsBackend {
             .creation_flags(CREATE_NO_WINDOW)
             .output();
 
+        let tcp_ports = if matches!(port, 53317 | 53321..=53326) {
+            "53317,53318,53321-53326".to_string()
+        } else {
+            format!("{port},53317,53318,53321-53326")
+        };
+        let udp_ports = if matches!(port, 53317 | 53321..=53325) {
+            "53317,53321-53325".to_string()
+        } else {
+            format!("{port},53317,53321-53325")
+        };
+
         let tcp = Command::new("netsh")
             .args([
                 "advfirewall",
@@ -129,7 +140,7 @@ impl PlatformBackend for WindowsBackend {
                 "action=allow",
                 "profile=private",
                 "protocol=TCP",
-                &format!("localport={port_str}"),
+                &format!("localport={tcp_ports}"),
                 &format!("program={exe_str}"),
                 "enable=yes",
             ])
@@ -156,26 +167,7 @@ impl PlatformBackend for WindowsBackend {
                 "action=allow",
                 "profile=private",
                 "protocol=UDP",
-                &format!("localport={port_str}"),
-                &format!("program={exe_str}"),
-                "enable=yes",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-
-        // Also allow ShareDrop Web Portal port 53318 on Private LAN
-        let _ = Command::new("netsh")
-            .args([
-                "advfirewall",
-                "firewall",
-                "add",
-                "rule",
-                "name=BridgerDroid Private LAN",
-                "dir=in",
-                "action=allow",
-                "profile=private",
-                "protocol=TCP",
-                "localport=53318",
+                &format!("localport={udp_ports}"),
                 &format!("program={exe_str}"),
                 "enable=yes",
             ])
@@ -183,7 +175,7 @@ impl PlatformBackend for WindowsBackend {
             .output();
 
         Ok(format!(
-            "Configured Windows Firewall Private LAN rules (TCP/UDP {port} & ShareDrop 53318)"
+            "Configured Windows Firewall Private LAN rules (TCP {tcp_ports} / UDP {udp_ports})"
         ))
     }
 
@@ -1033,7 +1025,7 @@ impl PlatformBackend for WindowsBackend {
         use windows::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
             TranslateMessage, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, WM_POWERBROADCAST,
-            WNDCLASSW, WS_OVERLAPPED,
+            WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
         };
 
         static RESUME_CB: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
@@ -1079,7 +1071,7 @@ impl PlatformBackend for WindowsBackend {
             };
             let _ = RegisterClassW(&wc);
             let Ok(hwnd) = CreateWindowExW(
-                Default::default(),
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 class_name,
                 w!(""),
                 WS_OVERLAPPED,
@@ -1179,6 +1171,139 @@ impl PlatformBackend for WindowsBackend {
         Ok(path.to_string_lossy().to_string())
     }
 
+    fn capture_screen_jpeg(&self, max_w: u32, quality: u8) -> Result<(u32, u32, Vec<u8>), String> {
+        use image::codecs::jpeg::JpegEncoder;
+        use windows::Win32::Graphics::Gdi::{
+            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+            GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+            DIB_RGB_COLORS, SRCCOPY,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+        };
+
+        let w = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1);
+        let h = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(1);
+        let mut pixels = vec![0u8; (w as usize) * (h as usize) * 4];
+
+        unsafe {
+            let hdc_screen = GetDC(None);
+            let hdc_mem = CreateCompatibleDC(hdc_screen);
+            let hbm = CreateCompatibleBitmap(hdc_screen, w, h);
+            let old = SelectObject(hdc_mem, hbm);
+            let _ = BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, 0, 0, SRCCOPY);
+            SelectObject(hdc_mem, old);
+
+            let mut bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let rows = GetDIBits(
+                hdc_mem,
+                hbm,
+                0,
+                h as u32,
+                Some(pixels.as_mut_ptr() as *mut core::ffi::c_void),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+            let _ = DeleteObject(hbm);
+            let _ = DeleteDC(hdc_mem);
+            ReleaseDC(None, hdc_screen);
+            if rows == 0 {
+                return Err("GDI GetDIBits failed".to_string());
+            }
+        }
+
+        // Convert BGRA -> RGB directly to avoid extra alpha channel memory
+        let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+        for chunk in pixels.as_chunks::<4>().0 {
+            rgb.push(chunk[2]);
+            rgb.push(chunk[1]);
+            rgb.push(chunk[0]);
+        }
+        let raw_img = image::RgbImage::from_raw(w as u32, h as u32, rgb)
+            .ok_or_else(|| "Invalid screen buffer".to_string())?;
+        let final_img = if raw_img.width() > max_w {
+            let new_h = ((raw_img.height() as u64 * max_w as u64) / raw_img.width() as u64).max(1) as u32;
+            image::DynamicImage::ImageRgb8(raw_img)
+                .resize_exact(max_w, new_h, image::imageops::FilterType::Triangle)
+                .to_rgb8()
+        } else {
+            raw_img
+        };
+        let out_w = final_img.width();
+        let out_h = final_img.height();
+        let mut buf = Vec::with_capacity(96 * 1024);
+        let mut enc = JpegEncoder::new_with_quality(&mut buf, quality);
+        enc.encode(final_img.as_raw(), out_w, out_h, image::ExtendedColorType::Rgb8)
+            .map_err(|e| format!("JPEG encode: {e}"))?;
+        Ok((out_w, out_h, buf))
+    }
+
+    fn release_stuck_modifiers(&self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+            KEYEVENTF_KEYUP, VIRTUAL_KEY,
+        };
+        // Release Alt/Ctrl/Shift/Win ONLY if Windows thinks they are stuck pressed
+        let vks: [u16; 9] = [0xA4, 0xA5, 0x12, 0xA2, 0xA3, 0x11, 0xA0, 0xA1, 0x5B];
+        let mut ups = Vec::new();
+        unsafe {
+            for vk in vks {
+                if GetAsyncKeyState(vk as i32) < 0 {
+                    ups.push(INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 {
+                            ki: KEYBDINPUT {
+                                wVk: VIRTUAL_KEY(vk),
+                                wScan: 0,
+                                dwFlags: KEYEVENTF_KEYUP,
+                                time: 0,
+                                dwExtraInfo: 0,
+                            },
+                        },
+                    });
+                }
+            }
+            if !ups.is_empty() {
+                let _ = SendInput(&ups, size_of::<INPUT>() as i32);
+            }
+        }
+    }
+
+    fn mouse_move_abs(&self, norm_x: f32, norm_y: f32) -> Result<(), String> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE,
+            MOUSEINPUT,
+        };
+        let dx = (norm_x.clamp(0.0, 1.0) * 65535.0).round() as i32;
+        let dy = (norm_y.clamp(0.0, 1.0) * 65535.0).round() as i32;
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx,
+                    dy,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
+        Ok(())
+    }
+
     fn trim_working_set(&self) {
         use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
         use windows::Win32::System::Threading::GetCurrentProcess;
@@ -1190,7 +1315,7 @@ impl PlatformBackend for WindowsBackend {
     fn set_taskbar_progress(&self, hwnd_ptr: isize, completed: u64, total: u64) {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::System::Com::{
-            CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
         };
         use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList, TBPF_NOPROGRESS, TBPF_NORMAL};
 
@@ -1198,7 +1323,7 @@ impl PlatformBackend for WindowsBackend {
             return;
         }
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             if let Ok(tb) = CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_ALL) {
                 let _ = tb.HrInit();
                 let hwnd = HWND(hwnd_ptr as *mut core::ffi::c_void);
@@ -1208,6 +1333,9 @@ impl PlatformBackend for WindowsBackend {
                     let _ = tb.SetProgressState(hwnd, TBPF_NORMAL);
                     let _ = tb.SetProgressValue(hwnd, completed, total);
                 }
+            }
+            if hr.is_ok() {
+                CoUninitialize();
             }
         }
     }

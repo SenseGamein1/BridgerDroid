@@ -182,6 +182,13 @@ pub trait PlatformBackend: Send + Sync {
     fn capture_screenshot_png(&self) -> Result<String, String> {
         Err("Screen capture is currently Windows-only".to_string())
     }
+    fn capture_screen_jpeg(&self, _max_w: u32, _quality: u8) -> Result<(u32, u32, Vec<u8>), String> {
+        Err("PC Second Screen capture is currently Windows-only".to_string())
+    }
+    fn release_stuck_modifiers(&self) {}
+    fn mouse_move_abs(&self, _norm_x: f32, _norm_y: f32) -> Result<(), String> {
+        Err("Absolute pointer positioning is not implemented on this platform".to_string())
+    }
     fn trim_working_set(&self) {}
     fn set_taskbar_progress(&self, _hwnd_ptr: isize, _completed: u64, _total: u64) {}
     fn start_extra_hotkeys(

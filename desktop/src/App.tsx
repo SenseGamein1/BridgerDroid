@@ -119,6 +119,8 @@ export default function App() {
   const [manualPin, setManualPin] = useState("");
   const [showPairCard, setShowPairCard] = useState(false);
   const [setupDrawerOpen, setSetupDrawerOpen] = useState(false);
+  const [homeCustomizeOpen, setHomeCustomizeOpen] = useState(false);
+  const [portDraft, setPortDraft] = useState("53317");
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
   const [scratchpad, setScratchpad] = useState<ScratchpadState>({ content: "", revision: 0, updated_unix_ms: 0, snippets: [] });
   const [newSnippetDraft, setNewSnippetDraft] = useState("");
@@ -184,7 +186,7 @@ export default function App() {
       invoke<LogEntry[]>("get_diagnostics_logs").then(setLogs).catch(() => {});
     }
     if (tab === "home" || paletteOpen) {
-      invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot").then(setPeriph).catch(() => {});
+      invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot", { forceRefresh: false, includeFrames: false }).then(setPeriph).catch(() => {});
     }
     if (tab === "home") {
       invoke<GallerySnapshotDto>("get_gallery_snapshot").then(setHomeGallery).catch(() => {});
@@ -242,6 +244,7 @@ export default function App() {
     if (!dash || autoUpdateRan.current || !dash.settings.auto_update_check) return;
     autoUpdateRan.current = true;
     setRemoteIpDraft(dash.settings.remote_peer_ip || "");
+    setPortDraft(String(dash.settings.listen_port || 53317));
     if (!dash.settings.onboarding_done && dash.trusted_peers.length === 0 && !wizardDismissed) {
       setWizardOpen(true);
     }
@@ -464,6 +467,17 @@ export default function App() {
     [comms?.notifications]
   );
 
+  const showHomeCard = (key: string) => dash?.settings.home_cards?.[key] !== false;
+
+  const HOME_CARD_OPTIONS: Array<[string, string, string]> = [
+    ["ongoing_events", "Live Ongoing Events", "Timers, deliveries, and active phone tasks"],
+    ["recent_captures", "Recent Phone Captures", "Last 4 photos & screenshots with 1-click copy"],
+    ["latest_clipboard", "Latest Clipboard", "Most recent copied text or image"],
+    ["audio_output", "Audio Output Switcher", "Quick speaker / headphone toggle on Home"],
+    ["unread_notifications", "Unread Notifications", "Compact glance of recent phone alerts"],
+    ["quick_controls", "Quick Controls Summary", "Virtual Cam, VB-Cable & Privacy status"],
+  ];
+
   const navGroups = useMemo(() => {
     const mods = dash?.settings.modules ?? {};
     const on = (k?: string) => !k || mods[k] !== false;
@@ -520,7 +534,7 @@ export default function App() {
           <BridgerDroidLogo size={20} />
           <span>BridgerDroid</span>
           <span className="m3-muted m3-num" style={{ fontWeight: 400, fontSize: 11 }}>
-            v{dash?.app_version || "3.5.1"}
+            v{dash?.app_version || "3.6.0"}
           </span>
         </div>
         <div className="m3-titlebar-controls">
@@ -877,6 +891,9 @@ export default function App() {
                           <button className="m3-btn tonal" onClick={openScratchpad}>
                             <StickyNote size={14} /> Scratchpad
                           </button>
+                          <button className="m3-btn outlined" onClick={() => setHomeCustomizeOpen(true)} title="Choose which cards appear on Home">
+                            Customize
+                          </button>
                           <button className="m3-btn outlined" onClick={() => setSetupDrawerOpen(true)}>
                             Device &amp; Setup
                           </button>
@@ -927,7 +944,7 @@ export default function App() {
                 </div>
 
                 {/* Live Ongoing Events Pill Strip */}
-                {ongoingEvents.length > 0 && (
+                {showHomeCard("ongoing_events") && ongoingEvents.length > 0 && (
                   <div className="m3-card" style={{ gap: 8 }}>
                     <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", opacity: 0.72 }}>
                       Live Ongoing Events
@@ -954,6 +971,7 @@ export default function App() {
                 {connected && (
                   <div className="m3-bento">
                     {/* Recent 4 Phone Captures */}
+                    {showHomeCard("recent_captures") && (
                     <div className="m3-card">
                       <div className="m3-card-head">
                         <h3 className="m3-title"><ImageIcon size={16} /> Recent Phone Captures</h3>
@@ -988,9 +1006,13 @@ export default function App() {
                         </div>
                       )}
                     </div>
+                    )}
 
                     {/* Latest Clipboard & Audio Output Switcher */}
+                    {(showHomeCard("latest_clipboard") || showHomeCard("audio_output")) && (
                     <div className="m3-card">
+                      {showHomeCard("latest_clipboard") && (
+                        <>
                       <div className="m3-card-head">
                         <h3 className="m3-title"><ClipboardCopy size={16} /> Latest Clipboard</h3>
                         <button className="m3-btn outlined" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={() => setTab("clipboard")}>
@@ -1013,8 +1035,11 @@ export default function App() {
                           ))}
                         </div>
                       )}
+                        </>
+                      )}
 
-                      <div style={{ borderTop: "1px solid color-mix(in srgb, var(--md-outline) 26%, transparent)", paddingTop: 10, marginTop: 4 }}>
+                      {showHomeCard("audio_output") && (
+                      <div style={{ borderTop: showHomeCard("latest_clipboard") ? "1px solid color-mix(in srgb, var(--md-outline) 26%, transparent)" : undefined, paddingTop: showHomeCard("latest_clipboard") ? 10 : 0, marginTop: showHomeCard("latest_clipboard") ? 4 : 0 }}>
                         <div className="m3-row" style={{ padding: 0 }}>
                           <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600 }}>
                             <Volume2 size={14} /> Audio Output
@@ -1036,9 +1061,12 @@ export default function App() {
                           ))}
                         </div>
                       </div>
+                      )}
                     </div>
+                    )}
 
                     {/* Unread Notifications Glance */}
+                    {showHomeCard("unread_notifications") && (
                     <div className="m3-card">
                       <div className="m3-card-head">
                         <h3 className="m3-title"><Bell size={16} /> Notifications ({comms?.notifications.length ?? 0})</h3>
@@ -1063,8 +1091,10 @@ export default function App() {
                         </div>
                       )}
                     </div>
+                    )}
 
                     {/* Readiness Summary Card (tucks raw ADB serials strictly into Health!) */}
+                    {showHomeCard("quick_controls") && (
                     <div className="m3-card">
                       <div className="m3-card-head">
                         <h3 className="m3-title"><Shield size={16} /> Quick Controls</h3>
@@ -1091,6 +1121,7 @@ export default function App() {
                         </span>
                       </div>
                     </div>
+                    )}
                   </div>
                 )}
 
@@ -1149,6 +1180,13 @@ export default function App() {
                         </button>
                       </div>
                     </div>
+                    {(pairing?.port_switched_from || dash?.port_switched_from) && (
+                      <div className="m3-banner warn" style={{ margin: 0, fontSize: 12.5 }}>
+                        <span>
+                          Port <strong>{pairing?.port_switched_from ?? dash?.port_switched_from}</strong> was occupied (e.g. LocalSend or Motorola Smart Connect) — BridgerDroid auto-switched to port <strong>{pairing?.port ?? dash?.listen_port}</strong>. Scan the fresh QR or use the port shown below.
+                        </span>
+                      </div>
+                    )}
                     {pairing && (
                       <div className="m3-qr-layout">
                         <div className="m3-qr-frame" dangerouslySetInnerHTML={{ __html: pairing.qr_svg }} />
@@ -1156,6 +1194,9 @@ export default function App() {
                           <div className="m3-muted">6-digit Pairing PIN</div>
                           <div className="m3-pin-pill">{pairing.pin}</div>
                           <div className="m3-muted m3-mono">{pairing.ips.join(", ")}:{pairing.port}</div>
+                          <div className="m3-muted" style={{ fontSize: 11.5, marginTop: 6, maxWidth: 280 }}>
+                            Camera struggling on Motorola/Redmi? Use &quot;Scan Image&quot; or &quot;Paste Link&quot; inside the Android QR dialog, or type the PIN above.
+                          </div>
                         </div>
                       </div>
                     )}
@@ -1790,6 +1831,65 @@ export default function App() {
                       checked={dash.settings.gallery_ask_save_path}
                       onChange={(v) => saveSettings({ gallery_ask_save_path: v })}
                     />
+                    <div style={{ borderTop: "1px solid var(--outline-subtle)", marginTop: 6, paddingTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                      <strong style={{ fontSize: 13 }}>File Sharing &amp; Network Port Controls</strong>
+                      <SettingToggleRow
+                        title="Auto-accept files from trusted phone"
+                        subtitle="Turn off to require manual Accept / Decline for every incoming transfer."
+                        checked={dash.settings.file_auto_accept_trusted ?? true}
+                        onChange={(v) => saveSettings({ file_auto_accept_trusted: v })}
+                      />
+                      <SettingToggleRow
+                        title="Reveal received files in folder automatically"
+                        subtitle="Opens Explorer highlighting the downloaded file right after SHA-256 verification."
+                        checked={dash.settings.file_open_folder_on_receive ?? false}
+                        onChange={(v) => saveSettings({ file_open_folder_on_receive: v })}
+                      />
+                      <SettingToggleRow
+                        title="Route ShareDrop uploads to Pending/ folder"
+                        subtitle="Keeps guest browser uploads separate until you inspect them."
+                        checked={dash.settings.sharedrop_require_approval ?? false}
+                        onChange={(v) => saveSettings({ sharedrop_require_approval: v })}
+                      />
+                      <div className="m3-fields-row" style={{ alignItems: "flex-end" }}>
+                        <div className="m3-field">
+                          <label>Max Clipboard Image (MB)</label>
+                          <M3Select
+                            value={dash.settings.clipboard_max_image_mb ?? 5}
+                            onChange={(v) => saveSettings({ clipboard_max_image_mb: Number(v) })}
+                            options={[
+                              { value: 2, label: "2 MB (Fast)" },
+                              { value: 5, label: "5 MB (Balanced)" },
+                              { value: 10, label: "10 MB" },
+                              { value: 20, label: "20 MB (High-res)" },
+                            ]}
+                          />
+                        </div>
+                        <div className="m3-field" style={{ maxWidth: 145 }}>
+                          <label>Preferred Port</label>
+                          <input
+                            value={portDraft}
+                            onChange={(e) => setPortDraft(e.target.value.replace(/[^0-9]/g, ""))}
+                            placeholder="53317"
+                          />
+                        </div>
+                        <button
+                          className="m3-btn tonal"
+                          onClick={() => {
+                            const p = Math.min(65535, Math.max(1024, Number(portDraft) || 53317));
+                            setPortDraft(String(p));
+                            saveSettings({ listen_port: p });
+                            notify("info", `Saved port ${p} — restart BridgerDroid to rebind listener.`);
+                          }}
+                        >
+                          Save Port
+                        </button>
+                      </div>
+                      <span className="m3-muted m3-mono" style={{ fontSize: 11 }}>
+                        Active port: {dash.listen_port}
+                        {dash.port_switched_from ? ` (auto-switched from ${dash.port_switched_from})` : ""}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="m3-card">
@@ -1883,6 +1983,43 @@ export default function App() {
           >
             <Undo2 size={14} /> Undo
           </button>
+        </div>
+      )}
+
+      {/* Customize Home Cards Drawer */}
+      {homeCustomizeOpen && dash && (
+        <div className="m3-drawer-backdrop" onClick={() => setHomeCustomizeOpen(false)}>
+          <div className="m3-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="m3-card-head">
+              <div>
+                <h2 className="m3-title">Customize Home Screen</h2>
+                <span className="m3-muted" style={{ fontSize: 12 }}>Choose which widgets sit on your connected dashboard.</span>
+              </div>
+              <button className="m3-win-btn" onClick={() => setHomeCustomizeOpen(false)}><X size={16} /></button>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {HOME_CARD_OPTIONS.map(([key, label, desc]) => {
+                const enabled = dash.settings.home_cards?.[key] !== false;
+                return (
+                  <div key={key} className="m3-row" style={{ padding: "8px 12px", borderRadius: 12, background: "var(--md-surface-high)" }}>
+                    <div style={{ paddingRight: 10 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>{label}</div>
+                      <div className="m3-muted" style={{ fontSize: 11.5 }}>{desc}</div>
+                    </div>
+                    <M3Switch
+                      checked={enabled}
+                      label={label}
+                      onChange={() =>
+                        saveSettings({
+                          home_cards: { ...(dash.settings.home_cards || {}), [key]: !enabled },
+                        })
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
 

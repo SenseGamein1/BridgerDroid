@@ -879,15 +879,16 @@ body,
 }
 
 .m3-qr-frame {
-  width: 184px;
-  height: 184px;
-  padding: 12px;
+  width: 216px;
+  height: 216px;
+  padding: 16px;
   border-radius: 22px;
   background: #ffffff;
+  border: 2px solid #ffffff;
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
 }
 
 .m3-qr-frame svg {
@@ -1518,12 +1519,92 @@ body,
   width: 100vw;
   height: 100vh;
   background: #07090e;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
   position: relative;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 12px;
+  outline: none;
+}
+.m3-pip-topbar {
+  height: 26px;
+  padding: 0 6px 0 10px;
+  background: rgba(14, 17, 26, 0.94);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+  cursor: grab;
+  user-select: none;
+}
+.m3-pip-title {
+  font-size: 10.5px;
+  color: #cbd5e1;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.m3-pip-top-actions {
+  display: flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.m3-pip-top-actions button {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #cbd5e1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.m3-pip-top-actions button:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+.m3-pip-stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  position: relative;
+  cursor: pointer;
+  user-select: none;
+}
+.m3-pip-kbd {
+  display: flex;
+  gap: 4px;
+  padding: 6px 8px;
+  background: rgba(12, 16, 26, 0.95);
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.m3-pip-kbd input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: #090c14;
+  color: #f8fafc;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  outline: none;
+}
+.m3-pip-kbd button {
+  border: none;
+  border-radius: 8px;
+  background: #818cf8;
+  color: #09090b;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  cursor: pointer;
 }
 .m3-pip-controls {
   position: absolute;
@@ -1531,15 +1612,16 @@ body,
   left: 50%;
   transform: translateX(-50%);
   display: flex;
-  gap: 6px;
-  background: rgba(12, 16, 26, 0.86);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  gap: 4px;
+  background: rgba(12, 16, 26, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 999px;
-  padding: 5px 8px;
+  padding: 4px 7px;
   opacity: 0;
   transition: opacity 150ms ease;
 }
-.m3-pip-root:hover .m3-pip-controls {
+.m3-pip-root:hover .m3-pip-controls,
+.m3-pip-root:focus-within .m3-pip-controls {
   opacity: 1;
 }
 .m3-pip-controls button {

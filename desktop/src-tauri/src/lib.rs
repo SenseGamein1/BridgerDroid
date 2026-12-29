@@ -20,6 +20,7 @@ use modules::clipboard::{ClipboardHistoryItem, ClipboardModule, OtpAlertState};
 use modules::dock::{DockAndPeripheralsModule, DockConfig, PeripheralsSnapshotDto};
 use modules::gallery::{GalleryModule, GallerySnapshotDto};
 use modules::notifications::{CommsSnapshotDto, NotificationPrefs, NotificationsModule};
+use modules::pc_screen::{PcScreenModule, PcScreenStatus, DEFAULT_PC_SCREEN_PORT};
 use modules::sharedrop::{ShareDropModule, ShareDropStatus};
 use modules::transfer::{StorageBrowseDto, TransferItemDto, TransferModule};
 use platform::{FirewallStatus, PlatformBackend};
@@ -33,6 +34,7 @@ pub struct DashboardSnapshot {
     pub platform: String,
     pub spki_sha256: String,
     pub listen_port: u16,
+    pub port_switched_from: Option<u16>,
     pub ram_mb: f64,
     pub system_accent_hex: Option<String>,
     pub launch_on_startup_active: bool,
@@ -75,6 +77,7 @@ pub struct AppState {
     pub gallery: Arc<GalleryModule>,
     pub transfer: Arc<TransferModule>,
     pub sharedrop: Arc<ShareDropModule>,
+    pub pc_screen: Arc<PcScreenModule>,
     pub notifications: Arc<NotificationsModule>,
     pub dock: Arc<DockAndPeripheralsModule>,
     pub cached_firewall: Mutex<FirewallStatus>,
@@ -104,6 +107,7 @@ fn get_dashboard_snapshot(state: State<'_, AppState>) -> DashboardSnapshot {
         platform: state.platform.platform_name().to_string(),
         spki_sha256: state.identity.spki_sha256.clone(),
         listen_port: state.session.active_port(),
+        port_switched_from: state.session.port_switched_from(),
         ram_mb: state.platform.process_ram_mb(),
         system_accent_hex: state.platform.system_accent_hex(),
         launch_on_startup_active: state.platform.is_launch_on_startup(),
@@ -1139,6 +1143,9 @@ fn toggle_multi_control(state: State<'_, AppState>, enabled: Option<bool>) -> bo
             .multi_control_active
             .fetch_xor(true, std::sync::atomic::Ordering::Relaxed),
     };
+    if !next {
+        state.platform.release_stuck_modifiers();
+    }
     state.diag.info(
         "MultiControl",
         if next {
@@ -1148,6 +1155,88 @@ fn toggle_multi_control(state: State<'_, AppState>, enabled: Option<bool>) -> bo
         },
     );
     next
+}
+
+#[tauri::command]
+fn get_phone_screen_size(state: State<'_, AppState>) -> Option<(u32, u32)> {
+    state.adb.get_screen_size(None)
+}
+
+#[tauri::command]
+fn get_pc_screen_status(state: State<'_, AppState>) -> PcScreenStatus {
+    state.pc_screen.status()
+}
+
+#[tauri::command]
+fn start_pc_screen(
+    state: State<'_, AppState>,
+    max_width: Option<u32>,
+    fps: Option<u32>,
+    quality: Option<u8>,
+    allow_touch_input: Option<bool>,
+    beam_to_phone: Option<bool>,
+) -> Result<PcScreenStatus, String> {
+    let st = state.pc_screen.start(
+        DEFAULT_PC_SCREEN_PORT,
+        max_width.unwrap_or(1280),
+        fps.unwrap_or(15),
+        quality.unwrap_or(72),
+        allow_touch_input.unwrap_or(true),
+    )?;
+    // Try setting up adb reverse for 53326 if USB/wireless ADB is attached
+    if let Some(adb) = state.adb.adb_path.as_ref() {
+        if let Some(dev) = state.adb.devices_snapshot().into_iter().find(|d| d.state == "device") {
+            let mut cmd = std::process::Command::new(adb);
+            cmd.args(["-s", &dev.serial, "reverse", &format!("tcp:{DEFAULT_PC_SCREEN_PORT}"), &format!("tcp:{DEFAULT_PC_SCREEN_PORT}")]);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            let _ = cmd.output();
+        }
+    }
+    if beam_to_phone.unwrap_or(false) {
+        let is_usb = state.session.snapshot().transport.to_uppercase().contains("USB");
+        let target_url = if is_usb {
+            st.usb_url.clone().or_else(|| st.url.clone())
+        } else {
+            st.url.clone()
+        };
+        if let Some(url) = target_url {
+            let _ = state.session.send_payload_blocking(
+                proto::v1::envelope::Payload::TabHandoff(proto::v1::TabHandoff {
+                    url,
+                    title: "BridgerDroid PC Second Screen".to_string(),
+                    open_immediately: true,
+                }),
+            );
+        }
+    }
+    Ok(st)
+}
+
+#[tauri::command]
+fn stop_pc_screen(state: State<'_, AppState>) {
+    state.pc_screen.stop();
+}
+
+#[tauri::command]
+fn approve_transfer(state: State<'_, AppState>, transfer_id: String) -> Result<(), String> {
+    state.transfer.approve_transfer(&transfer_id)
+}
+
+#[tauri::command]
+fn reject_transfer(state: State<'_, AppState>, transfer_id: String) -> Result<(), String> {
+    state.transfer.reject_transfer(&transfer_id)
+}
+
+#[tauri::command]
+fn set_sharedrop_require_approval(state: State<'_, AppState>, required: bool) {
+    state.sharedrop.set_require_approval(required);
+    let mut s = state.settings.lock().expect("settings lock");
+    s.sharedrop_require_approval = required;
+    let _ = save_settings_to(&settings_path(), &s);
 }
 
 #[tauri::command]
@@ -1867,14 +1956,16 @@ fn control_pc_media(state: State<'_, AppState>, action: String) -> Result<(), St
 async fn get_peripherals_snapshot(
     state: State<'_, AppState>,
     force_refresh: Option<bool>,
+    include_frames: Option<bool>,
 ) -> Result<PeripheralsSnapshotDto, String> {
     let dock = Arc::clone(&state.dock);
     let force = force_refresh.unwrap_or(false);
+    let frames = include_frames.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         if force {
             dock.invalidate_hw_poll();
         }
-        dock.snapshot()
+        dock.snapshot_with_frames(frames)
     })
     .await
     .map_err(|e| format!("peripherals snapshot join: {e}"))
@@ -2041,6 +2132,12 @@ fn update_settings(state: State<'_, AppState>, next: AppSettings) -> Result<(), 
     state.platform.set_launch_on_startup(next.launch_on_startup)?;
     save_settings_to(&settings_path(), &next)?;
     state.clipboard.update_preferences(&next);
+    state
+        .transfer
+        .update_file_prefs(next.file_auto_accept_trusted, next.file_open_folder_on_receive);
+    state
+        .sharedrop
+        .set_require_approval(next.sharedrop_require_approval);
     *state.settings.lock().expect("settings lock") = next;
     state.diag.info("Settings", "Saved updated settings");
     Ok(())
@@ -2311,6 +2408,9 @@ pub fn run() {
         Arc::clone(&clipboard),
         Arc::clone(&diag),
     );
+    transfer.update_file_prefs(settings.file_auto_accept_trusted, settings.file_open_folder_on_receive);
+    sharedrop.set_require_approval(settings.sharedrop_require_approval);
+    let pc_screen = PcScreenModule::new(Arc::clone(&platform), Arc::clone(&diag));
     let notifications = NotificationsModule::new(
         Arc::clone(&session),
         Arc::clone(&platform),
@@ -2323,6 +2423,29 @@ pub fn run() {
     );
     dock.set_mic_noise_suppress(settings.mic_noise_suppress);
     dock.set_mic_route_target(settings.mic_route_target.clone());
+    {
+        let pcs = Arc::clone(&pc_screen);
+        let sess = Arc::clone(&session);
+        dock.set_pc_screen_launcher(Arc::new(move || {
+            if let Ok(st) = pcs.start(DEFAULT_PC_SCREEN_PORT, 1280, 15, 72, true) {
+                let is_usb = sess.snapshot().transport.to_uppercase().contains("USB");
+                let target_url = if is_usb {
+                    st.usb_url.or(st.url)
+                } else {
+                    st.url
+                };
+                if let Some(url) = target_url {
+                    let _ = sess.send_payload_blocking(
+                        proto::v1::envelope::Payload::TabHandoff(proto::v1::TabHandoff {
+                            url,
+                            title: "BridgerDroid PC Second Screen".to_string(),
+                            open_immediately: true,
+                        }),
+                    );
+                }
+            }
+        }));
+    }
     notifications.set_battery_guardian(
         settings.battery_limit_alert_pct,
         settings.battery_overheat_alert_c,
@@ -2344,6 +2467,7 @@ pub fn run() {
         gallery: Arc::clone(&gallery),
         transfer: Arc::clone(&transfer),
         sharedrop: Arc::clone(&sharedrop),
+        pc_screen: Arc::clone(&pc_screen),
         notifications: Arc::clone(&notifications),
         dock: Arc::clone(&dock),
         cached_firewall: Mutex::new(cached_firewall),
@@ -2396,6 +2520,9 @@ pub fn run() {
                     let next = !st
                         .multi_control_active
                         .fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+                    if !next {
+                        st.platform.release_stuck_modifiers();
+                    }
                     st.platform.show_native_toast(
                         if next { "Multi Control Active" } else { "Multi Control Off" },
                         if next {
@@ -2609,6 +2736,8 @@ pub fn run() {
                 let mut last_game_mode = false;
                 let mut trim_ticks = 0u32;
                 let mut last_conn_toast_at: Option<std::time::Instant> = None;
+                #[cfg(windows)]
+                let mut last_tb_state: (isize, u64, u64) = (0, 0, 0);
                 let maybe_system_toast = |notifs: &NotificationsModule, plat: &dyn PlatformBackend, title: &str, body: &str| {
                     if notifs.can_show_system_toast() {
                         plat.show_native_toast(title, body);
@@ -2803,7 +2932,11 @@ pub fn run() {
                                     .filter(|t| t.state == "active" && t.total_bytes > 0)
                                     .fold((0u64, 0u64), |acc, t| (acc.0 + t.transferred_bytes, acc.1 + t.total_bytes));
                                 if let Ok(hwnd) = main_win.hwnd() {
-                                    link_platform.set_taskbar_progress(hwnd.0 as isize, done, total);
+                                    let next_tb = (hwnd.0 as isize, done, total);
+                                    if next_tb != last_tb_state {
+                                        last_tb_state = next_tb;
+                                        link_platform.set_taskbar_progress(next_tb.0, next_tb.1, next_tb.2);
+                                    }
                                 }
                             }
 
@@ -2961,6 +3094,13 @@ pub fn run() {
             set_wireless_headset_mode,
             launch_phone_app_window,
             toggle_multi_control,
+            get_phone_screen_size,
+            get_pc_screen_status,
+            start_pc_screen,
+            stop_pc_screen,
+            approve_transfer,
+            reject_transfer,
+            set_sharedrop_require_approval,
             multi_control_adb_input,
             cancel_auto_lock,
             check_for_updates,

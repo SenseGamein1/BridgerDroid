@@ -160,6 +160,10 @@ impl ShareDropModule {
         g.shared_files.retain(|f| f.id != id);
     }
 
+    pub fn set_require_approval(&self, required: bool) {
+        self.inner.lock().expect("sharedrop lock").require_approval = required;
+    }
+
     pub fn stop(&self) {
         let tx = {
             let mut g = self.inner.lock().expect("sharedrop lock");
@@ -369,7 +373,12 @@ async fn upload_handler(
     if !st.module.verify_token(q.t.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "Invalid access token").into_response();
     }
-    let dl_dir = st.module.transfer.download_dir().join("ShareDrop");
+    let require_approval = st.module.inner.lock().expect("sharedrop lock").require_approval;
+    let dl_dir = if require_approval {
+        st.module.transfer.download_dir().join("ShareDrop").join("Pending")
+    } else {
+        st.module.transfer.download_dir().join("ShareDrop")
+    };
     let _ = fs::create_dir_all(&dl_dir);
     let mut saved = Vec::new();
     while let Ok(Some(mut field)) = multipart.next_field().await {
