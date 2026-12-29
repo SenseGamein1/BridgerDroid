@@ -479,6 +479,7 @@ class BridgeForegroundService : Service() {
      * (never inherits camera/microphone/mediaProjection before runtime permission!).
      * Falls back cleanly to DATA_SYNC or plain startForeground on strict OEM ROMs.
      */
+    @android.annotation.SuppressLint("ForegroundServiceType")
     private fun startForegroundSafely(notif: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val connectedOk = runCatching {

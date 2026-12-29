@@ -37,6 +37,7 @@ class MirrorForegroundService : Service() {
         }
     }
 
+    @android.annotation.SuppressLint("ForegroundServiceType")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             isForegroundReady = false
