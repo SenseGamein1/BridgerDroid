@@ -1,3 +1,5 @@
+-dontobfuscate
+-keepattributes SourceFile,LineNumberTable
 -keep class io.bridgerdroid.app.proto.** { *; }
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
     <fields>;

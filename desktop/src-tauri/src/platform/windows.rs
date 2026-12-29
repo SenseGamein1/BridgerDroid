@@ -416,17 +416,13 @@ impl PlatformBackend for WindowsBackend {
     }
 
     fn start_native_file_drag(&self, local_path: &str) -> Result<(), String> {
+        self.start_native_file_drag_with_hwnd(0, local_path)
+    }
+
+    fn start_native_file_drag_with_hwnd(&self, hwnd_raw: isize, local_path: &str) -> Result<(), String> {
         // TRUE native Windows Explorer/Shell OLE DoDragDrop (CF_HDROP + IShellItem)
-        // so dragging straight from BridgerDroid Gallery into Explorer/Desktop/Discord
-        // drops the EXACT 100% uncompressed original file!
-        let path_owned = local_path.to_string();
-        std::thread::spawn(move || {
-            if let Err(err) = perform_shell_drag_drop(&path_owned) {
-                tracing::warn!("SHDoDragDrop failed ({err}); falling back to CF_HDROP clipboard");
-                let _ = perform_ole_drag_file(&path_owned);
-            }
-        });
-        Ok(())
+        // Executed synchronously on the calling UI STA thread — never overwrites clipboard on failure.
+        perform_shell_drag_drop(hwnd_raw, local_path)
     }
 
     fn show_native_toast(&self, title: &str, body: &str) {
@@ -811,6 +807,20 @@ impl PlatformBackend for WindowsBackend {
         unsafe { GetSystemMetrics(SM_CXSCREEN).max(640) }
     }
 
+    fn virtual_screen_bounds(&self) -> (i32, i32, i32, i32) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+        };
+        unsafe {
+            let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let w = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(640);
+            let h = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(480);
+            (x, y, w, h)
+        }
+    }
+
     fn start_pc_audio_loopback(
         &self,
         sample_rate: u32,
@@ -834,19 +844,25 @@ impl PlatformBackend for WindowsBackend {
     fn vcam_status(&self) -> VcamStatusDto {
         let dll = find_vcam_dll_path();
         let dll_built = dll.is_some();
-        let dll_registered = is_vcam_com_registered();
+        let win11_mf = is_win11_mf_vcam_available();
+        let dll_registered = is_vcam_com_registered(win11_mf);
         let session_active = self.vcam_session_active.load(Ordering::Relaxed);
         let session_error = self.vcam_session_error.lock().expect("vcam err").clone();
         let frames = self.vcam_frames.load(Ordering::Relaxed);
         let (w, h) = *self.vcam_dims.lock().expect("vcam dims");
+        let backend_label = if win11_mf {
+            "Windows 11 Media Foundation"
+        } else {
+            "Windows 10 DirectShow"
+        };
         let status_msg = if session_active {
-            "LIVE in Windows 11 (MFCreateVirtualCamera active) — pick 'BridgerDroid Camera' in Zoom/Discord/OBS/Camera".to_string()
+            format!("LIVE ({backend_label}) — pick 'BridgerDroid Camera' in Zoom/Discord/OBS/Camera")
         } else if let Some(err) = &session_error {
             format!("Live preview works — {err}")
         } else if dll_registered {
-            "COM registered — click Start Virtual Camera to enable 'BridgerDroid Camera' in Zoom/Discord/OBS".to_string()
+            format!("{backend_label} COM registered — click Start Virtual Camera to enable 'BridgerDroid Camera' in Zoom/Discord/OBS")
         } else if dll_built {
-            "Click 'Register Virtual Camera' once (Windows UAC) so FrameServer exposes 'BridgerDroid Camera' to Zoom/Discord/OBS".to_string()
+            format!("Click 'Register Virtual Camera' once (Windows UAC) to register {backend_label} 'BridgerDroid Camera' for Zoom/Discord/OBS")
         } else {
             "Virtual camera DLL not found beside app — rebuild windows-vcam/".to_string()
         };
@@ -868,8 +884,9 @@ impl PlatformBackend for WindowsBackend {
         let Some(dll) = find_vcam_dll_path() else {
             return Err("bridgerdroid_vcam.dll not found — compile windows-vcam/ first".to_string());
         };
-        // Windows FrameServer runs as LOCAL SERVICE (Session 0), so system-wide HKLM registration
-        // via elevated regsvr32 is required for Zoom/Discord/OBS/Camera to enumerate the virtual cam.
+        let win11_mf = is_win11_mf_vcam_available();
+        // Both Windows 11 FrameServer (LOCAL SERVICE) and Windows 10 DirectShow capture category
+        // require system-wide HKLM registration via elevated regsvr32.
         let escaped = dll.to_string_lossy().replace('\'', "''");
         let ps_cmd = format!(
             "Start-Process -FilePath 'regsvr32.exe' -ArgumentList '/s', '\"{}\"' -Verb RunAs -Wait",
@@ -880,12 +897,13 @@ impl PlatformBackend for WindowsBackend {
             .creation_flags(CREATE_NO_WINDOW)
             .status()
             .map_err(|e| format!("regsvr32 launch failed: {e}"))?;
-        if status.success() && is_vcam_com_registered() {
+        if status.success() && is_vcam_com_registered(win11_mf) {
             *self.vcam_session_error.lock().expect("vcam err") = None;
-            Ok("Registered BridgerDroid Virtual Camera system-wide! Ready for Zoom/Discord/OBS.".to_string())
+            let mode = if win11_mf { "Windows 11 Media Foundation" } else { "Windows 10 DirectShow" };
+            Ok(format!("Registered BridgerDroid Virtual Camera ({mode})! Ready for Zoom/Discord/OBS."))
         } else {
             let _ = call_vcam_dll_register(&dll);
-            Err("Windows UAC was cancelled or blocked — accept the prompt to register system-wide for FrameServer.".to_string())
+            Err("Windows UAC was cancelled or blocked — accept the prompt to register BridgerDroid Camera system-wide.".to_string())
         }
     }
 
@@ -895,7 +913,7 @@ impl PlatformBackend for WindowsBackend {
             *self.vcam_session_error.lock().expect("vcam err") = Some(msg.clone());
             return Err(msg);
         };
-        // Ensure shared memory exists BEFORE starting the MF camera source
+        // Ensure shared memory exists BEFORE starting the MF/DirectShow camera source
         {
             let mut shm_g = self.vcam_shm.lock().expect("vcam shm");
             if shm_g.is_none() {
@@ -911,14 +929,16 @@ impl PlatformBackend for WindowsBackend {
             raw
         };
         let hr = unsafe { call_vcam_start(hmod)? };
+        let win11_mf = is_win11_mf_vcam_available();
         if hr >= 0 {
             self.vcam_session_active.store(true, Ordering::Relaxed);
             *self.vcam_session_error.lock().expect("vcam err") = None;
-            Ok("Windows 11 Virtual Camera 'BridgerDroid Camera' is now LIVE!".to_string())
+            let mode = if win11_mf { "Windows 11" } else { "Windows 10 (DirectShow)" };
+            Ok(format!("{mode} Virtual Camera 'BridgerDroid Camera' is now LIVE!"))
         } else {
             let hr_u = hr as u32;
             let msg = match hr_u {
-                0x80070003 | 0x80040154 | 0x80004002 => {
+                0x80070003 | 0x80070005 | 0x80040154 | 0x80004002 => {
                     "Click 'Register Virtual Camera' (1-time Windows UAC) to expose BridgerDroid Camera in Zoom/Discord/OBS — live preview works right now.".to_string()
                 }
                 _ => format!("Virtual Camera driver returned HRESULT 0x{hr_u:08X} — live preview still works."),
@@ -2455,26 +2475,54 @@ fn find_vcam_dll_path() -> Option<std::path::PathBuf> {
     }
 }
 
-fn is_vcam_com_registered() -> bool {
+fn is_win11_mf_vcam_available() -> bool {
+    static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CACHED.get_or_init(|| {
+        use windows::core::{s, w};
+        use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+        unsafe {
+            let Ok(hmod) = LoadLibraryW(w!("mfsensorgroup.dll")) else {
+                return false;
+            };
+            GetProcAddress(hmod, s!("MFCreateVirtualCamera")).is_some()
+        }
+    })
+}
+
+fn is_vcam_com_registered(win11_mf: bool) -> bool {
     use windows::core::w;
     use windows::Win32::System::Registry::{
         RegCloseKey, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
     };
     unsafe {
         let mut hkey = HKEY::default();
-        // FrameServer runs as LOCAL SERVICE (Session 0), so only HKLM registration works reliably.
-        let ok_sys = RegOpenKeyExW(
-            HKEY_LOCAL_MACHINE,
-            w!(r"SOFTWARE\Classes\CLSID\{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D55}\InprocServer32"),
-            0,
-            KEY_READ,
-            &mut hkey,
-        )
-        .is_ok();
-        if ok_sys {
+        // FrameServer (Win11) and DirectShow VideoInputDeviceCategory (Win10) require HKLM registration.
+        let clsid_path = if win11_mf {
+            w!(r"SOFTWARE\Classes\CLSID\{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D55}\InprocServer32")
+        } else {
+            w!(r"SOFTWARE\Classes\CLSID\{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D56}\InprocServer32")
+        };
+        let ok_clsid = RegOpenKeyExW(HKEY_LOCAL_MACHINE, clsid_path, 0, KEY_READ, &mut hkey).is_ok();
+        if ok_clsid {
             let _ = RegCloseKey(hkey);
         }
-        ok_sys
+        if win11_mf || !ok_clsid {
+            return ok_clsid;
+        }
+        // On Windows 10, also verify DirectShow VideoInputDeviceCategory registration
+        let mut cat_key = HKEY::default();
+        let ok_cat = RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"SOFTWARE\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\BridgerDroid Camera"),
+            0,
+            KEY_READ,
+            &mut cat_key,
+        )
+        .is_ok();
+        if ok_cat {
+            let _ = RegCloseKey(cat_key);
+        }
+        ok_cat
     }
 }
 
@@ -2634,10 +2682,9 @@ fn open_or_create_vcam_shm() -> Option<usize> {
 }
 
 fn perform_ole_drag_file(local_path: &str) -> Result<(), String> {
-    // Stage path in Windows clipboard/CF_HDROP or launch native shell drag helper cleanly.
-    // Full IDataObject DoDragDrop requires COM vtable implement; we provide a rock-solid
-    // Win32 CF_HDROP clipboard + Shell fallback when invoked from non-UI thread.
-    use windows::Win32::Foundation::{HANDLE, HWND};
+    // Stage path in Windows clipboard as Win32 CF_HDROP.
+    // Once SetClipboardData succeeds, the system owns the HGLOBAL — NEVER call GlobalFree after success.
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
     };
@@ -2656,10 +2703,11 @@ fn perform_ole_drag_file(local_path: &str) -> Result<(), String> {
     let total_size = header_size + wide.len() * 2;
 
     unsafe {
-        let hglobal = GlobalAlloc(GLOBAL_ALLOC_FLAGS(GHND.0), total_size)
+        let hglobal: HGLOBAL = GlobalAlloc(GLOBAL_ALLOC_FLAGS(GHND.0), total_size)
             .map_err(|e| format!("GlobalAlloc: {e}"))?;
         let ptr = GlobalLock(hglobal) as *mut u8;
         if ptr.is_null() {
+            let _ = GlobalFree(hglobal);
             return Err("GlobalLock failed".to_string());
         }
         let df = DROPFILES {
@@ -2676,26 +2724,41 @@ fn perform_ole_drag_file(local_path: &str) -> Result<(), String> {
         );
         let _ = GlobalUnlock(hglobal);
 
-        if OpenClipboard(HWND::default()).is_ok() {
-            let _ = EmptyClipboard();
-            let _ = SetClipboardData(CF_HDROP, HANDLE(hglobal.0));
-            let _ = CloseClipboard();
+        if let Err(e) = OpenClipboard(HWND::default()) {
+            let _ = GlobalFree(hglobal);
+            return Err(format!("OpenClipboard failed: {e}"));
         }
+        if let Err(e) = EmptyClipboard() {
+            let _ = CloseClipboard();
+            let _ = GlobalFree(hglobal);
+            return Err(format!("EmptyClipboard failed: {e}"));
+        }
+        if let Err(e) = SetClipboardData(CF_HDROP, HANDLE(hglobal.0)) {
+            let _ = CloseClipboard();
+            let _ = GlobalFree(hglobal);
+            return Err(format!("SetClipboardData(CF_HDROP) failed: {e}"));
+        }
+        let _ = CloseClipboard();
     }
     Ok(())
 }
 
-fn perform_shell_drag_drop(local_path: &str) -> Result<(), String> {
+fn perform_shell_drag_drop(hwnd_raw: isize, local_path: &str) -> Result<(), String> {
     use windows::core::HSTRING;
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::IDataObject;
     use windows::Win32::System::Ole::{
         OleInitialize, OleUninitialize, DROPEFFECT_COPY, DROPEFFECT_LINK,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     use windows::Win32::UI::Shell::{
         BHID_DataObject, IShellItem, SHCreateItemFromParsingName, SHDoDragDrop,
     };
 
     unsafe {
+        if GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0 {
+            return Err("Left mouse button is not held — drag cancelled before starting".to_string());
+        }
         let init_hr = OleInitialize(None);
         let res = (|| -> Result<(), String> {
             let wide = HSTRING::from(local_path);
@@ -2704,8 +2767,13 @@ fn perform_shell_drag_drop(local_path: &str) -> Result<(), String> {
             let data_obj: IDataObject = item
                 .BindToHandler(None, &BHID_DataObject)
                 .map_err(|e| format!("BindToHandler BHID_DataObject: {e}"))?;
+            let hwnd = if hwnd_raw != 0 {
+                HWND(hwnd_raw as *mut core::ffi::c_void)
+            } else {
+                HWND::default()
+            };
             let allowed = DROPEFFECT_COPY | DROPEFFECT_LINK;
-            SHDoDragDrop(None, &data_obj, None, allowed)
+            SHDoDragDrop(hwnd, &data_obj, None, allowed)
                 .map_err(|e| format!("SHDoDragDrop: {e}"))?;
             Ok(())
         })();

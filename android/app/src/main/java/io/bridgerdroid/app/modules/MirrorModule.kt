@@ -31,7 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -77,7 +77,7 @@ class MirrorModule(
         ownerScope = scope
         if (inboundJob != null) return
         inboundJob = scope.launch(Dispatchers.IO) {
-            session.inbound.collectLatest { env ->
+            session.inbound.collect { env ->
                 if (env.hasMirrorControl()) {
                     val c = env.mirrorControl
                     if (c.start) {

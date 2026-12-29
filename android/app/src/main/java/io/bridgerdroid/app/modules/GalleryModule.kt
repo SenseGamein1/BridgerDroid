@@ -29,7 +29,7 @@ import io.bridgerdroid.app.proto.ScreenshotEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 
@@ -45,7 +45,7 @@ class GalleryModule(
     fun start(scope: CoroutineScope) {
         if (inboundJob != null) return
         inboundJob = scope.launch(Dispatchers.IO) {
-            session.inbound.collectLatest { env ->
+            session.inbound.collect { env ->
                 when {
                     env.hasGalleryListReq() -> handleList(scope, env.galleryListReq)
                     env.hasGalleryThumbReq() -> handleThumbs(scope, env.galleryThumbReq)

@@ -131,6 +131,11 @@ pub struct NotificationPrefs {
     pub quiet_hours_start_hour: u32,
     pub quiet_hours_end_hour: u32,
     pub dnd_enabled: bool,
+    pub dnd_sync_to_phone: bool,
+    pub suppress_popups_fullscreen: bool,
+    pub suppress_popups_when_focused: bool,
+    pub suppress_popups_quiet_hours: bool,
+    pub suppress_popups_screen_share: bool,
     pub auto_pause_media_on_call: bool,
     pub auto_resume_media_after_call: bool,
     pub battery_alerts_enabled: bool,
@@ -169,6 +174,11 @@ impl Default for NotificationPrefs {
             quiet_hours_start_hour: 23,
             quiet_hours_end_hour: 7,
             dnd_enabled: false,
+            dnd_sync_to_phone: false,
+            suppress_popups_fullscreen: false,
+            suppress_popups_when_focused: false,
+            suppress_popups_quiet_hours: false,
+            suppress_popups_screen_share: false,
             auto_pause_media_on_call: true,
             auto_resume_media_after_call: true,
             battery_alerts_enabled: true,
@@ -226,11 +236,16 @@ struct NotifInner {
     auto_paused_media: bool,
     sms_messages: Vec<SmsMessageDto>,
     telemetry: Option<PhoneTelemetryDto>,
-    last_battery_alert_pct: Option<u32>,
+    battery_limit_alert_sent: bool,
+    battery_full_alert_sent: bool,
+    battery_low_alert_sent: bool,
+    overheat_alert_sent: bool,
     last_overheat_alert_unix: i64,
+    last_call_toast_active: bool,
     battery_limit_pct: u32,
     battery_overheat_c: f32,
     game_mode_active: bool,
+    app_focused: bool,
     blocked_set: HashSet<String>,
     muted_toast_set: HashSet<String>,
     priority_set: HashSet<String>,
@@ -282,11 +297,16 @@ impl NotificationsModule {
                 auto_paused_media: false,
                 sms_messages: Vec::new(),
                 telemetry: None,
-                last_battery_alert_pct: None,
+                battery_limit_alert_sent: false,
+                battery_full_alert_sent: false,
+                battery_low_alert_sent: false,
+                overheat_alert_sent: false,
                 last_overheat_alert_unix: 0,
+                last_call_toast_active: false,
                 battery_limit_pct: 85,
                 battery_overheat_c: 42.0,
                 game_mode_active: false,
+                app_focused: false,
                 blocked_set,
                 muted_toast_set,
                 priority_set,
@@ -335,6 +355,19 @@ impl NotificationsModule {
 
     pub fn set_game_mode(&self, active: bool) {
         self.inner.lock().expect("notif lock").game_mode_active = active;
+    }
+
+    pub fn set_app_focused(&self, focused: bool) {
+        self.inner.lock().expect("notif lock").app_focused = focused;
+    }
+
+    pub fn wants_fullscreen_probe(&self) -> bool {
+        self.inner.lock().expect("notif lock").prefs.suppress_popups_fullscreen
+    }
+
+    pub fn can_show_system_toast(&self) -> bool {
+        let g = self.inner.lock().expect("notif lock");
+        g.prefs.win_toasts_enabled && !g.prefs.dnd_enabled
     }
 
     pub fn trim_memory_caches(&self) {
@@ -416,6 +449,11 @@ impl NotificationsModule {
         let muted_toast_set: HashSet<String> = prefs.muted_toast_packages.iter().cloned().collect();
         let priority_set: HashSet<String> = prefs.priority_packages.iter().cloned().collect();
         let dnd = prefs.dnd_enabled;
+        let sync_dnd = prefs.dnd_sync_to_phone;
+        let prev_synced = {
+            let g = self.inner.lock().expect("notif lock");
+            g.prefs.dnd_sync_to_phone && g.prefs.dnd_enabled
+        };
         if let Ok(json) = serde_json::to_string_pretty(&prefs) {
             let _ = crate::core::config::atomic_write_string(&prefs_path(), &json);
         }
@@ -426,11 +464,13 @@ impl NotificationsModule {
             g.muted_toast_set = muted_toast_set;
             g.priority_set = priority_set;
         }
-        let _ = self
-            .session
-            .send_payload_blocking(v1::envelope::Payload::DndSync(v1::DndSync {
-                enabled: dnd,
-            }));
+        if sync_dnd || prev_synced {
+            let _ = self
+                .session
+                .send_payload_blocking(v1::envelope::Payload::DndSync(v1::DndSync {
+                    enabled: sync_dnd && dnd,
+                }));
+        }
     }
 
     pub fn request_sync_all(&self) -> Result<(), String> {
@@ -918,8 +958,13 @@ impl NotificationsModule {
                     .map(|t| now.duration_since(*t) < Duration::from_secs(30))
                     .unwrap_or(false);
 
+            let suppressed_by_user_rule = (g.prefs.suppress_popups_fullscreen && g.game_mode_active)
+                || (g.prefs.suppress_popups_when_focused && g.app_focused)
+                || (g.prefs.suppress_popups_screen_share && g.auto_privacy_app.is_some())
+                || (g.prefs.suppress_popups_quiet_hours && in_quiet && !is_priority);
+
             let fire_toast = g.prefs.win_toasts_enabled
-                && !g.game_mode_active
+                && !suppressed_by_user_rule
                 && !ev.is_group_summary
                 && !ev.is_silent
                 && !is_stale_reconnect_item
@@ -1210,8 +1255,21 @@ impl NotificationsModule {
             if status == v1::CallStatus::CallIdle {
                 // Always clear auto_paused_media on call end so stale state never plays media later
                 g.auto_paused_media = false;
+                g.last_call_toast_active = false;
+            } else if status == v1::CallStatus::CallOffhook {
+                g.last_call_toast_active = false;
             }
-            (try_pause, resume, status == v1::CallStatus::CallRinging)
+            let fire_call_toast = if status == v1::CallStatus::CallRinging {
+                if !g.last_call_toast_active {
+                    g.last_call_toast_active = true;
+                    g.prefs.win_toasts_enabled && !g.prefs.dnd_enabled
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            (try_pause, resume, fire_call_toast)
         };
 
         // Check actual playback state BEFORE marking auto_paused_media = true!
@@ -1282,38 +1340,62 @@ impl NotificationsModule {
                 battery_temp_c: t.battery_temp_c,
                 updated_unix: chrono::Utc::now().timestamp(),
             });
+            // Reset independent battery alert latches based on charging state and hysteresis
+            if !t.is_charging {
+                g.battery_limit_alert_sent = false;
+                g.battery_full_alert_sent = false;
+            } else {
+                if g.battery_limit_pct > 0 && t.battery_pct < g.battery_limit_pct.saturating_sub(5) {
+                    g.battery_limit_alert_sent = false;
+                }
+                if t.battery_pct < 95 {
+                    g.battery_full_alert_sent = false;
+                }
+            }
+            if t.is_charging || t.battery_pct > 20 {
+                g.battery_low_alert_sent = false;
+            }
+            if t.battery_temp_c < g.battery_overheat_c - 2.0 {
+                g.overheat_alert_sent = false;
+            }
+
             let now_unix = chrono::Utc::now().timestamp();
-            if !g.prefs.battery_alerts_enabled || g.game_mode_active {
+            if !g.prefs.battery_alerts_enabled
+                || !g.prefs.win_toasts_enabled
+                || g.prefs.dnd_enabled
+                || (g.prefs.suppress_popups_fullscreen && g.game_mode_active)
+                || (g.prefs.suppress_popups_screen_share && g.auto_privacy_app.is_some())
+            {
                 None
             } else if t.battery_temp_c >= g.battery_overheat_c
                 && g.battery_overheat_c > 30.0
+                && !g.overheat_alert_sent
                 && now_unix - g.last_overheat_alert_unix > 600
             {
+                g.overheat_alert_sent = true;
                 g.last_overheat_alert_unix = now_unix;
                 Some((
                     "Phone Overheating Warning",
                     format!("Battery temperature reached {:.1}°C — unplug or pause streaming.", t.battery_temp_c),
                 ))
+            } else if t.is_charging && t.battery_pct >= 100 && !g.battery_full_alert_sent {
+                // Check >= 100 BEFORE >= limit and latch both so the limit toast never fires at 100%
+                g.battery_full_alert_sent = true;
+                g.battery_limit_alert_sent = true;
+                Some(("Phone Battery Full", "Your phone reached 100% charge.".to_string()))
             } else if g.battery_limit_pct > 0
                 && t.is_charging
                 && t.battery_pct >= g.battery_limit_pct
-                && g.last_battery_alert_pct != Some(g.battery_limit_pct)
+                && !g.battery_limit_alert_sent
             {
-                let lim = g.battery_limit_pct;
-                g.last_battery_alert_pct = Some(lim);
+                g.battery_limit_alert_sent = true;
                 Some((
                     "Battery Guardian Limit Reached",
                     format!("Phone reached {}% charge — unplug to preserve battery health.", t.battery_pct),
                 ))
-            } else if t.is_charging && t.battery_pct >= 100 && g.last_battery_alert_pct != Some(100) {
-                g.last_battery_alert_pct = Some(100);
-                Some(("Phone Battery Full", "Your phone reached 100% charge.".to_string()))
-            } else if !t.is_charging && t.battery_pct <= 15 && g.last_battery_alert_pct != Some(15) {
-                g.last_battery_alert_pct = Some(15);
+            } else if !t.is_charging && t.battery_pct <= 15 && !g.battery_low_alert_sent {
+                g.battery_low_alert_sent = true;
                 Some(("Phone Battery Low", "Your phone battery is at 15% or lower.".to_string()))
-            } else if t.battery_pct > 20 && t.battery_pct < g.battery_limit_pct.saturating_sub(5).max(75) {
-                g.last_battery_alert_pct = None;
-                None
             } else {
                 None
             }

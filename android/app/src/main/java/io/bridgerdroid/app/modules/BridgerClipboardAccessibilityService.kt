@@ -29,29 +29,33 @@ class BridgerClipboardAccessibilityService : AccessibilityService() {
         val ev = event ?: return
         if (ev.packageName?.toString() == packageName) return
         val now = System.currentTimeMillis()
-        if (now - lastTriggerMs < 1500L) return
+        if (now - lastTriggerMs < 500L) return
 
         // NEVER listen to TYPE_VIEW_TEXT_SELECTION_CHANGED or keystrokes!
         // Only trigger on explicit copy/cut buttons or "copied to clipboard" system announcements.
+        val isClickHint = ev.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED
         val shouldTrigger = when (ev.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 val txt = buildString {
                     ev.text.forEach { append(it).append(' ') }
                     ev.contentDescription?.let { append(it) }
                 }.trim().lowercase()
-                txt == "copy" || txt == "cut" || txt.contains("copy link") || txt.contains("copy text") || txt.contains("copy image") || txt.contains("copied")
+                txt == "copy" || txt == "cut" || txt.contains("copy link") || txt.contains("copy text") ||
+                    txt.contains("copy image") || txt.contains("copy url") || txt.contains("copy address") ||
+                    txt.contains("copy code") || txt.contains("copied")
             }
             AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED,
             AccessibilityEvent.TYPE_ANNOUNCEMENT -> {
                 val txt = ev.text.joinToString(" ").lowercase()
-                txt.contains("copied to clipboard") || txt.contains("saved to clipboard") || txt == "copied"
+                txt.contains("copied to clipboard") || txt.contains("saved to clipboard") ||
+                    txt.contains("link copied") || txt.contains("text copied") || txt == "copied"
             }
             else -> false
         }
 
         if (shouldTrigger) {
             lastTriggerMs = now
-            onCopyHint?.invoke()
+            onCopyHint?.invoke(isClickHint)
         }
     }
 
@@ -64,7 +68,7 @@ class BridgerClipboardAccessibilityService : AccessibilityService() {
 
     companion object {
         @Volatile var instance: BridgerClipboardAccessibilityService? = null
-        @Volatile var onCopyHint: (() -> Unit)? = null
+        @Volatile var onCopyHint: ((isClickHint: Boolean) -> Unit)? = null
 
         fun isEnabled(context: Context): Boolean {
             val enabled = Settings.Secure.getString(

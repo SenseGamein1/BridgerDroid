@@ -1,4 +1,4 @@
-import { dispatchOwnerAlert, getAlertSettings } from "./alerts";
+import { AlertEventKind, dispatchOwnerAlert, getAlertSettings } from "./alerts";
 import {
   ALLOWED_PAGES,
   ALLOWED_PLATFORMS,
@@ -12,6 +12,7 @@ import {
   hasBlockedContent,
   jsonRes,
   nonNegInt,
+  normalizeSecret,
   securityHeaders,
   sha256Hex,
   timingSafeEqual,
@@ -31,17 +32,31 @@ interface CachedRelease {
   body: string;
   exe_url: string;
   apk_url: string;
+  dmg_url: string;
   checksums_url: string;
+}
+
+function githubHeaders(env: Env, accept = "application/vnd.github+json"): Record<string, string> {
+  const hdrs: Record<string, string> = {
+    "User-Agent": "BridgerBase-Worker",
+    Accept: accept,
+  };
+  const tok = env.GITHUB_TOKEN?.trim();
+  if (tok) {
+    hdrs.Authorization = `Bearer ${tok}`;
+  }
+  return hdrs;
 }
 
 async function getLatestReleaseCached(env: Env, ctx: ExecutionContext): Promise<CachedRelease> {
   const repo = env.GITHUB_REPO || "SenseGamein1/BridgerDroid";
   const fallback: CachedRelease = {
-    tag_name: "v3.4.3",
+    tag_name: "v3.5.0",
     html_url: `https://github.com/${repo}/releases/latest`,
     body: "",
     exe_url: `https://github.com/${repo}/releases/latest`,
     apk_url: `https://github.com/${repo}/releases/latest`,
+    dmg_url: `https://github.com/${repo}/releases/latest`,
     checksums_url: `https://github.com/${repo}/releases/latest`,
   };
   const cacheKey = new Request(`https://cache.bridgerbase.local/latest/${repo}`);
@@ -52,7 +67,7 @@ async function getLatestReleaseCached(env: Env, ctx: ExecutionContext): Promise<
   }
   try {
     const resp = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-      headers: { "User-Agent": "BridgerBase-Worker" },
+      headers: githubHeaders(env),
       signal: AbortSignal.timeout(5000),
     });
     if (!resp.ok) return fallback;
@@ -69,6 +84,7 @@ async function getLatestReleaseCached(env: Env, ctx: ExecutionContext): Promise<
       body: (raw.body || "").slice(0, 800),
       exe_url: assets.find((a) => a.name.endsWith(".exe"))?.browser_download_url || fallback.html_url,
       apk_url: assets.find((a) => a.name.endsWith(".apk"))?.browser_download_url || fallback.html_url,
+      dmg_url: assets.find((a) => a.name.endsWith(".dmg"))?.browser_download_url || fallback.html_url,
       checksums_url: assets.find((a) => a.name === "SHA256SUMS.txt")?.browser_download_url || fallback.html_url,
     };
     ctx.waitUntil(
@@ -80,6 +96,121 @@ async function getLatestReleaseCached(env: Env, ctx: ExecutionContext): Promise<
       )
     );
     return data;
+  } catch {
+    return fallback;
+  }
+}
+
+interface LiveGitHubStats {
+  total_downloads: number;
+  all_downloads: number;
+  exe_downloads: number;
+  apk_downloads: number;
+  dmg_downloads: number;
+  zip_downloads: number;
+  stars: number;
+}
+
+async function getLiveGitHubStatsCached(env: Env, ctx: ExecutionContext): Promise<LiveGitHubStats> {
+  const repo = env.GITHUB_REPO || "SenseGamein1/BridgerDroid";
+  const cacheKey = new Request(`https://cache.bridgerbase.local/gh-stats/${repo}`);
+  const cache = caches.default;
+  const hit = await cache.match(cacheKey);
+  if (hit) {
+    return (await hit.json()) as LiveGitHubStats;
+  }
+
+  // Read D1 fallback first in case GitHub API is rate-limited
+  const snap = await env.DB.prepare(
+    "SELECT exe_downloads, apk_downloads, dmg_downloads, zip_downloads, stars FROM github_snapshots ORDER BY date DESC LIMIT 1"
+  )
+    .first<{ exe_downloads: number; apk_downloads: number; dmg_downloads: number; zip_downloads: number; stars: number }>()
+    .catch(() => null);
+  const fbExe = snap?.exe_downloads || 0;
+  const fbApk = snap?.apk_downloads || 0;
+  const fbDmg = snap?.dmg_downloads || 0;
+  const fbZip = snap?.zip_downloads || 0;
+  const fallback: LiveGitHubStats = {
+    exe_downloads: fbExe,
+    apk_downloads: fbApk,
+    dmg_downloads: fbDmg,
+    zip_downloads: fbZip,
+    total_downloads: fbExe + fbApk + fbDmg,
+    all_downloads: fbExe + fbApk + fbDmg + fbZip,
+    stars: snap?.stars || 0,
+  };
+
+  try {
+    const hdrs = githubHeaders(env);
+    const [repoRes, relsRes] = await Promise.all([
+      fetch(`https://api.github.com/repos/${repo}`, { headers: hdrs, signal: AbortSignal.timeout(5000) }),
+      fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`, { headers: hdrs, signal: AbortSignal.timeout(5000) }),
+    ]);
+    if (!repoRes.ok || !relsRes.ok) return fallback;
+    const repoJson = (await repoRes.json()) as { stargazers_count?: number };
+    const relsJson = (await relsRes.json()) as Array<{
+      tag_name?: string;
+      assets?: Array<{ name?: string; download_count?: number }>;
+    }>;
+
+    let exe = 0;
+    let apk = 0;
+    let dmg = 0;
+    let zip = 0;
+    const perVer: Record<string, { exe: number; apk: number; dmg: number; zip: number }> = {};
+    for (const rel of relsJson) {
+      const tag = rel.tag_name || "unknown";
+      const row = { exe: 0, apk: 0, dmg: 0, zip: 0 };
+      for (const a of rel.assets || []) {
+        const n = (a.name || "").toLowerCase();
+        const c = Number(a.download_count || 0);
+        if (n.endsWith(".exe") || n.endsWith(".msi")) {
+          exe += c;
+          row.exe += c;
+        } else if (n.endsWith(".apk")) {
+          apk += c;
+          row.apk += c;
+        } else if (n.endsWith(".dmg")) {
+          dmg += c;
+          row.dmg += c;
+        } else if (n.endsWith(".zip")) {
+          zip += c;
+          row.zip += c;
+        }
+      }
+      perVer[tag] = row;
+    }
+    const stars = Number(repoJson.stargazers_count || fallback.stars);
+    const mergedExe = Math.max(exe, fallback.exe_downloads);
+    const mergedApk = Math.max(apk, fallback.apk_downloads);
+    const mergedDmg = Math.max(dmg, fallback.dmg_downloads);
+    const mergedZip = Math.max(zip, fallback.zip_downloads);
+    const live: LiveGitHubStats = {
+      exe_downloads: mergedExe,
+      apk_downloads: mergedApk,
+      dmg_downloads: mergedDmg,
+      zip_downloads: mergedZip,
+      total_downloads: Math.max(exe + apk + dmg, fallback.total_downloads),
+      all_downloads: Math.max(mergedExe + mergedApk + mergedDmg + mergedZip, fallback.all_downloads),
+      stars: Math.max(stars, fallback.stars),
+    };
+    ctx.waitUntil(
+      Promise.all([
+        cache.put(
+          cacheKey,
+          new Response(JSON.stringify(live), {
+            headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=600" },
+          })
+        ),
+        env.DB.prepare(
+          "INSERT INTO github_snapshots (date, exe_downloads, apk_downloads, dmg_downloads, zip_downloads, stars, views_14d, clones_14d, per_version_json) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?) ON CONFLICT(date) DO UPDATE SET exe_downloads = MAX(exe_downloads, excluded.exe_downloads), apk_downloads = MAX(apk_downloads, excluded.apk_downloads), dmg_downloads = MAX(dmg_downloads, excluded.dmg_downloads), zip_downloads = MAX(zip_downloads, excluded.zip_downloads), stars = MAX(stars, excluded.stars), per_version_json = excluded.per_version_json"
+        )
+          .bind(todayUtcDate(), live.exe_downloads, live.apk_downloads, live.dmg_downloads, zip, live.stars, JSON.stringify(perVer))
+          .run()
+          .catch(() => {}),
+      ])
+    );
+    return live;
   } catch {
     return fallback;
   }
@@ -156,17 +287,13 @@ export default {
         const nonce = createCspNonce();
         const pageHdrs = securityHeaders(reqOrigin, null, nonce, Boolean(env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET));
         if (path === "/" || path === "/index.html") {
-          const rel = await getLatestReleaseCached(env, ctx);
+          const [rel, ghStats] = await Promise.all([
+            getLatestReleaseCached(env, ctx),
+            getLiveGitHubStatsCached(env, ctx),
+          ]);
           const ver = rel.tag_name.replace(/^v/, "");
-          const snap = await env.DB.prepare(
-            "SELECT exe_downloads, apk_downloads, dmg_downloads, stars FROM github_snapshots ORDER BY date DESC LIMIT 1"
-          )
-            .first<{ exe_downloads: number; apk_downloads: number; dmg_downloads: number; stars: number }>()
-            .catch(() => null);
-          const totalDl = (snap?.exe_downloads || 0) + (snap?.apk_downloads || 0) + (snap?.dmg_downloads || 0);
-          const stars = snap?.stars || 0;
           return new Response(
-            renderHomePage(siteName, ver, rel.exe_url, rel.apk_url, repo, nonce, totalDl, stars, origin),
+            renderHomePage(siteName, ver, rel.exe_url, rel.apk_url, rel.dmg_url, repo, nonce, ghStats.total_downloads, ghStats.stars, origin),
             {
               headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...pageHdrs },
             }
@@ -210,14 +337,19 @@ export default {
       }
 
       if (request.method === "GET" && path === "/v1/public-stats") {
-        const snap = await env.DB.prepare("SELECT exe_downloads, apk_downloads, dmg_downloads, stars FROM github_snapshots ORDER BY date DESC LIMIT 1").first<{
-          exe_downloads: number;
-          apk_downloads: number;
-          dmg_downloads: number;
-          stars: number;
-        }>();
-        const total = (snap?.exe_downloads || 0) + (snap?.apk_downloads || 0) + (snap?.dmg_downloads || 0);
-        return jsonRes({ total_downloads: total, stars: snap?.stars || 0 }, 200, { ...hdrs, "Cache-Control": "public, max-age=120" });
+        const ghStats = await getLiveGitHubStatsCached(env, ctx);
+        return jsonRes(
+          {
+            total_downloads: ghStats.total_downloads,
+            all_downloads: ghStats.all_downloads,
+            exe_downloads: ghStats.exe_downloads,
+            apk_downloads: ghStats.apk_downloads,
+            zip_downloads: ghStats.zip_downloads,
+            stars: ghStats.stars,
+          },
+          200,
+          { ...hdrs, "Cache-Control": "public, max-age=120" }
+        );
       }
 
       if (request.method === "POST" && path === "/v1/visit") {
@@ -232,6 +364,11 @@ export default {
           .bind(day, rawPage, uniq)
           .run();
         return jsonRes({ ok: true }, 200, hdrs);
+      }
+
+      if (request.method === "GET" && path === "/v1/me") {
+        const isOwner = await verifyAdminCookie(request.headers.get("Cookie"), env.ADMIN_SECRET);
+        return jsonRes({ is_owner: isOwner }, 200, { ...hdrs, "Cache-Control": "no-store" });
       }
 
       // === COMMUNITY CHAT ===
@@ -271,9 +408,10 @@ export default {
       if (request.method === "POST" && path === "/v1/chat") {
         const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
         if (clampStr(b.hp, 10)) return jsonRes({ ok: true }, 200, hdrs); // Honeypot trap
+        const isOwner = await verifyAdminCookie(request.headers.get("Cookie"), env.ADMIN_SECRET);
         const room = clampStr(b.room, 24);
-        const nickname = clampStr(b.nickname, 36);
-        const deviceTag = clampStr(b.device_tag, 48);
+        const nickname = clampStr(b.nickname, 36) || (isOwner ? "Shreyansh" : "");
+        const deviceTag = clampStr(b.device_tag, 48) || (isOwner ? "Maintainer" : "");
         const body = clampStr(b.body, 2000);
         const replyNum = Number(b.reply_to_id);
         const replyTo = Number.isInteger(replyNum) && replyNum > 0 ? replyNum : null;
@@ -287,20 +425,24 @@ export default {
           return jsonRes({ error: "Captcha check failed" }, 403, hdrs);
         }
         const rawTok = request.headers.get("X-Session-Token") || "anon";
-        const tokHash = (await sha256Hex(`bd-chat:${rawTok}`)).slice(0, 32);
-        if (await isBanned(env.DB, tokHash)) return jsonRes({ error: "Session muted by moderation" }, 403, hdrs);
-        if (!(await checkRateLimit(env.DB, `chat:${tokHash}`, 1, 5))) {
-          return jsonRes({ error: "Please wait 5 seconds between messages" }, 429, hdrs);
+        const tokHash = isOwner ? "creator" : (await sha256Hex(`bd-chat:${rawTok}`)).slice(0, 32);
+        if (!isOwner) {
+          if (await isBanned(env.DB, tokHash)) return jsonRes({ error: "Session muted by moderation" }, 403, hdrs);
+          if (!(await checkRateLimit(env.DB, `chat:${tokHash}`, 1, 5))) {
+            return jsonRes({ error: "Please wait 5 seconds between messages" }, 429, hdrs);
+          }
         }
         const now = Math.floor(Date.now() / 1000);
         const res = await env.DB.prepare(
-          "INSERT INTO chat_messages (room, nickname, device_tag, body, is_creator, is_pinned, reply_to_id, upvotes, session_token_hash, created_at) VALUES (?, ?, ?, ?, 0, 0, ?, 0, ?, ?)"
+          "INSERT INTO chat_messages (room, nickname, device_tag, body, is_creator, is_pinned, reply_to_id, upvotes, session_token_hash, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, 0, ?, ?)"
         )
-          .bind(room, nickname, deviceTag, body, replyTo, tokHash, now)
+          .bind(room, nickname, deviceTag, body, isOwner ? 1 : 0, replyTo, tokHash, now)
           .run();
-        ctx.waitUntil(
-          dispatchOwnerAlert(env, origin, "chat", `#${room} · ${nickname}`, body).catch(() => {})
-        );
+        if (!isOwner) {
+          ctx.waitUntil(
+            dispatchOwnerAlert(env, origin, "chat", `#${room} · ${nickname}`, body).catch(() => {})
+          );
+        }
         return jsonRes({ ok: true, id: res.meta.last_row_id }, 201, hdrs);
       }
 
@@ -362,7 +504,16 @@ export default {
         )
           .bind(category, message, deviceModel, androidVer, windowsVer, contact, crashLog, source, tokHash, now)
           .run();
-        const kind = category === "crash" ? "crash" : "feedback";
+        const kind: AlertEventKind =
+          category === "crash"
+            ? "crash"
+            : category === "bug"
+              ? "bug"
+              : category === "feature"
+                ? "feature"
+                : category === "help"
+                  ? "question"
+                  : "feedback";
         const meta = [deviceModel, windowsVer, source].filter(Boolean).join(" · ");
         ctx.waitUntil(
           dispatchOwnerAlert(env, origin, kind, `${category.toUpperCase()}${meta ? ` (${meta})` : ""}`, message).catch(() => {})
@@ -409,16 +560,20 @@ export default {
 
       // === ADMIN LOGIN / LOGOUT ===
       if (request.method === "POST" && path === "/api/admin/login") {
-        if (!(await checkRateLimit(env.DB, "admin_login_fail", 5, 900))) {
+        const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+        const ipHash = (await sha256Hex(`admin-login:${clientIp}`)).slice(0, 24);
+        const loginBucket = `admin_login_fail:${ipHash}`;
+        if (!(await checkRateLimit(env.DB, loginBucket, 5, 900))) {
           return jsonRes({ error: "Too many attempts — locked for 15 minutes" }, 429, hdrs);
         }
         const b = (await request.json().catch(() => ({}))) as { secret?: string };
-        const candidate = clampStr(b.secret, 256);
-        if (!env.ADMIN_SECRET || env.ADMIN_SECRET.length < 16 || !timingSafeEqual(candidate, env.ADMIN_SECRET)) {
+        const adminSecret = normalizeSecret(env.ADMIN_SECRET);
+        const candidate = normalizeSecret(clampStr(b.secret, 256));
+        if (adminSecret.length < 8 || !timingSafeEqual(candidate, adminSecret)) {
           return jsonRes({ error: "Invalid admin secret" }, 401, hdrs);
         }
-        await env.DB.prepare("DELETE FROM rate_limits WHERE bucket_key = 'admin_login_fail'").run();
-        const cookie = await createAdminCookie(env.ADMIN_SECRET);
+        await env.DB.prepare("DELETE FROM rate_limits WHERE bucket_key = ?").bind(loginBucket).run();
+        const cookie = await createAdminCookie(adminSecret);
         return jsonRes({ ok: true }, 200, { ...hdrs, "Set-Cookie": cookie });
       }
       if (request.method === "POST" && path === "/api/admin/logout") {
@@ -473,6 +628,11 @@ export default {
               site_series: siteRows,
               version_adoption: versionAdoption,
               alert_settings: alertSettings,
+              channels_configured: {
+                ntfy: Boolean(env.NTFY_TOPIC),
+                wa: Boolean(env.WA_PHONE && env.CALLMEBOT_KEY),
+                extra: Boolean((env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) || env.DISCORD_WEBHOOK_URL),
+              },
               feedback,
             },
             200,
@@ -484,22 +644,32 @@ export default {
           const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
           const cur = await getAlertSettings(env.DB);
           const num = (k: keyof typeof cur) => (typeof b[k] === "number" ? Number(b[k]) : cur[k]);
-          await env.DB.prepare(
-            "UPDATE owner_alert_settings SET master_enabled=?, wa_enabled=?, ntfy_enabled=?, extra_enabled=?, alert_crash=?, alert_feedback=?, alert_chat=?, chat_cooldown_min=?, quiet_start_ist=?, quiet_end_ist=? WHERE id = 1"
-          )
-            .bind(
-              num("master_enabled") ? 1 : 0,
-              num("wa_enabled") ? 1 : 0,
-              num("ntfy_enabled") ? 1 : 0,
-              num("extra_enabled") ? 1 : 0,
-              num("alert_crash") ? 1 : 0,
-              num("alert_feedback") ? 1 : 0,
-              num("alert_chat") ? 1 : 0,
-              Math.max(1, Math.min(120, num("chat_cooldown_min"))),
-              Math.max(0, Math.min(23, num("quiet_start_ist"))),
-              Math.max(0, Math.min(23, num("quiet_end_ist")))
+          const master = num("master_enabled") ? 1 : 0;
+          const wa = num("wa_enabled") ? 1 : 0;
+          const ntfy = num("ntfy_enabled") ? 1 : 0;
+          const extra = num("extra_enabled") ? 1 : 0;
+          const crash = num("alert_crash") ? 1 : 0;
+          const bug = num("alert_bug") ? 1 : 0;
+          const feature = num("alert_feature") ? 1 : 0;
+          const question = num("alert_question") ? 1 : 0;
+          const feedback = num("alert_feedback") ? 1 : 0;
+          const chat = num("alert_chat") ? 1 : 0;
+          const cooldown = Math.max(0, Math.min(120, Math.floor(num("chat_cooldown_min"))));
+          const qStart = Math.max(0, Math.min(23, Math.floor(num("quiet_start_ist"))));
+          const qEnd = Math.max(0, Math.min(23, Math.floor(num("quiet_end_ist"))));
+          try {
+            await env.DB.prepare(
+              "UPDATE owner_alert_settings SET master_enabled=?, wa_enabled=?, ntfy_enabled=?, extra_enabled=?, alert_crash=?, alert_bug=?, alert_feature=?, alert_question=?, alert_feedback=?, alert_chat=?, chat_cooldown_min=?, quiet_start_ist=?, quiet_end_ist=? WHERE id = 1"
             )
-            .run();
+              .bind(master, wa, ntfy, extra, crash, bug, feature, question, feedback, chat, cooldown, qStart, qEnd)
+              .run();
+          } catch {
+            await env.DB.prepare(
+              "UPDATE owner_alert_settings SET master_enabled=?, wa_enabled=?, ntfy_enabled=?, extra_enabled=?, alert_crash=?, alert_feedback=?, alert_chat=?, chat_cooldown_min=?, quiet_start_ist=?, quiet_end_ist=? WHERE id = 1"
+            )
+              .bind(master, wa, ntfy, extra, crash, feedback, chat, cooldown, qStart, qEnd)
+              .run();
+          }
           return jsonRes({ ok: true }, 200, hdrs);
         }
 

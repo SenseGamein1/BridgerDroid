@@ -9,7 +9,7 @@ import io.bridgerdroid.app.proto.NotificationOp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -42,7 +42,7 @@ class TermuxBridge(
     fun start(scope: CoroutineScope) {
         if (inboundJob == null) {
             inboundJob = scope.launch(Dispatchers.IO) {
-                session.inbound.collectLatest { env ->
+                session.inbound.collect { env ->
                     if (env.hasTermuxCmd()) {
                         runTermuxScript(
                             scriptPath = env.termuxCmd.scriptPath,

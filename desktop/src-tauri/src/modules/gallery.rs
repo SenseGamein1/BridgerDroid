@@ -65,6 +65,7 @@ struct GalleryInner {
     latest_screenshot: Option<ScreenshotBannerDto>,
     staged_files: HashMap<String, String>, // media_id -> local full-res path
     pending_drag_media_ids: HashMap<String, String>, // transfer_id -> media_id
+    in_flight_fetches: HashMap<String, std::time::Instant>, // media_id -> fetch requested at
     last_action_msg: Option<String>,
 }
 
@@ -97,6 +98,7 @@ impl GalleryModule {
                 latest_screenshot: None,
                 staged_files: HashMap::new(),
                 pending_drag_media_ids: HashMap::new(),
+                in_flight_fetches: HashMap::new(),
                 last_action_msg: None,
             })),
         })
@@ -195,8 +197,40 @@ impl GalleryModule {
         Ok(req_id)
     }
 
+    pub fn request_fetch_full_dedup(&self, media_id: String) -> Result<bool, String> {
+        let now = std::time::Instant::now();
+        {
+            let mut g = self.inner.lock().expect("gallery lock");
+            if g.staged_files
+                .get(&media_id)
+                .map(|p| PathBuf::from(p).exists())
+                .unwrap_or(false)
+            {
+                return Ok(false);
+            }
+            g.in_flight_fetches
+                .retain(|_, ts| now.duration_since(*ts) < std::time::Duration::from_secs(60));
+            if g.in_flight_fetches.contains_key(&media_id) {
+                return Ok(false);
+            }
+            g.in_flight_fetches.insert(media_id.clone(), now);
+        }
+        match self.request_action(media_id.clone(), "fetch_full") {
+            Ok(_) => Ok(true),
+            Err(e) => {
+                self.inner
+                    .lock()
+                    .expect("gallery lock")
+                    .in_flight_fetches
+                    .remove(&media_id);
+                Err(e)
+            }
+        }
+    }
+
     pub fn register_staged_file(&self, media_id: String, local_path: String) {
         let mut g = self.inner.lock().expect("gallery lock");
+        g.in_flight_fetches.remove(&media_id);
         g.staged_files.insert(media_id, local_path);
     }
 

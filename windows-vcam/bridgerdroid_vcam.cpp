@@ -1,11 +1,15 @@
-// BridgerDroid Windows 11 Media Foundation Virtual Camera COM DLL
-// Exposes CLSID {B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D55} ("BridgerDroid Camera")
-// Implements IMFMediaSourceEx + IMFGetService + IKsControl + IMFMediaStream2 + IMFAttributes
-// and reads live 1280x720 RGB32 (BGRA) frames from shared memory "Local\BridgerDroid_VCam".
+// BridgerDroid Dual-Mode Windows 10 & Windows 11 Virtual Camera COM DLL
+// - Windows 11 (Build 22000+): Media Foundation Software Virtual Camera (MFCreateVirtualCamera)
+//   CLSID {B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D55} ("BridgerDroid Camera")
+// - Windows 10 (and fallback): DirectShow Video Capture Source Filter (CLSID_VideoInputDeviceCategory)
+//   CLSID {B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D56} ("BridgerDroid Camera")
+// Dynamically loads mfsensorgroup.dll so Windows 10 loads and registers cleanly with zero missing-DLL errors.
+// Reads live 1280x720 RGB32 (BGRA) frames from shared memory "Global\BridgerDroid_VCam" or "Local\BridgerDroid_VCam".
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <objbase.h>
 #include <shlwapi.h>
+#include <dshow.h>
 #include <initguid.h>
 #include <ks.h>
 #include <ksproxy.h>
@@ -20,19 +24,31 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <thread>
+#include <chrono>
 
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "oleaut32.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfuuid.lib")
-#pragma comment(lib, "mfsensorgroup.lib")
+#pragma comment(lib, "strmiids.lib")
 #pragma comment(lib, "shlwapi.lib")
 
+// Windows 11 Media Foundation Virtual Camera CLSID
 // {B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D55}
 static const CLSID CLSID_BridgerDroidVCam = {
     0xb8f5d4e2, 0x31a9, 0x4c77, {0x9d, 0x2b, 0x4f, 0x8e, 0x6a, 0x1c, 0x0d, 0x55}
 };
 static const wchar_t* kClsidStr = L"{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D55}";
+
+// Windows 10 DirectShow Video Capture Source Filter CLSID
+// {B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D56}
+static const CLSID CLSID_BridgerDroidDShowVCam = {
+    0xb8f5d4e2, 0x31a9, 0x4c77, {0x9d, 0x2b, 0x4f, 0x8e, 0x6a, 0x1c, 0x0d, 0x56}
+};
+static const wchar_t* kDShowClsidStr = L"{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D56}";
+
 static const wchar_t* kFriendlyName = L"BridgerDroid Camera";
 static const wchar_t* kShmNameGlobal = L"Global\\BridgerDroid_VCam";
 static const wchar_t* kShmNameLocal = L"Local\\BridgerDroid_VCam";
@@ -54,7 +70,51 @@ static const int64_t kFrameDuration100ns = 333333; // ~30 fps
 static HMODULE g_module = nullptr;
 static std::atomic<long> g_dllRefCount{0};
 static IMFVirtualCamera* g_virtualCam = nullptr;
+static bool g_dshowSessionActive = false;
 static SRWLOCK g_vcamLock = SRWLOCK_INIT;
+
+// Dynamic loader for Windows 11-only MFCreateVirtualCamera (mfsensorgroup.dll)
+typedef HRESULT(STDAPICALLTYPE* PFN_MFCreateVirtualCamera)(
+    MFVirtualCameraType,
+    MFVirtualCameraLifetime,
+    MFVirtualCameraAccess,
+    LPCWSTR,
+    LPCWSTR,
+    const GUID*,
+    ULONG,
+    IMFVirtualCamera**
+);
+
+static PFN_MFCreateVirtualCamera ResolveMFCreateVirtualCamera() {
+    static std::atomic<int> s_init{0};
+    static PFN_MFCreateVirtualCamera s_fn = nullptr;
+    if (s_init.load(std::memory_order_acquire) == 0) {
+        HMODULE mod = LoadLibraryW(L"mfsensorgroup.dll");
+        if (mod) {
+            s_fn = reinterpret_cast<PFN_MFCreateVirtualCamera>(
+                GetProcAddress(mod, "MFCreateVirtualCamera"));
+        }
+        s_init.store(1, std::memory_order_release);
+    }
+    return s_fn;
+}
+
+static bool IsWin11MfVirtualCamAvailable() {
+    return ResolveMFCreateVirtualCamera() != nullptr;
+}
+
+static void FillStandbyFrameBGRA(uint8_t* dst) {
+    for (uint32_t i = 0; i < kWidth * kHeight; ++i) {
+        dst[i * 4 + 0] = 0x1B; // B
+        dst[i * 4 + 1] = 0x18; // G
+        dst[i * 4 + 2] = 0x18; // R (Obsidian #18181B)
+        dst[i * 4 + 3] = 0xFF;
+    }
+}
+
+// ============================================================================
+// PART 1: Windows 11 Media Foundation Virtual Camera Source
+// ============================================================================
 
 class BridgerMediaSource;
 
@@ -89,7 +149,6 @@ public:
         g_dllRefCount--;
     }
 
-    // IUnknown
     IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
         *ppv = nullptr;
@@ -115,7 +174,6 @@ public:
         return static_cast<ULONG>(r);
     }
 
-    // IMFMediaEventGenerator
     IFACEMETHODIMP GetEvent(DWORD flags, IMFMediaEvent** ev) override {
         return m_events ? m_events->GetEvent(flags, ev) : MF_E_SHUTDOWN;
     }
@@ -129,7 +187,6 @@ public:
         return m_events ? m_events->QueueEventParamVar(met, ext, hr, val) : MF_E_SHUTDOWN;
     }
 
-    // IMFMediaStream
     IFACEMETHODIMP GetMediaSource(IMFMediaSource** src) override;
     IFACEMETHODIMP GetStreamDescriptor(IMFStreamDescriptor** sd) override {
         if (!sd) return E_POINTER;
@@ -160,12 +217,7 @@ public:
             if (m_view && memcmp(m_view, "BDCV", 4) == 0) {
                 memcpy(dst, m_view + kHeaderSize, kFrameBytes);
             } else {
-                for (uint32_t i = 0; i < kWidth * kHeight; ++i) {
-                    dst[i * 4 + 0] = 0x20;
-                    dst[i * 4 + 1] = 0x14;
-                    dst[i * 4 + 2] = 0x12;
-                    dst[i * 4 + 3] = 0xFF;
-                }
+                FillStandbyFrameBGRA(dst);
             }
             buffer->Unlock();
             buffer->SetCurrentLength(kFrameBytes);
@@ -186,7 +238,6 @@ public:
         return hr;
     }
 
-    // IMFMediaStream2
     IFACEMETHODIMP SetStreamState(MF_STREAM_STATE value) override {
         if (m_shutdown) return MF_E_SHUTDOWN;
         if (m_state == value) return S_OK;
@@ -208,7 +259,6 @@ public:
         return S_OK;
     }
 
-    // IKsControl
     IFACEMETHODIMP KsProperty(PKSPROPERTY, ULONG, LPVOID, ULONG, ULONG* bytesReturned) override {
         if (bytesReturned) *bytesReturned = 0;
         return HRESULT_FROM_WIN32(ERROR_SET_NOT_FOUND);
@@ -304,7 +354,6 @@ public:
         return static_cast<ULONG>(r);
     }
 
-    // IMFMediaEventGenerator
     IFACEMETHODIMP GetEvent(DWORD flags, IMFMediaEvent** ev) override {
         return m_events ? m_events->GetEvent(flags, ev) : MF_E_SHUTDOWN;
     }
@@ -318,7 +367,6 @@ public:
         return m_events ? m_events->QueueEventParamVar(met, ext, hr, val) : MF_E_SHUTDOWN;
     }
 
-    // IMFMediaSource
     IFACEMETHODIMP GetCharacteristics(DWORD* ch) override {
         if (!ch) return E_POINTER;
         if (m_shutdown) return MF_E_SHUTDOWN;
@@ -360,7 +408,6 @@ public:
         return S_OK;
     }
 
-    // IMFMediaSourceEx
     IFACEMETHODIMP GetSourceAttributes(IMFAttributes** ppAttributes) override {
         if (!ppAttributes) return E_POINTER;
         if (!m_attrs) return E_FAIL;
@@ -375,11 +422,8 @@ public:
         (*ppAttributes)->AddRef();
         return S_OK;
     }
-    IFACEMETHODIMP SetD3DManager(IUnknown*) override {
-        return S_OK;
-    }
+    IFACEMETHODIMP SetD3DManager(IUnknown*) override { return S_OK; }
 
-    // IMFGetService
     IFACEMETHODIMP GetService(REFGUID, REFIID riid, LPVOID* ppvObject) override {
         if (!ppvObject) return E_POINTER;
         *ppvObject = nullptr;
@@ -391,7 +435,6 @@ public:
         return MF_E_UNSUPPORTED_SERVICE;
     }
 
-    // IKsControl
     IFACEMETHODIMP KsProperty(PKSPROPERTY, ULONG, LPVOID, ULONG, ULONG* bytesReturned) override {
         if (bytesReturned) *bytesReturned = 0;
         return HRESULT_FROM_WIN32(ERROR_SET_NOT_FOUND);
@@ -480,7 +523,6 @@ public:
         return static_cast<ULONG>(r);
     }
 
-    // IMFActivate
     IFACEMETHODIMP ActivateObject(REFIID riid, void** ppv) override {
         auto* src = new BridgerMediaSource();
         HRESULT hr = src->QueryInterface(riid, ppv);
@@ -490,7 +532,6 @@ public:
     IFACEMETHODIMP ShutdownObject() override { return S_OK; }
     IFACEMETHODIMP DetachObject() override { return S_OK; }
 
-    // IMFAttributes forwarding
     IFACEMETHODIMP GetItem(REFGUID k, PROPVARIANT* v) override { return m_attrs->GetItem(k, v); }
     IFACEMETHODIMP GetItemType(REFGUID k, MF_ATTRIBUTE_TYPE* t) override { return m_attrs->GetItemType(k, t); }
     IFACEMETHODIMP CompareItem(REFGUID k, REFPROPVARIANT v, BOOL* r) override { return m_attrs->CompareItem(k, v, r); }
@@ -527,9 +568,705 @@ private:
     IMFAttributes* m_attrs;
 };
 
+// ============================================================================
+// PART 2: Windows 10 DirectShow Video Capture Source Filter (pure SDK, no strmbase)
+// ============================================================================
+
+static void FreeMediaTypeFields(AM_MEDIA_TYPE& mt) {
+    if (mt.cbFormat != 0 && mt.pbFormat) {
+        CoTaskMemFree(mt.pbFormat);
+        mt.pbFormat = nullptr;
+        mt.cbFormat = 0;
+    }
+    if (mt.pUnk) {
+        mt.pUnk->Release();
+        mt.pUnk = nullptr;
+    }
+}
+
+static HRESULT CopyMediaTypeFields(AM_MEDIA_TYPE* dst, const AM_MEDIA_TYPE* src) {
+    if (!dst || !src) return E_POINTER;
+    *dst = *src;
+    dst->pbFormat = nullptr;
+    dst->pUnk = nullptr;
+    if (src->cbFormat != 0 && src->pbFormat) {
+        dst->pbFormat = static_cast<BYTE*>(CoTaskMemAlloc(src->cbFormat));
+        if (!dst->pbFormat) {
+            dst->cbFormat = 0;
+            return E_OUTOFMEMORY;
+        }
+        memcpy(dst->pbFormat, src->pbFormat, src->cbFormat);
+    }
+    if (src->pUnk) {
+        dst->pUnk = src->pUnk;
+        dst->pUnk->AddRef();
+    }
+    return S_OK;
+}
+
+static AM_MEDIA_TYPE* CreateBridgerDShowMediaType() {
+    auto* mt = static_cast<AM_MEDIA_TYPE*>(CoTaskMemAlloc(sizeof(AM_MEDIA_TYPE)));
+    if (!mt) return nullptr;
+    memset(mt, 0, sizeof(AM_MEDIA_TYPE));
+    auto* vih = static_cast<VIDEOINFOHEADER*>(CoTaskMemAlloc(sizeof(VIDEOINFOHEADER)));
+    if (!vih) {
+        CoTaskMemFree(mt);
+        return nullptr;
+    }
+    memset(vih, 0, sizeof(VIDEOINFOHEADER));
+    vih->rcSource = {0, 0, static_cast<LONG>(kWidth), static_cast<LONG>(kHeight)};
+    vih->rcTarget = {0, 0, static_cast<LONG>(kWidth), static_cast<LONG>(kHeight)};
+    vih->dwBitRate = kFrameBytes * 30 * 8;
+    vih->AvgTimePerFrame = kFrameDuration100ns;
+    vih->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    vih->bmiHeader.biWidth = static_cast<LONG>(kWidth);
+    // Positive height = standard bottom-up RGB32 DIB (highest compatibility across Zoom/OBS/Chrome/Discord)
+    vih->bmiHeader.biHeight = static_cast<LONG>(kHeight);
+    vih->bmiHeader.biPlanes = 1;
+    vih->bmiHeader.biBitCount = 32;
+    vih->bmiHeader.biCompression = BI_RGB;
+    vih->bmiHeader.biSizeImage = kFrameBytes;
+
+    mt->majortype = MEDIATYPE_Video;
+    mt->subtype = MEDIASUBTYPE_RGB32;
+    mt->bFixedSizeSamples = TRUE;
+    mt->bTemporalCompression = FALSE;
+    mt->lSampleSize = kFrameBytes;
+    mt->formattype = FORMAT_VideoInfo;
+    mt->cbFormat = sizeof(VIDEOINFOHEADER);
+    mt->pbFormat = reinterpret_cast<BYTE*>(vih);
+    return mt;
+}
+
+static bool IsAcceptableBridgerMediaType(const AM_MEDIA_TYPE* pmt) {
+    if (!pmt) return false;
+    if (pmt->majortype != MEDIATYPE_Video) return false;
+    if (pmt->subtype != MEDIASUBTYPE_RGB32 && pmt->subtype != GUID_NULL) return false;
+    if (pmt->formattype == FORMAT_VideoInfo && pmt->cbFormat >= sizeof(VIDEOINFOHEADER) && pmt->pbFormat) {
+        const auto* vih = reinterpret_cast<const VIDEOINFOHEADER*>(pmt->pbFormat);
+        int h = vih->bmiHeader.biHeight < 0 ? -vih->bmiHeader.biHeight : vih->bmiHeader.biHeight;
+        if (vih->bmiHeader.biWidth != static_cast<LONG>(kWidth) || h != static_cast<int>(kHeight)) return false;
+        if (vih->bmiHeader.biBitCount != 32) return false;
+    }
+    return true;
+}
+
+class BridgerDShowFilter;
+class BridgerDShowPin;
+
+class BridgerEnumMediaTypes : public IEnumMediaTypes {
+public:
+    explicit BridgerEnumMediaTypes(ULONG pos = 0) : m_ref(1), m_pos(pos) { g_dllRefCount++; }
+    ~BridgerEnumMediaTypes() { g_dllRefCount--; }
+    IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (riid == IID_IUnknown || riid == IID_IEnumMediaTypes) {
+            *ppv = static_cast<IEnumMediaTypes*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    IFACEMETHODIMP_(ULONG) AddRef() override { return static_cast<ULONG>(++m_ref); }
+    IFACEMETHODIMP_(ULONG) Release() override {
+        long r = --m_ref;
+        if (r == 0) delete this;
+        return static_cast<ULONG>(r);
+    }
+    IFACEMETHODIMP Next(ULONG cMediaTypes, AM_MEDIA_TYPE** ppMediaTypes, ULONG* pcFetched) override {
+        if (!ppMediaTypes) return E_POINTER;
+        ULONG fetched = 0;
+        while (fetched < cMediaTypes && m_pos < 1) {
+            AM_MEDIA_TYPE* mt = CreateBridgerDShowMediaType();
+            if (!mt) return E_OUTOFMEMORY;
+            ppMediaTypes[fetched++] = mt;
+            m_pos++;
+        }
+        if (pcFetched) *pcFetched = fetched;
+        return (fetched == cMediaTypes) ? S_OK : S_FALSE;
+    }
+    IFACEMETHODIMP Skip(ULONG cMediaTypes) override {
+        m_pos += cMediaTypes;
+        return (m_pos <= 1) ? S_OK : S_FALSE;
+    }
+    IFACEMETHODIMP Reset() override { m_pos = 0; return S_OK; }
+    IFACEMETHODIMP Clone(IEnumMediaTypes** ppEnum) override {
+        if (!ppEnum) return E_POINTER;
+        *ppEnum = new BridgerEnumMediaTypes(m_pos);
+        return S_OK;
+    }
+private:
+    std::atomic<long> m_ref;
+    ULONG m_pos;
+};
+
+class BridgerEnumPins : public IEnumPins {
+public:
+    BridgerEnumPins(IPin* pin, ULONG pos = 0) : m_ref(1), m_pin(pin), m_pos(pos) {
+        g_dllRefCount++;
+        if (m_pin) m_pin->AddRef();
+    }
+    ~BridgerEnumPins() {
+        if (m_pin) m_pin->Release();
+        g_dllRefCount--;
+    }
+    IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (riid == IID_IUnknown || riid == IID_IEnumPins) {
+            *ppv = static_cast<IEnumPins*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    IFACEMETHODIMP_(ULONG) AddRef() override { return static_cast<ULONG>(++m_ref); }
+    IFACEMETHODIMP_(ULONG) Release() override {
+        long r = --m_ref;
+        if (r == 0) delete this;
+        return static_cast<ULONG>(r);
+    }
+    IFACEMETHODIMP Next(ULONG cPins, IPin** ppPins, ULONG* pcFetched) override {
+        if (!ppPins) return E_POINTER;
+        ULONG fetched = 0;
+        while (fetched < cPins && m_pos < 1 && m_pin) {
+            ppPins[fetched] = m_pin;
+            m_pin->AddRef();
+            fetched++;
+            m_pos++;
+        }
+        if (pcFetched) *pcFetched = fetched;
+        return (fetched == cPins) ? S_OK : S_FALSE;
+    }
+    IFACEMETHODIMP Skip(ULONG cPins) override {
+        m_pos += cPins;
+        return (m_pos <= 1) ? S_OK : S_FALSE;
+    }
+    IFACEMETHODIMP Reset() override { m_pos = 0; return S_OK; }
+    IFACEMETHODIMP Clone(IEnumPins** ppEnum) override {
+        if (!ppEnum) return E_POINTER;
+        *ppEnum = new BridgerEnumPins(m_pin, m_pos);
+        return S_OK;
+    }
+private:
+    std::atomic<long> m_ref;
+    IPin* m_pin;
+    ULONG m_pos;
+};
+
+class BridgerDShowPin : public IPin, public IAMStreamConfig, public IKsPropertySet, public IQualityControl {
+public:
+    explicit BridgerDShowPin(BridgerDShowFilter* filter)
+        : m_ref(1), m_filter(filter), m_connected(nullptr), m_inputPin(nullptr),
+          m_allocator(nullptr), m_running(false), m_topDown(false) {
+        g_dllRefCount++;
+        memset(&m_mt, 0, sizeof(m_mt));
+        InitializeSRWLock(&m_lock);
+    }
+
+    ~BridgerDShowPin() {
+        StopStreaming();
+        Disconnect();
+        FreeMediaTypeFields(m_mt);
+        g_dllRefCount--;
+    }
+
+    IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (riid == IID_IUnknown || riid == IID_IPin) {
+            *ppv = static_cast<IPin*>(this);
+            AddRef();
+            return S_OK;
+        }
+        if (riid == IID_IAMStreamConfig) {
+            *ppv = static_cast<IAMStreamConfig*>(this);
+            AddRef();
+            return S_OK;
+        }
+        if (riid == IID_IKsPropertySet) {
+            *ppv = static_cast<IKsPropertySet*>(this);
+            AddRef();
+            return S_OK;
+        }
+        if (riid == IID_IQualityControl) {
+            *ppv = static_cast<IQualityControl*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    IFACEMETHODIMP_(ULONG) AddRef() override { return static_cast<ULONG>(++m_ref); }
+    IFACEMETHODIMP_(ULONG) Release() override {
+        long r = --m_ref;
+        if (r == 0) delete this;
+        return static_cast<ULONG>(r);
+    }
+
+    // IPin
+    IFACEMETHODIMP Connect(IPin* pReceivePin, const AM_MEDIA_TYPE* pmt) override {
+        if (!pReceivePin) return E_POINTER;
+        AcquireSRWLockExclusive(&m_lock);
+        if (m_connected) {
+            ReleaseSRWLockExclusive(&m_lock);
+            return VFW_E_ALREADY_CONNECTED;
+        }
+        AM_MEDIA_TYPE chosen = {};
+        if (pmt) {
+            if (!IsAcceptableBridgerMediaType(pmt)) {
+                ReleaseSRWLockExclusive(&m_lock);
+                return VFW_E_TYPE_NOT_ACCEPTED;
+            }
+            if (FAILED(CopyMediaTypeFields(&chosen, pmt))) {
+                ReleaseSRWLockExclusive(&m_lock);
+                return E_OUTOFMEMORY;
+            }
+        } else {
+            AM_MEDIA_TYPE* def = CreateBridgerDShowMediaType();
+            if (!def) {
+                ReleaseSRWLockExclusive(&m_lock);
+                return E_OUTOFMEMORY;
+            }
+            chosen = *def;
+            CoTaskMemFree(def);
+        }
+
+        HRESULT hr = pReceivePin->ReceiveConnection(this, &chosen);
+        if (FAILED(hr)) {
+            FreeMediaTypeFields(chosen);
+            ReleaseSRWLockExclusive(&m_lock);
+            return hr;
+        }
+
+        IMemInputPin* inputPin = nullptr;
+        hr = pReceivePin->QueryInterface(IID_IMemInputPin, reinterpret_cast<void**>(&inputPin));
+        if (FAILED(hr) || !inputPin) {
+            pReceivePin->Disconnect();
+            FreeMediaTypeFields(chosen);
+            ReleaseSRWLockExclusive(&m_lock);
+            return VFW_E_NO_TRANSPORT;
+        }
+
+        IMemAllocator* alloc = nullptr;
+        hr = inputPin->GetAllocator(&alloc);
+        if (FAILED(hr) || !alloc) {
+            hr = CoCreateInstance(CLSID_MemoryAllocator, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_IMemAllocator, reinterpret_cast<void**>(&alloc));
+        }
+        if (SUCCEEDED(hr) && alloc) {
+            ALLOCATOR_PROPERTIES req = {};
+            ALLOCATOR_PROPERTIES actual = {};
+            req.cBuffers = 2;
+            req.cbBuffer = static_cast<long>(kFrameBytes);
+            req.cbAlign = 1;
+            req.cbPrefix = 0;
+            hr = alloc->SetProperties(&req, &actual);
+            if (SUCCEEDED(hr)) {
+                hr = inputPin->NotifyAllocator(alloc, FALSE);
+            }
+        }
+        if (FAILED(hr) || !alloc) {
+            if (alloc) alloc->Release();
+            inputPin->Release();
+            pReceivePin->Disconnect();
+            FreeMediaTypeFields(chosen);
+            ReleaseSRWLockExclusive(&m_lock);
+            return hr;
+        }
+
+        FreeMediaTypeFields(m_mt);
+        m_mt = chosen;
+        m_topDown = false;
+        if (m_mt.formattype == FORMAT_VideoInfo && m_mt.cbFormat >= sizeof(VIDEOINFOHEADER) && m_mt.pbFormat) {
+            const auto* vih = reinterpret_cast<const VIDEOINFOHEADER*>(m_mt.pbFormat);
+            m_topDown = (vih->bmiHeader.biHeight < 0);
+        }
+        m_connected = pReceivePin;
+        m_connected->AddRef();
+        m_inputPin = inputPin;
+        m_allocator = alloc;
+        ReleaseSRWLockExclusive(&m_lock);
+        return S_OK;
+    }
+    IFACEMETHODIMP ReceiveConnection(IPin*, const AM_MEDIA_TYPE*) override { return E_UNEXPECTED; }
+    IFACEMETHODIMP Disconnect() override {
+        StopStreaming();
+        AcquireSRWLockExclusive(&m_lock);
+        if (m_allocator) {
+            m_allocator->Decommit();
+            m_allocator->Release();
+            m_allocator = nullptr;
+        }
+        if (m_inputPin) {
+            m_inputPin->Release();
+            m_inputPin = nullptr;
+        }
+        if (m_connected) {
+            m_connected->Release();
+            m_connected = nullptr;
+        }
+        ReleaseSRWLockExclusive(&m_lock);
+        return S_OK;
+    }
+    IFACEMETHODIMP ConnectedTo(IPin** pPin) override {
+        if (!pPin) return E_POINTER;
+        AcquireSRWLockShared(&m_lock);
+        *pPin = m_connected;
+        if (m_connected) m_connected->AddRef();
+        HRESULT hr = m_connected ? S_OK : VFW_E_NOT_CONNECTED;
+        ReleaseSRWLockShared(&m_lock);
+        return hr;
+    }
+    IFACEMETHODIMP ConnectionMediaType(AM_MEDIA_TYPE* pmt) override {
+        if (!pmt) return E_POINTER;
+        AcquireSRWLockShared(&m_lock);
+        if (!m_connected) {
+            ReleaseSRWLockShared(&m_lock);
+            return VFW_E_NOT_CONNECTED;
+        }
+        HRESULT hr = CopyMediaTypeFields(pmt, &m_mt);
+        ReleaseSRWLockShared(&m_lock);
+        return hr;
+    }
+    IFACEMETHODIMP QueryPinInfo(PIN_INFO* pInfo) override;
+    IFACEMETHODIMP QueryDirection(PIN_DIRECTION* pPinDir) override {
+        if (!pPinDir) return E_POINTER;
+        *pPinDir = PINDIR_OUTPUT;
+        return S_OK;
+    }
+    IFACEMETHODIMP QueryId(LPWSTR* Id) override {
+        if (!Id) return E_POINTER;
+        const wchar_t* idStr = L"Capture";
+        size_t bytes = (wcslen(idStr) + 1) * sizeof(wchar_t);
+        *Id = static_cast<LPWSTR>(CoTaskMemAlloc(bytes));
+        if (!*Id) return E_OUTOFMEMORY;
+        memcpy(*Id, idStr, bytes);
+        return S_OK;
+    }
+    IFACEMETHODIMP QueryAccept(const AM_MEDIA_TYPE* pmt) override {
+        return IsAcceptableBridgerMediaType(pmt) ? S_OK : S_FALSE;
+    }
+    IFACEMETHODIMP EnumMediaTypes(IEnumMediaTypes** ppEnum) override {
+        if (!ppEnum) return E_POINTER;
+        *ppEnum = new BridgerEnumMediaTypes();
+        return S_OK;
+    }
+    IFACEMETHODIMP QueryInternalConnections(IPin**, ULONG*) override { return E_NOTIMPL; }
+    IFACEMETHODIMP EndOfStream() override { return S_OK; }
+    IFACEMETHODIMP BeginFlush() override { return S_OK; }
+    IFACEMETHODIMP EndFlush() override { return S_OK; }
+    IFACEMETHODIMP NewSegment(REFERENCE_TIME, REFERENCE_TIME, double) override { return S_OK; }
+
+    // IAMStreamConfig
+    IFACEMETHODIMP SetFormat(AM_MEDIA_TYPE* pmt) override {
+        if (!pmt) return E_POINTER;
+        if (!IsAcceptableBridgerMediaType(pmt)) return VFW_E_INVALIDMEDIATYPE;
+        AcquireSRWLockExclusive(&m_lock);
+        FreeMediaTypeFields(m_mt);
+        HRESULT hr = CopyMediaTypeFields(&m_mt, pmt);
+        ReleaseSRWLockExclusive(&m_lock);
+        return hr;
+    }
+    IFACEMETHODIMP GetFormat(AM_MEDIA_TYPE** ppmt) override {
+        if (!ppmt) return E_POINTER;
+        *ppmt = CreateBridgerDShowMediaType();
+        return *ppmt ? S_OK : E_OUTOFMEMORY;
+    }
+    IFACEMETHODIMP GetNumberOfCapabilities(int* piCount, int* piSize) override {
+        if (!piCount || !piSize) return E_POINTER;
+        *piCount = 1;
+        *piSize = sizeof(VIDEO_STREAM_CONFIG_CAPS);
+        return S_OK;
+    }
+    IFACEMETHODIMP GetStreamCaps(int iIndex, AM_MEDIA_TYPE** ppmt, BYTE* pSCC) override {
+        if (iIndex != 0) return S_FALSE;
+        if (!ppmt || !pSCC) return E_POINTER;
+        *ppmt = CreateBridgerDShowMediaType();
+        if (!*ppmt) return E_OUTOFMEMORY;
+        auto* caps = reinterpret_cast<VIDEO_STREAM_CONFIG_CAPS*>(pSCC);
+        memset(caps, 0, sizeof(VIDEO_STREAM_CONFIG_CAPS));
+        caps->guid = FORMAT_VideoInfo;
+        caps->VideoStandard = 0;
+        caps->InputSize = {static_cast<LONG>(kWidth), static_cast<LONG>(kHeight)};
+        caps->MinCroppingSize = caps->InputSize;
+        caps->MaxCroppingSize = caps->InputSize;
+        caps->CropGranularityX = 1;
+        caps->CropGranularityY = 1;
+        caps->MinOutputSize = caps->InputSize;
+        caps->MaxOutputSize = caps->InputSize;
+        caps->OutputGranularityX = 1;
+        caps->OutputGranularityY = 1;
+        caps->MinFrameInterval = kFrameDuration100ns;
+        caps->MaxFrameInterval = 666666;
+        caps->MinBitsPerSecond = kFrameBytes * 15 * 8;
+        caps->MaxBitsPerSecond = kFrameBytes * 30 * 8;
+        return S_OK;
+    }
+
+    // IKsPropertySet (exposes PIN_CATEGORY_CAPTURE for Chrome/OBS/Zoom/Discord)
+    IFACEMETHODIMP Set(REFGUID, DWORD, LPVOID, DWORD, LPVOID, DWORD) override { return E_NOTIMPL; }
+    IFACEMETHODIMP Get(REFGUID guidPropSet, DWORD dwPropID, LPVOID, DWORD, LPVOID pPropData, DWORD cbPropData, DWORD* pcbReturned) override {
+        if (guidPropSet != AMPROPSETID_Pin) return E_PROP_SET_UNSUPPORTED;
+        if (dwPropID != AMPROPERTY_PIN_CATEGORY) return E_PROP_ID_UNSUPPORTED;
+        if (pcbReturned) *pcbReturned = sizeof(GUID);
+        if (!pPropData) return S_OK;
+        if (cbPropData < sizeof(GUID)) return E_UNEXPECTED;
+        *reinterpret_cast<GUID*>(pPropData) = PIN_CATEGORY_CAPTURE;
+        return S_OK;
+    }
+    IFACEMETHODIMP QuerySupported(REFGUID guidPropSet, DWORD dwPropID, DWORD* pTypeSupport) override {
+        if (guidPropSet != AMPROPSETID_Pin) return E_PROP_SET_UNSUPPORTED;
+        if (dwPropID != AMPROPERTY_PIN_CATEGORY) return E_PROP_ID_UNSUPPORTED;
+        if (pTypeSupport) *pTypeSupport = KSPROPERTY_SUPPORT_GET;
+        return S_OK;
+    }
+
+    // IQualityControl
+    IFACEMETHODIMP Notify(IBaseFilter*, Quality) override { return S_OK; }
+    IFACEMETHODIMP SetSink(IQualityControl*) override { return S_OK; }
+
+    void StartStreaming() {
+        if (m_running.exchange(true)) return;
+        AcquireSRWLockShared(&m_lock);
+        IMemAllocator* alloc = m_allocator;
+        IMemInputPin* inputPin = m_inputPin;
+        bool topDown = m_topDown;
+        if (alloc) alloc->AddRef();
+        if (inputPin) inputPin->AddRef();
+        ReleaseSRWLockShared(&m_lock);
+
+        if (!alloc || !inputPin) {
+            if (alloc) alloc->Release();
+            if (inputPin) inputPin->Release();
+            m_running.store(false);
+            return;
+        }
+        alloc->Commit();
+        m_worker = std::thread([this, alloc, inputPin, topDown]() {
+            CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            HANDLE shm = nullptr;
+            const uint8_t* view = nullptr;
+            REFERENCE_TIME ts = 0;
+            while (m_running.load(std::memory_order_acquire)) {
+                auto frameStart = std::chrono::steady_clock::now();
+                if (!view) {
+                    shm = OpenBridgerShm();
+                    if (shm) {
+                        view = static_cast<const uint8_t*>(
+                            MapViewOfFile(shm, FILE_MAP_READ, 0, 0, kShmSize));
+                    }
+                }
+                IMediaSample* sample = nullptr;
+                if (SUCCEEDED(alloc->GetBuffer(&sample, nullptr, nullptr, 0)) && sample) {
+                    BYTE* dst = nullptr;
+                    if (SUCCEEDED(sample->GetPointer(&dst)) && dst && sample->GetSize() >= static_cast<long>(kFrameBytes)) {
+                        if (view && memcmp(view, "BDCV", 4) == 0) {
+                            const uint8_t* src = view + kHeaderSize;
+                            if (topDown) {
+                                memcpy(dst, src, kFrameBytes);
+                            } else {
+                                // Flip vertically for standard bottom-up RGB32 DirectShow DIBs
+                                for (uint32_t y = 0; y < kHeight; ++y) {
+                                    memcpy(dst + (kHeight - 1 - y) * kStride, src + y * kStride, kStride);
+                                }
+                            }
+                        } else {
+                            FillStandbyFrameBGRA(dst);
+                        }
+                        sample->SetActualDataLength(static_cast<long>(kFrameBytes));
+                        REFERENCE_TIME stopTs = ts + kFrameDuration100ns;
+                        sample->SetTime(&ts, &stopTs);
+                        sample->SetSyncPoint(TRUE);
+                        ts = stopTs;
+                        if (FAILED(inputPin->Receive(sample))) {
+                            sample->Release();
+                            break;
+                        }
+                    }
+                    sample->Release();
+                }
+                auto elapsed = std::chrono::steady_clock::now() - frameStart;
+                auto target = std::chrono::milliseconds(33);
+                if (elapsed < target) std::this_thread::sleep_for(target - elapsed);
+            }
+            if (view) UnmapViewOfFile(view);
+            if (shm) CloseHandle(shm);
+            alloc->Release();
+            inputPin->Release();
+            CoUninitialize();
+        });
+    }
+
+    void StopStreaming() {
+        if (!m_running.exchange(false)) return;
+        AcquireSRWLockShared(&m_lock);
+        if (m_allocator) m_allocator->Decommit();
+        ReleaseSRWLockShared(&m_lock);
+        if (m_worker.joinable()) m_worker.join();
+    }
+
+private:
+    std::atomic<long> m_ref;
+    BridgerDShowFilter* m_filter;
+    SRWLOCK m_lock;
+    IPin* m_connected;
+    IMemInputPin* m_inputPin;
+    IMemAllocator* m_allocator;
+    AM_MEDIA_TYPE m_mt;
+    std::atomic<bool> m_running;
+    bool m_topDown;
+    std::thread m_worker;
+};
+
+class BridgerDShowFilter : public IBaseFilter, public IAMFilterMiscFlags {
+public:
+    BridgerDShowFilter()
+        : m_ref(1), m_state(State_Stopped), m_clock(nullptr), m_graph(nullptr) {
+        g_dllRefCount++;
+        m_name[0] = L'\0';
+        StringCchCopyW(m_name, 128, kFriendlyName);
+        m_pin = new BridgerDShowPin(this);
+    }
+    ~BridgerDShowFilter() {
+        if (m_pin) {
+            m_pin->StopStreaming();
+            m_pin->Release();
+        }
+        if (m_clock) m_clock->Release();
+        g_dllRefCount--;
+    }
+
+    IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (riid == IID_IUnknown || riid == IID_IPersist || riid == IID_IMediaFilter || riid == IID_IBaseFilter) {
+            *ppv = static_cast<IBaseFilter*>(this);
+            AddRef();
+            return S_OK;
+        }
+        if (riid == IID_IAMFilterMiscFlags) {
+            *ppv = static_cast<IAMFilterMiscFlags*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    IFACEMETHODIMP_(ULONG) AddRef() override { return static_cast<ULONG>(++m_ref); }
+    IFACEMETHODIMP_(ULONG) Release() override {
+        long r = --m_ref;
+        if (r == 0) delete this;
+        return static_cast<ULONG>(r);
+    }
+
+    // IPersist
+    IFACEMETHODIMP GetClassID(CLSID* pClassID) override {
+        if (!pClassID) return E_POINTER;
+        *pClassID = CLSID_BridgerDroidDShowVCam;
+        return S_OK;
+    }
+
+    // IMediaFilter
+    IFACEMETHODIMP Stop() override {
+        m_state = State_Stopped;
+        if (m_pin) m_pin->StopStreaming();
+        return S_OK;
+    }
+    IFACEMETHODIMP Pause() override {
+        m_state = State_Paused;
+        return S_OK;
+    }
+    IFACEMETHODIMP Run(REFERENCE_TIME) override {
+        m_state = State_Running;
+        if (m_pin) m_pin->StartStreaming();
+        return S_OK;
+    }
+    IFACEMETHODIMP GetState(DWORD, FILTER_STATE* State) override {
+        if (!State) return E_POINTER;
+        *State = m_state;
+        return (m_state == State_Paused) ? VFW_S_CANT_CUE : S_OK;
+    }
+    IFACEMETHODIMP SetSyncSource(IReferenceClock* pClock) override {
+        if (m_clock) m_clock->Release();
+        m_clock = pClock;
+        if (m_clock) m_clock->AddRef();
+        return S_OK;
+    }
+    IFACEMETHODIMP GetSyncSource(IReferenceClock** pClock) override {
+        if (!pClock) return E_POINTER;
+        *pClock = m_clock;
+        if (m_clock) m_clock->AddRef();
+        return S_OK;
+    }
+
+    // IBaseFilter
+    IFACEMETHODIMP EnumPins(IEnumPins** ppEnum) override {
+        if (!ppEnum) return E_POINTER;
+        *ppEnum = new BridgerEnumPins(static_cast<IPin*>(m_pin));
+        return S_OK;
+    }
+    IFACEMETHODIMP FindPin(LPCWSTR Id, IPin** ppPin) override {
+        if (!ppPin) return E_POINTER;
+        *ppPin = nullptr;
+        if (Id && wcscmp(Id, L"Capture") == 0 && m_pin) {
+            *ppPin = static_cast<IPin*>(m_pin);
+            (*ppPin)->AddRef();
+            return S_OK;
+        }
+        return VFW_E_NOT_FOUND;
+    }
+    IFACEMETHODIMP QueryFilterInfo(FILTER_INFO* pInfo) override {
+        if (!pInfo) return E_POINTER;
+        StringCchCopyW(pInfo->achName, MAX_FILTER_NAME, m_name);
+        pInfo->pGraph = m_graph;
+        if (m_graph) m_graph->AddRef();
+        return S_OK;
+    }
+    IFACEMETHODIMP JoinFilterGraph(IFilterGraph* pGraph, LPCWSTR pName) override {
+        m_graph = pGraph;
+        if (pName) StringCchCopyW(m_name, 128, pName);
+        return S_OK;
+    }
+    IFACEMETHODIMP QueryVendorInfo(LPWSTR* pVendorInfo) override {
+        if (!pVendorInfo) return E_POINTER;
+        const wchar_t* v = L"BridgerDroid";
+        size_t bytes = (wcslen(v) + 1) * sizeof(wchar_t);
+        *pVendorInfo = static_cast<LPWSTR>(CoTaskMemAlloc(bytes));
+        if (!*pVendorInfo) return E_OUTOFMEMORY;
+        memcpy(*pVendorInfo, v, bytes);
+        return S_OK;
+    }
+
+    // IAMFilterMiscFlags
+    IFACEMETHODIMP_(ULONG) GetMiscFlags() override {
+        return AM_FILTER_MISC_FLAGS_IS_SOURCE;
+    }
+
+private:
+    std::atomic<long> m_ref;
+    FILTER_STATE m_state;
+    IReferenceClock* m_clock;
+    IFilterGraph* m_graph;
+    wchar_t m_name[128];
+    BridgerDShowPin* m_pin;
+};
+
+IFACEMETHODIMP BridgerDShowPin::QueryPinInfo(PIN_INFO* pInfo) {
+    if (!pInfo) return E_POINTER;
+    pInfo->pFilter = static_cast<IBaseFilter*>(m_filter);
+    if (m_filter) m_filter->AddRef();
+    pInfo->dir = PINDIR_OUTPUT;
+    StringCchCopyW(pInfo->achName, MAX_PIN_NAME, L"Capture");
+    return S_OK;
+}
+
+// ============================================================================
+// PART 3: COM Class Factories, Registration & Exported BridgerDroid Entrypoints
+// ============================================================================
+
 class BridgerClassFactory : public IClassFactory {
 public:
-    BridgerClassFactory() : m_ref(1) { g_dllRefCount++; }
+    explicit BridgerClassFactory(bool isDShow) : m_ref(1), m_isDShow(isDShow) { g_dllRefCount++; }
     ~BridgerClassFactory() { g_dllRefCount--; }
     IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
@@ -549,8 +1286,12 @@ public:
     }
     IFACEMETHODIMP CreateInstance(IUnknown* outer, REFIID riid, void** ppv) override {
         if (outer) return CLASS_E_NOAGGREGATION;
-        // FrameServer asks for IMFActivate when activating virtual camera media source factories;
-        // direct COM callers may ask for IMFMediaSource / IMFMediaSourceEx directly.
+        if (m_isDShow) {
+            auto* flt = new BridgerDShowFilter();
+            HRESULT hr = flt->QueryInterface(riid, ppv);
+            flt->Release();
+            return hr;
+        }
         if (riid == IID_IMFActivate || riid == IID_IMFAttributes) {
             auto* act = new BridgerActivate();
             HRESULT hr = act->QueryInterface(riid, ppv);
@@ -568,6 +1309,7 @@ public:
     }
 private:
     std::atomic<long> m_ref;
+    bool m_isDShow;
 };
 
 static HRESULT SetRegStr(HKEY root, const wchar_t* subkey, const wchar_t* valueName, const wchar_t* data) {
@@ -579,6 +1321,95 @@ static HRESULT SetRegStr(HKEY root, const wchar_t* subkey, const wchar_t* valueN
         static_cast<DWORD>((wcslen(data) + 1) * sizeof(wchar_t)));
     RegCloseKey(key);
     return HRESULT_FROM_WIN32(st);
+}
+
+static HRESULT RegisterClsidAtRoot(HKEY root, const wchar_t* prefix, const wchar_t* clsidStr, const wchar_t* dllPath) {
+    wchar_t clsidKey[192] = {};
+    wchar_t inprocKey[224] = {};
+    StringCchPrintfW(clsidKey, 192, L"%sCLSID\\%s", prefix, clsidStr);
+    StringCchPrintfW(inprocKey, 224, L"%sCLSID\\%s\\InprocServer32", prefix, clsidStr);
+
+    HRESULT hr = SetRegStr(root, clsidKey, nullptr, kFriendlyName);
+    if (FAILED(hr)) return hr;
+    hr = SetRegStr(root, inprocKey, nullptr, dllPath);
+    if (FAILED(hr)) return hr;
+    return SetRegStr(root, inprocKey, L"ThreadingModel", L"Both");
+}
+
+static bool IsDShowFilterRegistered() {
+    HKEY key = nullptr;
+    LSTATUS st = RegOpenKeyExW(
+        HKEY_CLASSES_ROOT,
+        L"CLSID\\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\\Instance\\BridgerDroid Camera",
+        0,
+        KEY_READ,
+        &key
+    );
+    if (st == ERROR_SUCCESS) {
+        RegCloseKey(key);
+        return true;
+    }
+    st = RegOpenKeyExW(
+        HKEY_CLASSES_ROOT,
+        L"CLSID\\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\\Instance\\{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D56}",
+        0,
+        KEY_READ,
+        &key
+    );
+    if (st == ERROR_SUCCESS) {
+        RegCloseKey(key);
+        return true;
+    }
+    return false;
+}
+
+static HRESULT RegisterDShowCaptureCategory() {
+    HRESULT coHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    bool needUninit = SUCCEEDED(coHr);
+    IFilterMapper2* mapper = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FilterMapper2, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_IFilterMapper2, reinterpret_cast<void**>(&mapper));
+    if (SUCCEEDED(hr) && mapper) {
+        REGPINTYPES pinTypes = {&MEDIATYPE_Video, &MEDIASUBTYPE_RGB32};
+        REGFILTERPINS2 pin = {};
+        pin.dwFlags = REG_PINFLAG_B_OUTPUT;
+        pin.cInstances = 1;
+        pin.nMediaTypes = 1;
+        pin.lpMediaType = &pinTypes;
+        pin.clsPinCategory = &PIN_CATEGORY_CAPTURE;
+
+        REGFILTER2 rf2 = {};
+        rf2.dwVersion = 2;
+        rf2.dwMerit = MERIT_DO_NOT_USE;
+        rf2.cPins2 = 1;
+        rf2.rgPins2 = &pin;
+
+        IMoniker* moniker = nullptr;
+        hr = mapper->RegisterFilter(
+            CLSID_BridgerDroidDShowVCam,
+            kFriendlyName,
+            &moniker,
+            &CLSID_VideoInputDeviceCategory,
+            kFriendlyName,
+            &rf2
+        );
+        if (moniker) moniker->Release();
+        mapper->Release();
+    }
+    if (needUninit) CoUninitialize();
+    return hr;
+}
+
+static void UnregisterDShowCaptureCategory() {
+    HRESULT coHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    bool needUninit = SUCCEEDED(coHr);
+    IFilterMapper2* mapper = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FilterMapper2, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_IFilterMapper2, reinterpret_cast<void**>(&mapper))) && mapper) {
+        mapper->UnregisterFilter(&CLSID_VideoInputDeviceCategory, kFriendlyName, CLSID_BridgerDroidDShowVCam);
+        mapper->Release();
+    }
+    if (needUninit) CoUninitialize();
 }
 
 BOOL APIENTRY DllMain(HMODULE hMod, DWORD reason, LPVOID) {
@@ -594,60 +1425,90 @@ STDAPI DllCanUnloadNow() {
 }
 
 STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv) {
-    if (rclsid != CLSID_BridgerDroidVCam) return CLASS_E_CLASSNOTAVAILABLE;
-    auto* factory = new BridgerClassFactory();
-    HRESULT hr = factory->QueryInterface(riid, ppv);
-    factory->Release();
-    return hr;
-}
-
-static HRESULT RegisterClsidAtRoot(HKEY root, const wchar_t* prefix, const wchar_t* dllPath) {
-    wchar_t clsidKey[192] = {};
-    wchar_t inprocKey[224] = {};
-    StringCchPrintfW(clsidKey, 192, L"%sCLSID\\%s", prefix, kClsidStr);
-    StringCchPrintfW(inprocKey, 224, L"%sCLSID\\%s\\InprocServer32", prefix, kClsidStr);
-
-    HRESULT hr = SetRegStr(root, clsidKey, nullptr, kFriendlyName);
-    if (FAILED(hr)) return hr;
-    hr = SetRegStr(root, inprocKey, nullptr, dllPath);
-    if (FAILED(hr)) return hr;
-    return SetRegStr(root, inprocKey, L"ThreadingModel", L"Both");
+    if (rclsid == CLSID_BridgerDroidVCam) {
+        auto* factory = new BridgerClassFactory(false);
+        HRESULT hr = factory->QueryInterface(riid, ppv);
+        factory->Release();
+        return hr;
+    }
+    if (rclsid == CLSID_BridgerDroidDShowVCam) {
+        auto* factory = new BridgerClassFactory(true);
+        HRESULT hr = factory->QueryInterface(riid, ppv);
+        factory->Release();
+        return hr;
+    }
+    return CLASS_E_CLASSNOTAVAILABLE;
 }
 
 STDAPI DllRegisterServer() {
     wchar_t path[MAX_PATH] = {};
     if (!GetModuleFileNameW(g_module, path, MAX_PATH)) return E_FAIL;
 
-    HRESULT hrUser = RegisterClsidAtRoot(HKEY_CURRENT_USER, L"Software\\Classes\\", path);
-    HRESULT hrSys = RegisterClsidAtRoot(HKEY_CLASSES_ROOT, L"", path);
-    return (SUCCEEDED(hrSys) || SUCCEEDED(hrUser)) ? S_OK : hrUser;
+    // Always register both CLSIDs for COM instantiation
+    HRESULT hrUserMf = RegisterClsidAtRoot(HKEY_CURRENT_USER, L"Software\\Classes\\", kClsidStr, path);
+    HRESULT hrSysMf = RegisterClsidAtRoot(HKEY_CLASSES_ROOT, L"", kClsidStr, path);
+    HRESULT hrUserDs = RegisterClsidAtRoot(HKEY_CURRENT_USER, L"Software\\Classes\\", kDShowClsidStr, path);
+    HRESULT hrSysDs = RegisterClsidAtRoot(HKEY_CLASSES_ROOT, L"", kDShowClsidStr, path);
+
+    // On Windows 10 (where MFCreateVirtualCamera is absent), register DirectShow Video Capture category.
+    // On Windows 11, unregister DirectShow category to avoid duplicate "BridgerDroid Camera" entries.
+    if (!IsWin11MfVirtualCamAvailable()) {
+        RegisterDShowCaptureCategory();
+    } else {
+        UnregisterDShowCaptureCategory();
+    }
+    bool ok = SUCCEEDED(hrSysMf) || SUCCEEDED(hrUserMf) || SUCCEEDED(hrSysDs) || SUCCEEDED(hrUserDs);
+    return ok ? S_OK : hrUserMf;
 }
 
 STDAPI DllUnregisterServer() {
-    wchar_t clsidKeySys[192] = {};
-    wchar_t clsidKeyUser[192] = {};
-    StringCchPrintfW(clsidKeySys, 192, L"CLSID\\%s", kClsidStr);
-    StringCchPrintfW(clsidKeyUser, 192, L"Software\\Classes\\CLSID\\%s", kClsidStr);
-    LSTATUS stSys = RegDeleteTreeW(HKEY_CLASSES_ROOT, clsidKeySys);
-    LSTATUS stUser = RegDeleteTreeW(HKEY_CURRENT_USER, clsidKeyUser);
+    UnregisterDShowCaptureCategory();
+    wchar_t k1[192] = {}, k2[192] = {}, k3[192] = {}, k4[192] = {};
+    StringCchPrintfW(k1, 192, L"CLSID\\%s", kClsidStr);
+    StringCchPrintfW(k2, 192, L"Software\\Classes\\CLSID\\%s", kClsidStr);
+    StringCchPrintfW(k3, 192, L"CLSID\\%s", kDShowClsidStr);
+    StringCchPrintfW(k4, 192, L"Software\\Classes\\CLSID\\%s", kDShowClsidStr);
+    LSTATUS stSys = RegDeleteTreeW(HKEY_CLASSES_ROOT, k1);
+    LSTATUS stUser = RegDeleteTreeW(HKEY_CURRENT_USER, k2);
+    RegDeleteTreeW(HKEY_CLASSES_ROOT, k3);
+    RegDeleteTreeW(HKEY_CURRENT_USER, k4);
     bool ok = (stSys == ERROR_SUCCESS || stSys == ERROR_FILE_NOT_FOUND || stSys == ERROR_ACCESS_DENIED)
            && (stUser == ERROR_SUCCESS || stUser == ERROR_FILE_NOT_FOUND);
     return ok ? S_OK : HRESULT_FROM_WIN32(stUser);
 }
 
+// Returns 1 for Windows 11 Media Foundation, 2 for Windows 10 DirectShow
+extern "C" int __stdcall BridgerVCamGetBackend() {
+    return IsWin11MfVirtualCamAvailable() ? 1 : 2;
+}
+
 extern "C" HRESULT __stdcall BridgerVCamStart() {
     AcquireSRWLockExclusive(&g_vcamLock);
-    if (g_virtualCam) {
+    if (g_virtualCam || g_dshowSessionActive) {
         ReleaseSRWLockExclusive(&g_vcamLock);
         return S_OK;
     }
 
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     DllRegisterServer();
-    MFStartup(MF_VERSION, MFSTARTUP_LITE);
 
+    PFN_MFCreateVirtualCamera fnCreate = ResolveMFCreateVirtualCamera();
+    if (!fnCreate) {
+        // Windows 10 path: DirectShow capture filter reads Local/Global\BridgerDroid_VCam directly
+        HRESULT hrReg = RegisterDShowCaptureCategory();
+        if (FAILED(hrReg) && IsDShowFilterRegistered()) {
+            hrReg = S_OK;
+        }
+        if (SUCCEEDED(hrReg)) {
+            g_dshowSessionActive = true;
+        }
+        ReleaseSRWLockExclusive(&g_vcamLock);
+        return hrReg;
+    }
+
+    MFStartup(MF_VERSION, MFSTARTUP_LITE);
     IMFVirtualCamera* cam = nullptr;
-    HRESULT hr = MFCreateVirtualCamera(
+    HRESULT hr = fnCreate(
         MFVirtualCameraType_SoftwareCameraSource,
         MFVirtualCameraLifetime_Session,
         MFVirtualCameraAccess_CurrentUser,
@@ -679,12 +1540,13 @@ extern "C" void __stdcall BridgerVCamStop() {
         g_virtualCam->Release();
         g_virtualCam = nullptr;
     }
+    g_dshowSessionActive = false;
     ReleaseSRWLockExclusive(&g_vcamLock);
 }
 
 extern "C" BOOL __stdcall BridgerVCamIsActive() {
     AcquireSRWLockShared(&g_vcamLock);
-    BOOL active = (g_virtualCam != nullptr) ? TRUE : FALSE;
+    BOOL active = (g_virtualCam != nullptr || g_dshowSessionActive) ? TRUE : FALSE;
     ReleaseSRWLockShared(&g_vcamLock);
     return active;
 }

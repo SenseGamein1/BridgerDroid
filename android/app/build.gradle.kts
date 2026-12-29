@@ -22,10 +22,22 @@ android {
         applicationId = "io.bridgerdroid.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "3.4.3"
+        versionCode = 13
+        versionName = "3.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        create("standard") {
+            dimension = "edition"
+            buildConfigField("boolean", "IS_FULL_EDITION", "false")
+        }
+        create("full") {
+            dimension = "edition"
+            buildConfigField("boolean", "IS_FULL_EDITION", "true")
+        }
     }
 
     signingConfigs {
@@ -73,6 +85,10 @@ android {
     }
 
     packaging {
+        // Android 15/16/17 16 KB native page-size alignment compliance
+        jniLibs {
+            useLegacyPackaging = false
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"

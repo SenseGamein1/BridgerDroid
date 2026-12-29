@@ -86,7 +86,7 @@ class CommsModule(
         if (inboundJob != null) return
 
         inboundJob = scope.launch(Dispatchers.IO) {
-            session.inbound.collectLatest { env ->
+            session.inbound.collect { env ->
                 when {
                     env.hasNotificationAction() -> {
                         BridgeNotificationListener.instance?.handleActionFromPc(env.notificationAction)

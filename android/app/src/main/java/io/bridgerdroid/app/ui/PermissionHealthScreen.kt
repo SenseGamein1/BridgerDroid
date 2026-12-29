@@ -234,7 +234,11 @@ fun PermissionHealthScreen(
                     } else true
                 }
 
-                val healthyCount = listOf(batteryUnrestricted, listenerOk, mediaOk, smsOk, cameraOk, micOk, notifOk, overlayOk).count { it }
+                val healthyCount = if (BuildConfig.IS_FULL_EDITION) {
+                    listOf(batteryUnrestricted, listenerOk, mediaOk, smsOk, cameraOk, micOk, notifOk, overlayOk).count { it }
+                } else {
+                    listOf(batteryUnrestricted, listenerOk, mediaOk, cameraOk, micOk, notifOk).count { it }
+                }
                 val allCoreHealthy = batteryUnrestricted && listenerOk && mediaOk && notifOk
                 var permsExpanded by remember(allCoreHealthy) { mutableStateOf(!allCoreHealthy) }
                 val minimizeNotif by (service?.minimizeNotif?.collectAsState() ?: remember { mutableStateOf(false) })
@@ -252,6 +256,23 @@ fun PermissionHealthScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 36.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (!BuildConfig.IS_FULL_EDITION) {
+                        item(key = "edition_pill") {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    "Standard Edition (Play-Protect Clean)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
                     item(key = "notif_pref_card") {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -328,16 +349,22 @@ fun PermissionHealthScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    "For zero-button Phone → PC sync, either click 'Boost Phone Now' on Desktop (USB ADB READ_LOGS + Overlay) OR enable the optional Accessibility fallback below.",
+                                    if (BuildConfig.IS_FULL_EDITION) {
+                                        "For zero-button Phone → PC sync, either click 'Boost Phone Now' on Desktop (USB ADB READ_LOGS + Overlay) OR enable the optional Accessibility fallback below."
+                                    } else {
+                                        "Standard Edition uses manual Push, the Quick Settings tile, or Android Share Sheet without Accessibility, Overlay, or READ_LOGS permissions."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                OutlinedButton(onClick = {
-                                    service?.clipboardModule?.openAccessibilitySettingsIntent()?.let {
-                                        runCatching { context.startActivity(it) }
+                                if (BuildConfig.IS_FULL_EDITION) {
+                                    OutlinedButton(onClick = {
+                                        service?.clipboardModule?.openAccessibilitySettingsIntent()?.let {
+                                            runCatching { context.startActivity(it) }
+                                        }
+                                    }) {
+                                        Text(if (a11yOk) "Accessibility Fallback: ON" else "Enable Accessibility Fallback")
                                     }
-                                }) {
-                                    Text(if (a11yOk) "Accessibility Fallback: ON" else "Enable Accessibility Fallback")
                                 }
                             }
                         }
@@ -466,112 +493,134 @@ fun PermissionHealthScreen(
 
                     // Cohesive Material 3 Permissions Health Card
                     item(key = "perms_health_card") {
-                        val permItems = listOf(
-                            PermissionRowItem(
-                                id = "battery",
-                                title = "Always-On & Boot Auto-Start",
-                                subtitle = "Auto-starts on phone reboot and prevents Samsung One UI from sleeping BridgerDroid.",
-                                granted = batteryUnrestricted,
-                                actionLabel = "Allow",
-                                onFix = {
-                                    val intent = if (!batteryUnrestricted) {
-                                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                            data = Uri.parse("package:${context.packageName}")
+                        val permItems = buildList {
+                            add(
+                                PermissionRowItem(
+                                    id = "battery",
+                                    title = "Always-On & Boot Auto-Start",
+                                    subtitle = "Auto-starts on phone reboot and prevents Samsung One UI from sleeping BridgerDroid.",
+                                    granted = batteryUnrestricted,
+                                    actionLabel = "Allow",
+                                    onFix = {
+                                        val intent = if (!batteryUnrestricted) {
+                                            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                                data = Uri.parse("package:${context.packageName}")
+                                            }
+                                        } else {
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = Uri.parse("package:${context.packageName}")
+                                            }
                                         }
-                                    } else {
-                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                            data = Uri.parse("package:${context.packageName}")
+                                        context.startActivity(intent)
+                                    }
+                                )
+                            )
+                            add(
+                                PermissionRowItem(
+                                    id = "listener",
+                                    title = "ALL Notifications & OTP Listener",
+                                    subtitle = "Mirrors every notification (incl. Android System & Termux) with real icons & images.",
+                                    granted = listenerOk,
+                                    actionLabel = "Enable",
+                                    onFix = { context.startActivity(BridgeNotificationListener.openSettingsIntent()) }
+                                )
+                            )
+                            if (BuildConfig.IS_FULL_EDITION) {
+                                add(
+                                    PermissionRowItem(
+                                        id = "overlay",
+                                        title = "Seamless Background Clipboard (Overlay)",
+                                        subtitle = "Lets Phone → PC clipboard auto-sync seamlessly in the background without pressing Push.",
+                                        granted = overlayOk,
+                                        actionLabel = "Allow",
+                                        onFix = {
+                                            context.startActivity(
+                                                Intent(
+                                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                    Uri.parse("package:${context.packageName}")
+                                                )
+                                            )
                                         }
-                                    }
-                                    context.startActivity(intent)
-                                }
-                            ),
-                            PermissionRowItem(
-                                id = "listener",
-                                title = "ALL Notifications & OTP Listener",
-                                subtitle = "Mirrors every notification (incl. Android System & Termux) with real icons & images.",
-                                granted = listenerOk,
-                                actionLabel = "Enable",
-                                onFix = { context.startActivity(BridgeNotificationListener.openSettingsIntent()) }
-                            ),
-                            PermissionRowItem(
-                                id = "overlay",
-                                title = "Seamless Background Clipboard (Overlay)",
-                                subtitle = "Lets Phone → PC clipboard auto-sync seamlessly in the background without pressing Push.",
-                                granted = overlayOk,
-                                actionLabel = "Allow",
-                                onFix = {
-                                    context.startActivity(
-                                        Intent(
-                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                            Uri.parse("package:${context.packageName}")
-                                        )
                                     )
-                                }
-                            ),
-                            PermissionRowItem(
-                                id = "media",
-                                title = "Photos & Videos (Native Gallery)",
-                                subtitle = "Lets Desktop browse your MediaStore albums & grab instant screenshots.",
-                                granted = mediaOk,
-                                actionLabel = "Grant",
-                                onFix = {
-                                    val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
-                                    } else {
-                                        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+                                )
+                            }
+                            add(
+                                PermissionRowItem(
+                                    id = "media",
+                                    title = "Photos & Videos (Native Gallery)",
+                                    subtitle = "Lets Desktop browse your MediaStore albums & grab instant screenshots.",
+                                    granted = mediaOk,
+                                    actionLabel = "Grant",
+                                    onFix = {
+                                        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+                                        } else {
+                                            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+                                        }
+                                        mediaLauncher.launch(perms)
                                     }
-                                    mediaLauncher.launch(perms)
-                                }
-                            ),
-                            PermissionRowItem(
-                                id = "sms",
-                                title = "Calls & SMS Hub",
-                                subtitle = "Enables incoming call auto-pause for PC music & SMS reading/sending.",
-                                granted = smsOk,
-                                actionLabel = "Grant",
-                                onFix = {
-                                    commsLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.READ_PHONE_STATE,
-                                            Manifest.permission.READ_SMS,
-                                            Manifest.permission.SEND_SMS
-                                        )
+                                )
+                            )
+                            if (BuildConfig.IS_FULL_EDITION) {
+                                add(
+                                    PermissionRowItem(
+                                        id = "sms",
+                                        title = "Calls & SMS Hub",
+                                        subtitle = "Enables incoming call auto-pause for PC music & SMS reading/sending.",
+                                        granted = smsOk,
+                                        actionLabel = "Grant",
+                                        onFix = {
+                                            commsLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.READ_PHONE_STATE,
+                                                    Manifest.permission.READ_SMS,
+                                                    Manifest.permission.SEND_SMS
+                                                )
+                                            )
+                                        }
                                     )
-                                }
-                            ),
-                            PermissionRowItem(
-                                id = "mic",
-                                title = "Microphone (Mic-Only Mode)",
-                                subtitle = "Streams phone mic audio to PC without opening the camera.",
-                                granted = micOk,
-                                actionLabel = "Grant",
-                                onFix = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
-                            ),
-                            PermissionRowItem(
-                                id = "notif",
-                                title = "Foreground Notification Permission",
-                                subtitle = "Required on Android 13+ for reverse PC→Phone alerts and service health.",
-                                granted = notifOk,
-                                actionLabel = "Grant",
-                                onFix = onRequestNotifications
-                            ),
-                            PermissionRowItem(
-                                id = "camera",
-                                title = "Camera (QR & Webcam)",
-                                subtitle = "Used locally for pairing QR scan & webcam.",
-                                granted = cameraOk,
-                                actionLabel = "Grant",
-                                onFix = onRequestCamera
-                            ),
-                        )
+                                )
+                            }
+                            add(
+                                PermissionRowItem(
+                                    id = "mic",
+                                    title = "Microphone (Mic-Only Mode)",
+                                    subtitle = "Streams phone mic audio to PC without opening the camera.",
+                                    granted = micOk,
+                                    actionLabel = "Grant",
+                                    onFix = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+                                )
+                            )
+                            add(
+                                PermissionRowItem(
+                                    id = "notif",
+                                    title = "Foreground Notification Permission",
+                                    subtitle = "Required on Android 13+ for reverse PC→Phone alerts and service health.",
+                                    granted = notifOk,
+                                    actionLabel = "Grant",
+                                    onFix = onRequestNotifications
+                                )
+                            )
+                            add(
+                                PermissionRowItem(
+                                    id = "camera",
+                                    title = "Camera (QR & Webcam)",
+                                    subtitle = "Used locally for pairing QR scan & webcam.",
+                                    granted = cameraOk,
+                                    actionLabel = "Grant",
+                                    onFix = onRequestCamera
+                                )
+                            )
+                        }
                         val isUsb = sessionState.transport.contains("USB", ignoreCase = true)
                         PermissionsHealthCard(
                             permissions = permItems,
                             usbConnected = isUsb,
-                            onRunUsbBoost = {
-                                onBanner("Connect USB & click 'Boost Phone Now' in Desktop → Health & Logs to grant READ_LOGS & Overlay.")
-                            }
+                            onRunUsbBoost = if (BuildConfig.IS_FULL_EDITION) {
+                                {
+                                    onBanner("Connect USB & click 'Boost Phone Now' in Desktop → Health & Logs to grant READ_LOGS & Overlay.")
+                                }
+                            } else null
                         )
                     }
                 }

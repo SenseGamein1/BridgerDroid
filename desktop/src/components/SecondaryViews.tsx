@@ -27,6 +27,7 @@ import {
   ScanText,
   Send,
   Share2,
+  ShieldAlert,
   SkipBack,
   SkipForward,
   Sliders,
@@ -44,6 +45,7 @@ import {
 } from "lucide-react";
 import { KeycapRow, M3ToggleChip } from "./M3Controls";
 import type {
+  DeckImportPreview,
   DockConfig,
   GalleryItemDto,
   GallerySnapshotDto,
@@ -121,6 +123,58 @@ export function GalleryView({
   const [focusIdx, setFocusIdx] = useState<number>(0);
   const [ocrText, setOcrText] = useState("");
   const requestedThumbs = useRef<Set<string>>(new Set());
+  const dragStateRef = useRef<{
+    mediaId: string;
+    startX: number;
+    startY: number;
+    fired: boolean;
+    pointerId: number;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const beginGalleryPointerDrag = (mediaId: string, e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement | null)?.closest("button")) return;
+    dragStateRef.current = {
+      mediaId,
+      startX: e.clientX,
+      startY: e.clientY,
+      fired: false,
+      pointerId: e.pointerId,
+    };
+    invoke("gallery_prefetch_full", { mediaId }).catch(() => {});
+  };
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const ds = dragStateRef.current;
+      if (!ds || ds.fired || ds.pointerId !== e.pointerId) return;
+      if (e.buttons !== 1) {
+        dragStateRef.current = null;
+        return;
+      }
+      const dist = Math.hypot(e.clientX - ds.startX, e.clientY - ds.startY);
+      if (dist > 6) {
+        ds.fired = true;
+        suppressClickRef.current = true;
+        const mid = ds.mediaId;
+        dragStateRef.current = null;
+        invoke("gallery_start_native_drag", { mediaId: mid })
+          .catch((err) => notify("warn", String(err)));
+      }
+    };
+    const clearDrag = () => {
+      dragStateRef.current = null;
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", clearDrag);
+    window.addEventListener("pointercancel", clearDrag);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", clearDrag);
+      window.removeEventListener("pointercancel", clearDrag);
+    };
+  }, [notify]);
 
   const load = () => {
     invoke<GallerySnapshotDto>("get_gallery_snapshot").then(setSnap).catch(() => {});
@@ -271,17 +325,10 @@ export function GalleryView({
               <img
                 src={snap.latest_screenshot.preview_data_url}
                 alt="Latest screenshot"
-                draggable
+                draggable={false}
                 title="Drag straight to any Windows folder (100% original quality)"
-                onPointerDown={() => {
-                  invoke("gallery_prefetch_full", { mediaId: snap.latest_screenshot!.item.media_id }).catch(() => {});
-                }}
-                onDragStart={(e) => {
-                  e.preventDefault();
-                  invoke("gallery_start_native_drag", { mediaId: snap.latest_screenshot!.item.media_id })
-                    .catch((err) => notify("warn", String(err)));
-                }}
-                style={{ width: 58, height: 58, borderRadius: 12, objectFit: "cover", cursor: "grab" }}
+                onPointerDown={(e) => beginGalleryPointerDrag(snap.latest_screenshot!.item.media_id, e)}
+                style={{ width: 58, height: 58, borderRadius: 12, objectFit: "cover", cursor: "grab", userSelect: "none" }}
               />
             )}
             <div>
@@ -300,11 +347,6 @@ export function GalleryView({
             >
               <Copy size={13} /> Copy
             </button>
-            <M3ToggleChip
-              checked={askSavePath}
-              onChange={onToggleAskSavePath}
-              label="Ask Path on Save"
-            />
             <button
               className="m3-btn tonal"
               onClick={() =>
@@ -439,23 +481,20 @@ export function GalleryView({
                         flexBasis: `${Math.round(158 * ratio)}px`,
                         outline: focused && !checked ? "2px solid color-mix(in srgb, var(--md-primary) 55%, transparent)" : undefined,
                       }}
-                      draggable
+                      draggable={false}
                       title="Click to open · Drag straight into any Windows folder (100% original quality)"
-                      onPointerDown={() => {
-                        invoke("gallery_prefetch_full", { mediaId: item.media_id }).catch(() => {});
-                      }}
-                      onDragStart={(e) => {
-                        e.preventDefault();
-                        invoke("gallery_start_native_drag", { mediaId: item.media_id })
-                          .catch((err) => notify("warn", String(err)));
-                      }}
+                      onPointerDown={(e) => beginGalleryPointerDrag(item.media_id, e)}
                       onClick={(e) => {
+                        if (suppressClickRef.current) {
+                          suppressClickRef.current = false;
+                          return;
+                        }
                         setFocusIdx(idx);
                         handleTileClick(item, idx, e.shiftKey);
                       }}
                     >
                       {item.thumb_data_url ? (
-                        <img src={item.thumb_data_url} alt={item.filename} loading="lazy" />
+                        <img src={item.thumb_data_url} alt={item.filename} loading="lazy" draggable={false} />
                       ) : (
                         <div style={{ display: "grid", placeItems: "center", height: "100%" }}>
                           <ImageIcon size={22} style={{ opacity: 0.4 }} />
@@ -579,17 +618,10 @@ export function GalleryView({
               <img
                 src={selected.thumb_data_url}
                 alt={selected.filename}
-                draggable
+                draggable={false}
                 title="Drag straight into any Windows folder or app (100% original quality)"
-                onPointerDown={() => {
-                  invoke("gallery_prefetch_full", { mediaId: selected.media_id }).catch(() => {});
-                }}
-                onDragStart={(e) => {
-                  e.preventDefault();
-                  invoke("gallery_start_native_drag", { mediaId: selected.media_id })
-                    .catch((err) => notify("warn", String(err)));
-                }}
-                style={{ maxHeight: "54vh", objectFit: "contain", borderRadius: 14, cursor: "grab" }}
+                onPointerDown={(e) => beginGalleryPointerDrag(selected.media_id, e)}
+                style={{ maxHeight: "54vh", objectFit: "contain", borderRadius: 14, cursor: "grab", userSelect: "none" }}
               />
             )}
             <div className="m3-muted m3-num">
@@ -855,14 +887,32 @@ export function FilesShareDropView({
       {/* Transfers & Storage Drawer */}
       <div className="m3-bento">
         <div className="m3-card">
-          <h2 className="m3-title">
-            <FileArchive size={17} /> Active &amp; Recent Transfers ({transfers.length})
-          </h2>
+          <div className="m3-card-head" style={{ flexWrap: "wrap", gap: 8 }}>
+            <h2 className="m3-title">
+              <FileArchive size={17} /> File Transfers ({transfers.length})
+            </h2>
+            <button
+              className="m3-btn"
+              style={{ padding: "6px 13px", fontSize: 12 }}
+              onClick={() =>
+                invoke<string>("pick_and_send_file_to_phone")
+                  .then((p) => {
+                    if (p) {
+                      load();
+                      notify("info", `Sending ${p.split(/[\\/]/).pop()} to phone…`);
+                    }
+                  })
+                  .catch((e) => notify("warn", String(e)))
+              }
+            >
+              <Upload size={13} /> Send File to Phone
+            </button>
+          </div>
           {transfers.length === 0 ? (
             <div style={{ padding: 22, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
               <Share2 size={28} style={{ opacity: 0.35 }} />
               <span className="m3-muted" style={{ fontSize: 12.5 }}>
-                No transfers yet — start ShareDrop QR for iPhone/Mac/Linux or right-click any file in Explorer.
+                Received files save to <strong>{downloadDir || "Downloads\\BridgerDroid"}</strong> with an instant Windows toast (Open File / Show in Folder).
               </span>
               {!sd?.running && (
                 <button
@@ -875,19 +925,48 @@ export function FilesShareDropView({
               )}
             </div>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 280, overflowY: "auto" }}>
-              {transfers.map((t) => (
-                <div key={t.transfer_id} className="m3-card tonal" style={{ padding: 11, gap: 4 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
-                    <strong>{t.filename}</strong>
-                    <span className="m3-mini-tag">{t.state}</span>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 300, overflowY: "auto" }}>
+              {transfers.map((t) => {
+                const pct = t.total_bytes > 0 ? Math.min(100, Math.round((t.transferred_bytes / t.total_bytes) * 100)) : t.state === "completed" ? 100 : 0;
+                return (
+                  <div key={t.transfer_id} className="m3-card tonal" style={{ padding: 11, gap: 6 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12.5 }}>
+                      <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.filename}</strong>
+                      <span className={`m3-mini-tag ${t.state === "completed" ? "ok" : t.state === "failed" ? "warn" : "accent"}`}>
+                        {t.state === "active" ? `${pct}%` : t.state}
+                      </span>
+                    </div>
+                    {t.state === "active" && (
+                      <div style={{ height: 5, borderRadius: 99, background: "var(--surface-control)", overflow: "hidden" }}>
+                        <div style={{ height: "100%", width: `${pct}%`, background: "var(--accent)", transition: "width 120ms linear" }} />
+                      </div>
+                    )}
+                    <div className="m3-muted m3-num" style={{ fontSize: 11.5 }}>
+                      {t.direction === "receive" ? "From Phone" : "To Phone"} · {(t.transferred_bytes / 1024).toFixed(0)} / {Math.max(1, Math.round(t.total_bytes / 1024))} KB
+                      {t.speed_kbps > 0 ? ` · ${t.speed_kbps} KB/s` : ""}
+                      {t.error ? ` · ${t.error}` : ""}
+                    </div>
+                    {t.state === "completed" && t.direction === "receive" && t.local_path && (
+                      <div className="m3-chips" style={{ marginTop: 2 }}>
+                        <button
+                          className="m3-btn tonal"
+                          style={{ padding: "4px 10px", fontSize: 11.5 }}
+                          onClick={() => invoke("open_local_path", { path: t.local_path }).catch((e) => notify("warn", String(e)))}
+                        >
+                          Open File
+                        </button>
+                        <button
+                          className="m3-btn outlined"
+                          style={{ padding: "4px 10px", fontSize: 11.5 }}
+                          onClick={() => invoke("show_file_in_folder", { path: t.local_path }).catch((e) => notify("warn", String(e)))}
+                        >
+                          <FolderOpen size={12} /> Show in Folder
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  <div className="m3-muted m3-num" style={{ fontSize: 11.5 }}>
-                    {t.direction} · {(t.transferred_bytes / 1024).toFixed(0)} / {(t.total_bytes / 1024).toFixed(0)} KB
-                    {t.speed_kbps > 0 ? ` · ${t.speed_kbps} KB/s` : ""}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -962,6 +1041,7 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
   const [newPayload, setNewPayload] = useState("Ctrl+Alt+T");
   const [newKind, setNewKind] = useState("hotkey");
   const [termuxScript, setTermuxScript] = useState("~/.shortcuts/tasks/backup.sh");
+  const [deckPreview, setDeckPreview] = useState<DeckImportPreview | null>(null);
   const [termuxArgs, setTermuxArgs] = useState("");
 
   const loadFresh = () => {
@@ -1047,10 +1127,9 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
             <button
               className="m3-btn outlined"
               onClick={() =>
-                invoke("import_deck_file")
-                  .then(() => {
-                    load();
-                    notify("info", "Imported & synced .bdeck!");
+                invoke<DeckImportPreview | null>("preview_deck_file")
+                  .then((prev) => {
+                    if (prev) setDeckPreview(prev);
                   })
                   .catch((e) => notify("warn", String(e)))
               }
@@ -1320,6 +1399,75 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
           </button>
         </div>
       </div>
+
+      {deckPreview && (
+        <div className="m3-drawer-backdrop" onClick={() => setDeckPreview(null)}>
+          <div className="m3-drawer" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
+            <div className="m3-drawer-sticky-head">
+              <div className="m3-card-head">
+                <div>
+                  <h2 className="m3-title">
+                    <ShieldAlert size={17} /> Review Community .bdeck
+                  </h2>
+                  <span className="m3-muted m3-num" style={{ fontSize: 12 }}>
+                    {deckPreview.page_count} page(s) · {deckPreview.tile_count} tile(s)
+                    {deckPreview.risky_count > 0 ? ` · ${deckPreview.risky_count} privileged action(s)` : " · Safe hotkeys/media only"}
+                  </span>
+                </div>
+                <button className="m3-win-btn" onClick={() => setDeckPreview(null)}><X size={16} /></button>
+              </div>
+            </div>
+            {deckPreview.risky_count > 0 && (
+              <div className="m3-banner warn" style={{ margin: 0 }}>
+                <span>Inspect highlighted shell, power, or Termux commands carefully before approving.</span>
+              </div>
+            )}
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 360, overflowY: "auto" }}>
+              {deckPreview.items.map((it, i) => (
+                <div
+                  key={`${it.page_name}_${it.tile_label}_${i}`}
+                  className="m3-row"
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: 10,
+                    background: "var(--md-surface-high)",
+                    borderLeft: it.risky ? "3px solid var(--warn)" : "3px solid var(--outline-subtle)",
+                    alignItems: "flex-start",
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontWeight: 600, fontSize: 12.5 }}>
+                      {it.tile_label} <span className="m3-muted" style={{ fontWeight: 400 }}>· {it.page_name}</span>
+                    </div>
+                    <div className="m3-mono m3-muted" style={{ fontSize: 11, wordBreak: "break-all" }}>
+                      {it.payload}
+                    </div>
+                  </div>
+                  <span className={`m3-mini-tag ${it.risky ? "warn" : ""}`}>{it.action_kind}</span>
+                </div>
+              ))}
+            </div>
+            <div className="m3-chips" style={{ justifyContent: "flex-end", marginTop: 8 }}>
+              <button className="m3-btn outlined" onClick={() => setDeckPreview(null)}>Cancel</button>
+              <button
+                className="m3-btn"
+                onClick={() => {
+                  const raw = deckPreview.raw_json;
+                  invoke("import_deck_json_confirmed", { rawJson: raw })
+                    .then(() => {
+                      setDeckPreview(null);
+                      load();
+                      notify("info", "Approved & imported .bdeck!");
+                    })
+                    .catch((e) => notify("warn", String(e)));
+                }}
+              >
+                Approve &amp; Import
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

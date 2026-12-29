@@ -11,6 +11,7 @@ import {
   SkipBack,
   SkipForward,
   Smartphone,
+  VideoOff,
   Volume2,
   VolumeX,
   X,
@@ -22,14 +23,15 @@ import type {
   GallerySnapshotDto,
   PeripheralsSnapshotDto,
 } from "../types";
+import { friendlyDeviceName } from "./M3Controls";
 import { applyMaterialYouTheme } from "../theme";
 
 function Logo({ size = 22 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 100 100" fill="none">
-      <rect width="100" height="100" rx="24" fill="#121420" />
-      <path d="M 21 76 A 29 32 0 0 1 79 76" stroke="#727CF5" strokeWidth="13" strokeLinecap="round" />
-      <path d="M 21 48 A 21 21 0 1 1 36 67" stroke="#121420" strokeWidth="20" strokeLinecap="round" />
+      <rect width="100" height="100" rx="24" fill="#111322" />
+      <path d="M 21 76 A 29 32 0 0 1 79 76" stroke="#818CF8" strokeWidth="13" strokeLinecap="round" />
+      <path d="M 21 48 A 21 21 0 1 1 36 67" stroke="#111322" strokeWidth="20" strokeLinecap="round" />
       <path d="M 21 48 A 21 21 0 1 1 36 67" stroke="#FFFFFF" strokeWidth="13" strokeLinecap="round" />
     </svg>
   );
@@ -75,18 +77,29 @@ export function TrayFlyout() {
       dash.settings.wallpaper_accent_sync && phoneSeed && /^#[0-9a-fA-F]{6}$/.test(phoneSeed)
         ? phoneSeed
         : dash.settings.accent_seed === "system"
-        ? dash.system_accent_hex || "#727CF5"
+        ? dash.system_accent_hex || "#818CF8"
         : dash.settings.accent_seed;
     applyMaterialYouTheme(seed, mode);
   }, [dash, comms?.telemetry?.wallpaper_seed_hex]);
 
   const connected = dash?.connection.connected ?? false;
-  const isUsb = dash?.connection.transport.toUpperCase().includes("USB") ?? false;
+  const rawTransport = dash?.connection.transport ?? "";
+  const transportLabel = rawTransport === "ADB Wi-Fi"
+    ? "ADB Wi-Fi"
+    : rawTransport.toUpperCase().includes("USB")
+    ? "USB"
+    : "LAN";
   const rtt = dash?.connection.rtt_ms;
   const recentPhotos = (gallery?.items ?? []).filter((i) => i.thumb_data_url).slice(0, 4);
   const tel = comms?.telemetry;
-  const dnd = comms?.prefs.dnd_enabled ?? false;
-  const privacy = comms?.prefs.privacy_hide_body_in_toasts ?? false;
+  const dndOn = Boolean(comms?.prefs.dnd_enabled);
+  const meetingOn = Boolean(comms?.prefs.ultra_privacy_mode && comms?.prefs.dnd_enabled);
+  const stealthOn = Boolean(comms?.prefs.ultra_privacy_mode || comms?.prefs.privacy_hide_body_in_toasts);
+  const deviceLabel = friendlyDeviceName(
+    dash?.connection.peer_name,
+    dash?.settings.device_friendly_names,
+    dash?.connection.peer_device_id
+  );
 
   return (
     <div className="m3-flyout">
@@ -95,11 +108,11 @@ export function TrayFlyout() {
           <Logo size={24} />
           <div style={{ minWidth: 0 }}>
             <div style={{ fontWeight: 700, fontSize: 13.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-              {dash?.connection.peer_name || "BridgerDroid"}
+              {connected ? deviceLabel : "BridgerDroid"}
             </div>
             <div className="m3-muted m3-num" style={{ fontSize: 11.5 }}>
               {connected
-                ? `${isUsb ? "USB" : "LAN"}${rtt != null ? ` · ${rtt} ms` : ""}${tel ? ` · ${tel.battery_pct}%${tel.is_charging ? "⚡" : ""}` : ""}`
+                ? `${transportLabel}${rtt != null ? ` · ${rtt} ms` : ""}${tel ? ` · ${tel.battery_pct}%${tel.is_charging ? "⚡" : ""}` : ""}`
                 : "Offline · waiting for phone"}
             </div>
           </div>
@@ -122,39 +135,57 @@ export function TrayFlyout() {
         </div>
       </div>
 
-      <div className="m3-flyout-toggles">
+      <div className="m3-flyout-toggles" style={{ gridTemplateColumns: "repeat(5, 1fr)" }}>
         <button
-          className="m3-flyout-tile"
+          className={`m3-flyout-tile ${dndOn ? "active" : ""}`}
+          title="Do Not Disturb — pause desktop notification popups"
+          onClick={() => {
+            if (!comms) return;
+            const next = !dndOn;
+            invoke("update_notification_prefs", {
+              prefs: { ...comms.prefs, dnd_enabled: next },
+            }).then(() => {
+              refresh();
+              ping(next ? "DND ON (Popups paused)" : "DND OFF");
+            });
+          }}
+        >
+          <BellOff size={15} />
+          <span>{dndOn ? "DND ON" : "DND"}</span>
+        </button>
+        <button
+          className={`m3-flyout-tile ${meetingOn ? "active" : ""}`}
           onClick={() =>
-            invoke("find_phone", { ringStart: true, ringerMode: null })
-              .then(() => ping("Ringing phone…"))
-              .catch(() => ping("Connect phone first"))
+            invoke("set_meeting_mode", { enabled: !meetingOn })
+              .then(() => {
+                refresh();
+                ping(!meetingOn ? "Meeting Mode ON" : "Meeting Mode OFF");
+              })
+              .catch(() => {})
           }
         >
-          <Smartphone size={16} />
-          <span>Ring</span>
+          <VideoOff size={15} />
+          <span>Meeting</span>
         </button>
         <button
-          className={`m3-flyout-tile ${dnd ? "active" : ""}`}
+          className={`m3-flyout-tile ${stealthOn ? "active" : ""}`}
           onClick={() => {
             if (!comms) return;
-            invoke("update_notification_prefs", { prefs: { ...comms.prefs, dnd_enabled: !dnd } }).then(refresh);
-          }}
-        >
-          <BellOff size={16} />
-          <span>DND</span>
-        </button>
-        <button
-          className={`m3-flyout-tile ${privacy ? "active" : ""}`}
-          onClick={() => {
-            if (!comms) return;
+            const next = !stealthOn;
             invoke("update_notification_prefs", {
-              prefs: { ...comms.prefs, privacy_hide_body_in_toasts: !privacy },
-            }).then(refresh);
+              prefs: {
+                ...comms.prefs,
+                ultra_privacy_mode: next,
+                privacy_hide_body_in_toasts: next,
+              },
+            }).then(() => {
+              refresh();
+              ping(next ? "Stealth Privacy ON" : "Stealth Privacy OFF");
+            });
           }}
         >
-          <Shield size={16} />
-          <span>Privacy</span>
+          <Shield size={15} />
+          <span>Stealth</span>
         </button>
         <button
           className="m3-flyout-tile"
@@ -164,8 +195,19 @@ export function TrayFlyout() {
               .catch(() => ping("Connect phone first"))
           }
         >
-          <Camera size={16} />
+          <Camera size={15} />
           <span>PC Shot</span>
+        </button>
+        <button
+          className="m3-flyout-tile"
+          onClick={() =>
+            invoke("find_phone", { ringStart: true, ringerMode: null })
+              .then(() => ping("Ringing phone…"))
+              .catch(() => ping("Connect phone first"))
+          }
+        >
+          <Smartphone size={15} />
+          <span>Ring</span>
         </button>
       </div>
 
@@ -248,7 +290,7 @@ export function TrayFlyout() {
               {comms?.pc_media.title || "No media playing"}
             </div>
             <div className="m3-muted" style={{ fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-              {comms?.pc_media.artist || "Windows SMTC"}
+              {comms?.pc_media.artist || "Now Playing"}
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center" }}>
@@ -298,9 +340,33 @@ export function TrayFlyout() {
             {Math.round((periph?.mixer.master_volume ?? 0.5) * 100)}%
           </span>
         </div>
+        {(periph?.mixer.outputs ?? []).length > 1 && (
+          <div style={{ display: "flex", gap: 5, marginTop: 7, overflowX: "auto" }}>
+            {(periph?.mixer.outputs ?? []).slice(0, 3).map((ep) => (
+              <button
+                key={ep.endpoint_id}
+                className={`m3-swatch ${ep.is_default ? "active" : ""}`}
+                style={{ fontSize: 10.5, padding: "3px 8px", whiteSpace: "nowrap" }}
+                onClick={() =>
+                  invoke("set_audio_volume", {
+                    targetId: ep.endpoint_id,
+                    volume: null,
+                    muted: null,
+                    setDefaultOutput: true,
+                  }).then(() => {
+                    refresh();
+                    ping(`Audio → ${ep.name.split("(")[0].trim()}`);
+                  })
+                }
+              >
+                {ep.name.split("(")[0].trim()}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, paddingTop: 4, borderTop: "1px solid color-mix(in srgb, var(--md-outline) 18%, transparent)" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, paddingTop: 4, borderTop: "1px solid var(--outline-subtle)" }}>
         <button
           className="m3-btn text"
           style={{ padding: "2px 6px", fontSize: 11 }}

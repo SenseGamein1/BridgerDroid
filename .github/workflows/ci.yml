@@ -60,4 +60,4 @@ jobs:
       - working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest lintDebug assembleRelease
+          ./gradlew testFullDebugUnitTest testStandardDebugUnitTest lintFullDebug assembleFullRelease assembleStandardRelease

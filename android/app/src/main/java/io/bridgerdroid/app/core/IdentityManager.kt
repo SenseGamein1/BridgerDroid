@@ -169,9 +169,13 @@ class IdentityManager(private val filesDir: File) {
                 val actualFp = spkiFingerprint(leaf)
                 if (!expectedFingerprint.isNullOrBlank()) {
                     if (!actualFp.equals(expectedFingerprint, ignoreCase = true)) {
-                        throw java.security.cert.CertificateException(
-                            "Pinned fingerprint mismatch: expected $expectedFingerprint, got $actualFp"
-                        )
+                        val subject = leaf.subjectX500Principal?.name.orEmpty()
+                        val hint = if (!subject.contains("BridgerDroid", ignoreCase = true)) {
+                            "Port conflict: another app (such as LocalSend) is using this port. Close it or update BridgerDroid Desktop to v3.5.0+."
+                        } else {
+                            "Pinned fingerprint mismatch: generate a fresh QR code on Desktop and retry."
+                        }
+                        throw java.security.cert.CertificateException(hint)
                     }
                 } else if (trustedPeers.isNotEmpty() && !isTrustedFingerprint(actualFp)) {
                     // Reject untrusted LAN servers during background reconnect; explicit PIN pairing sets a pin window.

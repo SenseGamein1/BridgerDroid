@@ -34,6 +34,7 @@ import {
   Trash2,
   Undo2,
   Usb,
+  VideoOff,
   Volume2,
   Wifi,
   X,
@@ -59,6 +60,7 @@ import type {
   PairingPayloadInfo,
   PeripheralsSnapshotDto,
   ScratchpadState,
+  TransferItemDto,
   UpdateCheckResult,
 } from "./types";
 
@@ -137,6 +139,8 @@ export default function App() {
   const [fbSending, setFbSending] = useState(false);
   const [banner, setBanner] = useState<{ kind: "info" | "warn" | "err"; text: string } | null>(null);
   const [undoToast, setUndoToast] = useState<{ text: string; undo: () => void } | null>(null);
+  const [recentReceived, setRecentReceived] = useState<TransferItemDto | null>(null);
+  const seenTransferIds = useRef<Set<string>>(new Set());
   const autoUpdateRan = useRef(false);
 
   const notify = useCallback((kind: "info" | "warn" | "err", text: string) => {
@@ -152,6 +156,19 @@ export default function App() {
   const refreshCore = useCallback(() => {
     invoke<DashboardSnapshot>("get_dashboard_snapshot").then(setDash).catch(() => {});
     invoke<CommsSnapshotDto>("get_comms_snapshot").then(setComms).catch(() => {});
+    invoke<TransferItemDto[]>("get_transfers")
+      .then((list) => {
+        const latest = list.find(
+          (tr) => tr.direction === "receive" && tr.state === "completed" && !tr.is_drag_stage && tr.local_path
+        );
+        if (latest && !seenTransferIds.current.has(latest.transfer_id)) {
+          seenTransferIds.current.add(latest.transfer_id);
+          if (Math.floor(Date.now() / 1000) - latest.started_unix <= 60) {
+            setRecentReceived(latest);
+          }
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const refreshExtra = useCallback(() => {
@@ -196,9 +213,10 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Material You theme + optional Phone Wallpaper Seed Sync + AMOLED Pure Black
+  // Material You theme + optional Phone Wallpaper Seed Sync + AMOLED Pure Black + Platform chrome
   useEffect(() => {
     if (!dash) return;
+    document.documentElement.setAttribute("data-platform", dash.platform || "windows");
     const pref = dash.settings.theme;
     const isDark =
       pref === "amoled" ||
@@ -210,10 +228,10 @@ export default function App() {
       dash.settings.wallpaper_accent_sync && phoneSeed && /^#[0-9a-fA-F]{6}$/.test(phoneSeed)
         ? phoneSeed
         : dash.settings.accent_seed === "system"
-        ? dash.system_accent_hex || "#727CF5"
+        ? dash.system_accent_hex || "#818CF8"
         : dash.settings.accent_seed;
     applyMaterialYouTheme(seed, mode);
-  }, [dash?.settings.theme, dash?.settings.accent_seed, dash?.settings.wallpaper_accent_sync, dash?.system_accent_hex, comms?.telemetry?.wallpaper_seed_hex]);
+  }, [dash?.platform, dash?.settings.theme, dash?.settings.accent_seed, dash?.settings.wallpaper_accent_sync, dash?.system_accent_hex, comms?.telemetry?.wallpaper_seed_hex]);
 
   useEffect(() => {
     if (!dash || autoUpdateRan.current || !dash.settings.auto_update_check) return;
@@ -260,6 +278,64 @@ export default function App() {
       run: () => setTab(id),
     }));
     base.push(
+      {
+        id: "act_meeting",
+        label: "Toggle Meeting Mode (Stealth Toasts + DND)",
+        category: "Focus",
+        run: () => {
+          const next = !(comms?.prefs.ultra_privacy_mode && comms?.prefs.dnd_enabled);
+          invoke("set_meeting_mode", { enabled: next })
+            .then(() => {
+              refreshCore();
+              notify("info", next ? "Meeting Mode ON (Stealth + DND)" : "Meeting Mode OFF");
+            })
+            .catch((e) => notify("warn", String(e)));
+        },
+      },
+      {
+        id: "act_stealth",
+        label: "Toggle Ultra-Private Stealth Notifications",
+        category: "Privacy",
+        run: () => {
+          if (!comms) return;
+          const next = !comms.prefs.ultra_privacy_mode;
+          invoke("update_notification_prefs", {
+            prefs: { ...comms.prefs, ultra_privacy_mode: next, privacy_hide_body_in_toasts: next },
+          }).then(() => {
+            refreshCore();
+            notify("info", next ? "Stealth Privacy ON" : "Stealth Privacy OFF");
+          });
+        },
+      },
+      {
+        id: "act_scratchpad",
+        label: "Open Synced Scratchpad & Snippets",
+        category: "Productivity",
+        run: openScratchpad,
+      },
+      {
+        id: "act_export_profile",
+        label: "Export Portable Profile (.bprofile)",
+        category: "Portability",
+        run: () =>
+          invoke<string>("export_profile_file")
+            .then((f) => f && notify("info", `Exported .bprofile → ${f}`))
+            .catch((e) => notify("err", String(e))),
+      },
+      {
+        id: "act_import_profile",
+        label: "Import Portable Profile (.bprofile)",
+        category: "Portability",
+        run: () =>
+          invoke<string>("import_profile_file")
+            .then((f) => {
+              if (f) {
+                refreshCore();
+                notify("info", `Imported .bprofile ← ${f}`);
+              }
+            })
+            .catch((e) => notify("err", String(e))),
+      },
       {
         id: "act_ring",
         label: "Ring My Phone (override silent)",
@@ -350,11 +426,28 @@ export default function App() {
           }).then(() => notify("info", `Switched output to ${ep.name}`)),
       });
     }
+    for (const c of clipHistory.slice(0, 4)) {
+      if (c.kind === "text" && c.text) {
+        base.push({
+          id: `clip_${c.id}`,
+          label: `Copy Clip: ${c.text.slice(0, 46)}${c.text.length > 46 ? "…" : ""}`,
+          category: "Clipboard",
+          run: () =>
+            invoke("copy_clipboard_item", { id: c.id })
+              .then(() => notify("info", "Copied to Windows clipboard"))
+              .catch(() => {}),
+        });
+      }
+    }
     return base;
-  }, [notify, periph?.mixer.outputs, toggleMultiControl]);
+  }, [clipHistory, comms, notify, openScratchpad, periph?.mixer.outputs, refreshCore, toggleMultiControl]);
 
   const connected = dash?.connection.connected ?? false;
-  const isUsb = dash?.connection.transport.toUpperCase().includes("USB") ?? false;
+  const rawTransport = dash?.connection.transport ?? "";
+  const isAdbWifi = rawTransport === "ADB Wi-Fi";
+  const isUsb = !isAdbWifi && rawTransport.toUpperCase().includes("USB");
+  const transportLabel: "USB" | "ADB Wi-Fi" | "LAN" = isAdbWifi ? "ADB Wi-Fi" : isUsb ? "USB" : "LAN";
+  const meetingOn = Boolean(comms?.prefs.ultra_privacy_mode && comms?.prefs.dnd_enabled);
   const rtt = dash?.connection.rtt_ms;
   const tel = comms?.telemetry;
   const ongoingEvents = useMemo(
@@ -418,7 +511,7 @@ export default function App() {
           <BridgerDroidLogo size={20} />
           <span>BridgerDroid</span>
           <span className="m3-muted m3-num" style={{ fontWeight: 400, fontSize: 11 }}>
-            v{dash?.app_version || "3.4.3"}
+            v{dash?.app_version || "3.5.0"}
           </span>
         </div>
         <div className="m3-titlebar-controls">
@@ -430,13 +523,13 @@ export default function App() {
           >
             <Search size={12} /> {t("common.search")} <span className="m3-kbd">Ctrl+K</span>
           </button>
-          <button className="m3-win-btn" onClick={() => invoke("window_minimize")} title="Minimize">
+          <button className="m3-win-btn" data-win-chrome="true" onClick={() => invoke("window_minimize")} title="Minimize">
             <Minus size={14} />
           </button>
-          <button className="m3-win-btn" onClick={() => invoke("window_toggle_maximize")} title="Maximize">
+          <button className="m3-win-btn" data-win-chrome="true" onClick={() => invoke("window_toggle_maximize")} title="Maximize">
             <Square size={11} />
           </button>
-          <button className="m3-win-btn close" onClick={() => invoke("window_close_to_tray")} title="Hibernate to System Tray">
+          <button className="m3-win-btn close" data-win-chrome="true" onClick={() => invoke("window_close_to_tray")} title="Hibernate to System Tray">
             <X size={14} />
           </button>
         </div>
@@ -479,7 +572,7 @@ export default function App() {
           <SidebarDevicePill
             deviceName={friendlyDeviceName(dash?.connection.peer_name, dash?.settings.device_friendly_names, dash?.connection.peer_device_id)}
             batteryPct={tel ? tel.battery_pct : null}
-            transport={connected ? (isUsb ? "USB" : "LAN") : "OFFLINE"}
+            transport={connected ? transportLabel : "OFFLINE"}
             rttMs={rtt ?? null}
             onClick={() => setTab("home")}
           />
@@ -519,6 +612,11 @@ export default function App() {
             {dash?.game_mode_active && (
               <span className="m3-mini-tag warn">Game Mode</span>
             )}
+            {meetingOn && (
+              <span className="m3-mini-tag accent">
+                <VideoOff size={11} /> Meeting Mode
+              </span>
+            )}
             {comms?.auto_privacy_app && (
               <span className="m3-mini-tag warn">
                 <Shield size={11} /> Privacy Shield
@@ -530,7 +628,7 @@ export default function App() {
             >
               <span className="m3-status-dot" />
               {connected
-                ? `${isUsb ? "USB" : "LAN"}${rtt != null ? ` · ${rtt} ms` : ""}`
+                ? `${transportLabel}${rtt != null ? ` · ${rtt} ms` : ""}`
                 : "Offline"}
             </button>
           </div>
@@ -542,6 +640,41 @@ export default function App() {
               <div className={`m3-banner ${banner.kind === "err" ? "err" : banner.kind === "warn" ? "warn" : ""}`}>
                 <span>{banner.text}</span>
                 <button className="m3-win-btn" onClick={() => setBanner(null)}><X size={14} /></button>
+              </div>
+            )}
+
+            {recentReceived && (
+              <div className="m3-otp-banner">
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700 }}>File Received from Phone</div>
+                  <div style={{ fontSize: 13.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {recentReceived.filename}
+                  </div>
+                  <div className="m3-muted m3-mono" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    Saved in {recentReceived.local_path}
+                  </div>
+                </div>
+                <div className="m3-chips" style={{ flexShrink: 0 }}>
+                  <button
+                    className="m3-btn"
+                    onClick={() =>
+                      invoke("open_local_path", { path: recentReceived.local_path }).catch((e) => notify("warn", String(e)))
+                    }
+                  >
+                    Open File
+                  </button>
+                  <button
+                    className="m3-btn outlined"
+                    onClick={() =>
+                      invoke("show_file_in_folder", { path: recentReceived.local_path }).catch((e) => notify("warn", String(e)))
+                    }
+                  >
+                    Show in Folder
+                  </button>
+                  <button className="m3-btn text" onClick={() => setRecentReceived(null)}>
+                    Dismiss
+                  </button>
+                </div>
               </div>
             )}
 
@@ -673,7 +806,7 @@ export default function App() {
                         <div className="m3-num" style={{ opacity: 0.85, fontSize: 13, fontWeight: 450, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                           {connected ? (
                             <>
-                              <span>{isUsb ? "USB Direct" : "Encrypted LAN"}</span>
+                              <span>{isAdbWifi ? "ADB Wi-Fi" : isUsb ? "USB Direct" : "Encrypted LAN"}</span>
                               {rtt != null && (
                                 <>
                                   {" · "}
@@ -700,6 +833,20 @@ export default function App() {
                             }
                           >
                             <Camera size={14} /> PC Shot
+                          </button>
+                          <button
+                            className={`m3-btn ${meetingOn ? "" : "tonal"}`}
+                            title="Toggle Meeting Mode (Ultra-Private Toasts + DND Sync)"
+                            onClick={() =>
+                              invoke("set_meeting_mode", { enabled: !meetingOn })
+                                .then(() => {
+                                  refreshCore();
+                                  notify("info", !meetingOn ? "Meeting Mode ON (Stealth + DND)" : "Meeting Mode OFF");
+                                })
+                                .catch((e) => notify("warn", String(e)))
+                            }
+                          >
+                            <VideoOff size={14} /> {meetingOn ? "Meeting ON" : "Meeting"}
                           </button>
                           <button className="m3-btn tonal" onClick={() => invoke("find_phone", { ringStart: true, ringerMode: null })}>
                             Ring
@@ -1519,6 +1666,33 @@ export default function App() {
                         <Send size={14} /> Quick Feedback
                       </button>
                       <button
+                        className="m3-btn tonal"
+                        title="Export Settings, Dock decks, Notification rules & Scratchpad (excludes TLS keys)"
+                        onClick={() =>
+                          invoke<string>("export_profile_file")
+                            .then((f) => f && notify("info", `Exported .bprofile → ${f}`))
+                            .catch((e) => notify("err", String(e)))
+                        }
+                      >
+                        Export .bprofile
+                      </button>
+                      <button
+                        className="m3-btn outlined"
+                        title="Restore Settings, Dock decks, Notification rules & Scratchpad from a .bprofile archive"
+                        onClick={() =>
+                          invoke<string>("import_profile_file")
+                            .then((f) => {
+                              if (f) {
+                                refreshCore();
+                                notify("info", `Imported .bprofile ← ${f}`);
+                              }
+                            })
+                            .catch((e) => notify("err", String(e)))
+                        }
+                      >
+                        Import .bprofile
+                      </button>
+                      <button
                         className="m3-btn outlined"
                         onClick={() =>
                           invoke<string>("export_settings_json").then((json) => {
@@ -1595,8 +1769,8 @@ export default function App() {
                   <div className="m3-card">
                     <h2 className="m3-title"><SettingsIcon size={17} /> Automation, Focus &amp; Safety</h2>
                     <SettingToggleRow
-                      title="Auto Game Mode"
-                      subtitle="Pauses Windows toast popups & reduces polling while a fullscreen game runs."
+                      title="Auto Game Mode (Polling Saver)"
+                      subtitle="Reduces background polling while a fullscreen game runs. Control fullscreen popup hiding in Notifications → Rules."
                       checked={dash.settings.game_mode_auto}
                       onChange={(v) => saveSettings({ game_mode_auto: v })}
                     />

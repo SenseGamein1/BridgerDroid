@@ -208,24 +208,25 @@ impl DiscoveryManager {
             })
             .unwrap_or_default();
 
-            let mut targets: Vec<SocketAddr> = vec![format!("255.255.255.255:{port}").parse().unwrap()];
-            if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
-                for (_, ip) in ifaces {
-                    if let std::net::IpAddr::V4(v4) = ip {
-                        if !v4.is_loopback() && !v4.is_link_local() {
-                            let oct = v4.octets();
-                            let directed = format!("{}.{}.{}.255:{port}", oct[0], oct[1], oct[2]);
-                            if let Ok(addr) = directed.parse::<SocketAddr>() {
-                                if !targets.contains(&addr) {
-                                    targets.push(addr);
+            let reannounce = Arc::clone(&self_udp.reannounce);
+            loop {
+                // Rescan interfaces every cycle so newly attached USB Direct (RNDIS/NCM) or switched Wi-Fi adapters are discovered immediately
+                let mut targets: Vec<SocketAddr> = vec![format!("255.255.255.255:{port}").parse().unwrap()];
+                if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
+                    for (_, ip) in ifaces {
+                        if let std::net::IpAddr::V4(v4) = ip {
+                            if !v4.is_loopback() && !v4.is_link_local() {
+                                let oct = v4.octets();
+                                let directed = format!("{}.{}.{}.255:{port}", oct[0], oct[1], oct[2]);
+                                if let Ok(addr) = directed.parse::<SocketAddr>() {
+                                    if !targets.contains(&addr) {
+                                        targets.push(addr);
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            let reannounce = Arc::clone(&self_udp.reannounce);
-            loop {
                 for addr in &targets {
                     let _ = sock.send_to(&beacon_bytes, addr).await;
                 }

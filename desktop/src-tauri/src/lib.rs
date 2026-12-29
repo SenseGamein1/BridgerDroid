@@ -103,7 +103,7 @@ fn get_dashboard_snapshot(state: State<'_, AppState>) -> DashboardSnapshot {
         device_id: state.identity.device_id.clone(),
         platform: state.platform.platform_name().to_string(),
         spki_sha256: state.identity.spki_sha256.clone(),
-        listen_port: settings.listen_port,
+        listen_port: state.session.active_port(),
         ram_mb: state.platform.process_ram_mb(),
         system_accent_hex: state.platform.system_accent_hex(),
         launch_on_startup_active: state.platform.is_launch_on_startup(),
@@ -340,36 +340,71 @@ fn hide_flyout_cmd(app: AppHandle) {
     hide_flyout_window(&app);
 }
 
-#[tauri::command]
-fn open_pip_window(app: AppHandle, mode: Option<String>) {
+fn clamp_pip_to_primary(w: &tauri::WebviewWindow) {
+    if let Ok(Some(mon)) = w.primary_monitor().or_else(|_| w.current_monitor()) {
+        let scale = mon.scale_factor();
+        let wa = mon.work_area();
+        let pip_w = (270.0 * scale) as i32;
+        let pip_h = (480.0 * scale) as i32;
+        let margin = (20.0 * scale) as i32;
+        let x = wa.position.x + (wa.size.width as i32 - pip_w - margin).max(margin);
+        let y = wa.position.y + (wa.size.height as i32 - pip_h - margin).max(margin);
+        let _ = w.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
+    }
+}
+
+fn spawn_pip_window_off_main_thread(app: AppHandle, mode: Option<String>) {
     let m = if mode.as_deref() == Some("cam") { "cam" } else { "mirror" };
     if let Some(w) = app.get_webview_window("pip") {
+        // Re-clamp onto primary monitor if a secondary display was unplugged
+        if let (Ok(cur), Ok(Some(mon))) = (w.outer_position(), w.primary_monitor()) {
+            let wa = mon.work_area();
+            let outside = cur.x < wa.position.x - 40
+                || cur.y < wa.position.y - 40
+                || cur.x > wa.position.x + wa.size.width as i32 - 40
+                || cur.y > wa.position.y + wa.size.height as i32 - 40;
+            if outside {
+                clamp_pip_to_primary(&w);
+            }
+        }
+        let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
         return;
     }
     let url = format!("index.html?view=pip&pip={m}");
-    if let Ok(win) = tauri::WebviewWindowBuilder::new(
-        &app,
-        "pip",
-        tauri::WebviewUrl::App(url.into()),
-    )
-    .title("BridgerDroid PiP")
-    .inner_size(270.0, 480.0)
-    .resizable(true)
-    .decorations(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .build()
-    {
-        if let Ok(Some(mon)) = win.current_monitor() {
-            let scale = mon.scale_factor();
-            let sz = mon.size();
-            let x = (sz.width as i32 - (290.0 * scale) as i32).max(16);
-            let y = (sz.height as i32 - (530.0 * scale) as i32).max(16);
-            let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
+    // CRITICAL (wry#583 / wry#1665): Build WebView2 secondary windows off the Windows UI thread
+    // to prevent synchronous main-thread deadlocks (frozen white PiP window).
+    std::thread::spawn(move || {
+        if let Ok(win) = tauri::WebviewWindowBuilder::new(
+            &app,
+            "pip",
+            tauri::WebviewUrl::App(url.into()),
+        )
+        .title("BridgerDroid PiP")
+        .inner_size(270.0, 480.0)
+        .resizable(true)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .background_color(tauri::webview::Color(9, 9, 11, 255))
+        .visible(false)
+        .build()
+        {
+            clamp_pip_to_primary(&win);
+            let _ = win.show();
+            let _ = win.set_focus();
         }
-    }
+    });
+}
+
+#[tauri::command]
+async fn open_pip_window(app: AppHandle, mode: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        spawn_pip_window_off_main_thread(app, mode);
+    })
+    .await
+    .map_err(|e| format!("open_pip_window join: {e}"))
 }
 
 #[tauri::command]
@@ -654,6 +689,175 @@ fn import_deck_file(state: State<'_, AppState>) -> Result<DockConfig, String> {
     Ok(cfg)
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct DeckPreviewItem {
+    page_name: String,
+    tile_label: String,
+    action_kind: String,
+    payload: String,
+    risky: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DeckImportPreview {
+    path: String,
+    raw_json: String,
+    page_count: usize,
+    tile_count: usize,
+    risky_count: usize,
+    items: Vec<DeckPreviewItem>,
+}
+
+#[tauri::command]
+fn preview_deck_file(state: State<'_, AppState>) -> Result<Option<DeckImportPreview>, String> {
+    let Some(path) = state
+        .platform
+        .open_file_dialog("BridgerDroid Deck (*.bdeck)", "bdeck")
+    else {
+        return Ok(None);
+    };
+    let raw = std::fs::read_to_string(&path).map_err(|e| format!("read .bdeck: {e}"))?;
+    let pages: Vec<modules::dock::DockPage> =
+        if let Ok(bundle) = serde_json::from_str::<modules::dock::DeckBundle>(&raw) {
+            bundle.pages
+        } else if let Ok(full) = serde_json::from_str::<modules::dock::DockConfig>(&raw) {
+            full.pages
+        } else if let Ok(single) = serde_json::from_str::<modules::dock::DockPage>(&raw) {
+            vec![single]
+        } else {
+            return Err("Invalid .bdeck file format".to_string());
+        };
+    if pages.is_empty() {
+        return Err("Deck file contains no pages".to_string());
+    }
+    let mut items = Vec::new();
+    let mut risky_count = 0usize;
+    for p in &pages {
+        for t in &p.tiles {
+            let kind_l = t.action_kind.to_lowercase();
+            let risky = matches!(kind_l.as_str(), "command" | "power" | "termux" | "shell");
+            if risky {
+                risky_count += 1;
+            }
+            items.push(DeckPreviewItem {
+                page_name: p.name.clone(),
+                tile_label: t.label.clone(),
+                action_kind: t.action_kind.clone(),
+                payload: t.payload.clone(),
+                risky,
+            });
+        }
+    }
+    Ok(Some(DeckImportPreview {
+        path,
+        raw_json: raw,
+        page_count: pages.len(),
+        tile_count: items.len(),
+        risky_count,
+        items,
+    }))
+}
+
+#[tauri::command]
+fn import_deck_json_confirmed(
+    state: State<'_, AppState>,
+    raw_json: String,
+) -> Result<modules::dock::DockConfig, String> {
+    let cfg = state.dock.import_deck_json(&raw_json)?;
+    state.diag.info("Dock", "Imported user-approved .bdeck bundle");
+    Ok(cfg)
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+struct PortableProfileBundle {
+    format: String,
+    schema_version: u32,
+    exported_at: String,
+    app_version: String,
+    settings: AppSettings,
+    dock: modules::dock::DockConfig,
+    notification_prefs: NotificationPrefs,
+    scratchpad: ScratchpadState,
+}
+
+#[tauri::command]
+fn export_profile_file(state: State<'_, AppState>) -> Result<String, String> {
+    let Some(path) = state.platform.save_file_dialog(
+        "bridgerdroid-profile.bprofile",
+        "BridgerDroid Profile (*.bprofile)",
+        "bprofile",
+    ) else {
+        return Ok(String::new());
+    };
+    let settings = state.settings.lock().expect("settings lock").clone();
+    let dock = state.dock.snapshot().dock;
+    let notification_prefs = state.notifications.snapshot().prefs;
+    let scratchpad = load_scratchpad_disk();
+    let bundle = PortableProfileBundle {
+        format: "bridgerdroid.profile".to_string(),
+        schema_version: core::config::CURRENT_SCHEMA_VERSION,
+        exported_at: chrono::Utc::now().to_rfc3339(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        settings,
+        dock,
+        notification_prefs,
+        scratchpad,
+    };
+    let json = serde_json::to_string_pretty(&bundle)
+        .map_err(|e| format!("serialize .bprofile: {e}"))?;
+    core::config::atomic_write_string(std::path::Path::new(&path), &json)?;
+    state.diag.info(
+        "Profile",
+        format!("Exported portable .bprofile (keys/tokens excluded) -> {path}"),
+    );
+    Ok(path)
+}
+
+#[tauri::command]
+fn import_profile_file(state: State<'_, AppState>) -> Result<String, String> {
+    let Some(path) = state
+        .platform
+        .open_file_dialog("BridgerDroid Profile (*.bprofile)", "bprofile")
+    else {
+        return Ok(String::new());
+    };
+    let raw = std::fs::read_to_string(&path).map_err(|e| format!("read .bprofile: {e}"))?;
+    let bundle: PortableProfileBundle =
+        serde_json::from_str(&raw).map_err(|e| format!("Invalid .bprofile file: {e}"))?;
+    if bundle.format != "bridgerdroid.profile" {
+        return Err("File is not a valid BridgerDroid .bprofile archive".to_string());
+    }
+    let migrated = core::config::migrate_settings(bundle.settings);
+    save_settings_to(&settings_path(), &migrated)?;
+    *state.settings.lock().expect("settings lock") = migrated;
+    state.dock.save_dock_config(bundle.dock)?;
+    state.notifications.update_prefs(bundle.notification_prefs);
+    save_scratchpad_disk(&bundle.scratchpad);
+    state
+        .diag
+        .info("Profile", format!("Imported portable .bprofile <- {path}"));
+    Ok(path)
+}
+
+#[tauri::command]
+fn set_meeting_mode(state: State<'_, AppState>, enabled: bool) -> Result<bool, String> {
+    let mut prefs = state.notifications.snapshot().prefs;
+    prefs.ultra_privacy_mode = enabled;
+    prefs.dnd_enabled = enabled;
+    prefs.privacy_hide_logo = enabled;
+    prefs.privacy_hide_body_in_toasts = enabled;
+    state.notifications.update_prefs(prefs);
+    state.diag.info(
+        "MeetingMode",
+        if enabled {
+            "Meeting Mode ON (Ultra-Private Toasts + DND Sync)"
+        } else {
+            "Meeting Mode OFF"
+        },
+    );
+    Ok(enabled)
+}
+
 #[tauri::command]
 fn trigger_termux_command(
     state: State<'_, AppState>,
@@ -677,7 +881,7 @@ fn save_gallery_original(
     ask_path: Option<bool>,
 ) -> Result<String, String> {
     let Some(src) = state.gallery.staged_path(&media_id) else {
-        state.gallery.request_action(media_id, "fetch_full")?;
+        let _ = state.gallery.request_fetch_full_dedup(media_id)?;
         return Err("Fetching 100% uncompressed original from phone — try saving again in a moment.".to_string());
     };
     let src_pb = std::path::PathBuf::from(&src);
@@ -744,19 +948,47 @@ fn gallery_prefetch_full(state: State<'_, AppState>, media_id: String) -> bool {
     if state.gallery.staged_path(&media_id).is_some() {
         return true;
     }
-    let _ = state.gallery.request_action(media_id, "fetch_full");
+    let _ = state.gallery.request_fetch_full_dedup(media_id);
     false
 }
 
 #[tauri::command]
-fn gallery_start_native_drag(state: State<'_, AppState>, media_id: String) -> Result<String, String> {
+async fn gallery_start_native_drag(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    media_id: String,
+) -> Result<String, String> {
     if let Some(path) = state.gallery.staged_path(&media_id) {
-        state.platform.start_native_file_drag(&path)?;
-        state.diag.info("Gallery", format!("Started native full-res drag -> {path}"));
+        let platform = Arc::clone(&state.platform);
+        let diag = Arc::clone(&state.diag);
+        let path_for_drag = path.clone();
+        #[cfg(windows)]
+        let hwnd_raw: isize = app
+            .get_webview_window("main")
+            .and_then(|w| w.hwnd().ok())
+            .map(|h| h.0 as isize)
+            .unwrap_or(0);
+        #[cfg(not(windows))]
+        let hwnd_raw: isize = 0;
+
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+        app.run_on_main_thread(move || {
+            let res = platform.start_native_file_drag_with_hwnd(hwnd_raw, &path_for_drag);
+            let _ = tx.send(res);
+        })
+        .map_err(|e| format!("Failed to dispatch native drag to UI thread: {e}"))?;
+
+        rx.await
+            .map_err(|_| "Native drag task dropped unexpectedly".to_string())??;
+        diag.info("Gallery", format!("Started native full-res drag -> {path}"));
         return Ok(path);
     }
-    state.gallery.request_action(media_id, "fetch_full")?;
-    Err("Fetching 100% uncompressed original — drag again in a moment.".to_string())
+    let started = state.gallery.request_fetch_full_dedup(media_id)?;
+    if started {
+        Err("Fetching 100% uncompressed original — drag again in a moment.".to_string())
+    } else {
+        Err("Already fetching 100% uncompressed original — please wait a moment.".to_string())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize, Default)]
@@ -882,7 +1114,7 @@ fn launch_phone_app_window(
         "pip_fallback"
     };
     let _ = state.dock.control_mirror(true, 540, 30, 2_000_000, false, true);
-    open_pip_window(app, Some("mirror".to_string()));
+    spawn_pip_window_off_main_thread(app, Some("mirror".to_string()));
     Ok(format!("Launched {pkg} ({mode}) — accept screen capture on phone if prompted."))
 }
 
@@ -982,16 +1214,7 @@ fn fetch_json_via_curl(url: &str) -> Result<String, String> {
 }
 
 fn redact_diag_text(raw: &str) -> String {
-    let ip_re = regex::Regex::new(r"\b\d{1,3}(?:\.\d{1,3}){3}\b").ok();
-    let mac_re = regex::Regex::new(r"(?i)(?:[0-9a-f]{2}:){5}[0-9a-f]{2}").ok();
-    let mut s = raw.to_string();
-    if let Some(re) = ip_re {
-        s = re.replace_all(&s, "[redacted-ip]").to_string();
-    }
-    if let Some(re) = mac_re {
-        s = re.replace_all(&s, "[redacted-mac]").to_string();
-    }
-    s
+    core::diagnostics::redact_pii(raw)
 }
 
 #[tauri::command]
@@ -1405,7 +1628,7 @@ fn gallery_copy_or_drag(state: State<'_, AppState>, media_id: String) -> Result<
         let _ = state.platform.drag_file_out(&path);
         return Ok(path);
     }
-    state.gallery.request_action(media_id, "fetch_full")?;
+    state.gallery.request_fetch_full_dedup(media_id)?;
     Err("Fetching full resolution photo from phone — try again in a moment.".to_string())
 }
 
@@ -1417,6 +1640,20 @@ fn get_transfers(state: State<'_, AppState>) -> Vec<TransferItemDto> {
 #[tauri::command]
 fn send_file_to_phone(state: State<'_, AppState>, local_path: String) -> Result<String, String> {
     state.transfer.send_file_to_phone(&local_path)
+}
+
+#[tauri::command]
+fn pick_and_send_file_to_phone(state: State<'_, AppState>) -> Result<String, String> {
+    let Some(path) = state.platform.open_file_dialog("All Files (*.*)", "*") else {
+        return Ok(String::new());
+    };
+    state.transfer.send_file_to_phone(&path)?;
+    Ok(path)
+}
+
+#[tauri::command]
+fn show_file_in_folder(path: String) -> Result<(), String> {
+    modules::transfer::reveal_in_file_manager(&path)
 }
 
 #[tauri::command]
@@ -1860,39 +2097,55 @@ fn hide_flyout_window(app: &AppHandle) {
 
 fn toggle_flyout_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("flyout") {
-        let _ = win.destroy();
+        if win.is_visible().unwrap_or(false) {
+            hide_flyout_window(app);
+        } else {
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
         return;
     }
-    let builder = tauri::WebviewWindowBuilder::new(
-        app,
-        "flyout",
-        tauri::WebviewUrl::App("index.html?view=flyout".into()),
-    )
-    .title("BridgerDroid Flyout")
-    .inner_size(380.0, 520.0)
-    .resizable(false)
-    .decorations(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .visible(false);
+    let app_handle = app.clone();
+    // CRITICAL (wry#583 / wry#1665): Never call WebviewWindowBuilder::build() synchronously
+    // inside a tray click handler on Windows — spawn off the UI thread to prevent WebView2 deadlock.
+    std::thread::spawn(move || {
+        let builder = tauri::WebviewWindowBuilder::new(
+            &app_handle,
+            "flyout",
+            tauri::WebviewUrl::App("index.html?view=flyout".into()),
+        )
+        .title("BridgerDroid Flyout")
+        .inner_size(380.0, 520.0)
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .background_color(tauri::webview::Color(9, 9, 11, 255))
+        .visible(false);
 
-    let win = match builder.build() {
-        Ok(w) => w,
-        Err(_) => return show_or_recreate_main_window(app),
-    };
+        let win = match builder.build() {
+            Ok(w) => w,
+            Err(_) => {
+                let h = app_handle.clone();
+                let _ = app_handle.run_on_main_thread(move || show_or_recreate_main_window(&h));
+                return;
+            }
+        };
 
-    // Position cleanly above the Windows taskbar bottom-right corner
-    if let Ok(Some(mon)) = win.current_monitor() {
-        let scale = mon.scale_factor();
-        let sz = mon.size();
-        let w_px = (380.0 * scale) as i32;
-        let h_px = (520.0 * scale) as i32;
-        let x = (sz.width as i32 - w_px - (14.0 * scale) as i32).max(12);
-        let y = (sz.height as i32 - h_px - (62.0 * scale) as i32).max(12);
-        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
-    }
-    let _ = win.show();
-    let _ = win.set_focus();
+        // Position cleanly above the active monitor's taskbar work area
+        if let Ok(Some(mon)) = win.primary_monitor().or_else(|_| win.current_monitor()) {
+            let scale = mon.scale_factor();
+            let wa = mon.work_area();
+            let w_px = (380.0 * scale) as i32;
+            let h_px = (520.0 * scale) as i32;
+            let margin = (14.0 * scale) as i32;
+            let x = wa.position.x + (wa.size.width as i32 - w_px - margin).max(margin);
+            let y = wa.position.y + (wa.size.height as i32 - h_px - margin).max(margin);
+            let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
+        }
+        let _ = win.show();
+        let _ = win.set_focus();
+    });
 }
 
 fn start_chrome_ext_bridge(
@@ -1917,10 +2170,42 @@ fn start_chrome_ext_bridge(
             title: String,
         }
 
+        fn is_allowed_ext_origin(origin: &str) -> bool {
+            let low = origin.trim().to_ascii_lowercase();
+            if low.starts_with("chrome-extension://")
+                || low.starts_with("edge-extension://")
+                || low.starts_with("moz-extension://")
+            {
+                return true;
+            }
+            for base in ["http://127.0.0.1", "http://localhost"] {
+                if low == base
+                    || low.starts_with(&format!("{base}:"))
+                    || low.starts_with(&format!("{base}/"))
+                {
+                    return true;
+                }
+            }
+            false
+        }
+
         async fn handle_send(
             AxState(ctx): AxState<BridgeCtx>,
+            headers: axum::http::HeaderMap,
             Json(req): Json<ExtReq>,
         ) -> StatusCode {
+            if let Some(origin_val) = headers.get(axum::http::header::ORIGIN) {
+                let Ok(origin_str) = origin_val.to_str() else {
+                    return StatusCode::FORBIDDEN;
+                };
+                if !is_allowed_ext_origin(origin_str) {
+                    ctx.diag.warn(
+                        "ChromeExt",
+                        format!("Rejected cross-site POST /send from Origin: {origin_str}"),
+                    );
+                    return StatusCode::FORBIDDEN;
+                }
+            }
             let p = req.payload.trim().to_string();
             if p.is_empty() {
                 return StatusCode::BAD_REQUEST;
@@ -1945,7 +2230,10 @@ fn start_chrome_ext_bridge(
         }
 
         let ctx = BridgeCtx { session, clipboard, diag };
-        let app = Router::new().route("/send", post(handle_send)).with_state(ctx);
+        let app = Router::new()
+            .route("/health", axum::routing::get(|| async { StatusCode::OK }))
+            .route("/send", post(handle_send))
+            .with_state(ctx);
         if let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:53320").await {
             let _ = axum::serve(listener, app).await;
         }
@@ -1992,6 +2280,7 @@ pub fn run() {
         platform.platform_name(),
         settings.listen_port,
     ));
+    let active_port = session.bind_listener_sync().unwrap_or(settings.listen_port);
     if let Some(mac) = platform.primary_mac_address() {
         diag.info("Core", format!("Primary MAC address for Wake-on-LAN: {mac}"));
         session.set_host_mac(mac);
@@ -2006,6 +2295,7 @@ pub fn run() {
     let transfer = TransferModule::new(
         Arc::clone(&session),
         Arc::clone(&gallery),
+        Arc::clone(&platform),
         Arc::clone(&diag),
     );
     let sharedrop = ShareDropModule::new(
@@ -2119,7 +2409,7 @@ pub fn run() {
             let pwr_adb = Arc::clone(&adb);
             let pwr_dock = Arc::clone(&dock);
             let pwr_diag = Arc::clone(&diag);
-            let pwr_port = settings.listen_port;
+            let pwr_port = active_port;
             app.state::<AppState>()
                 .platform
                 .start_power_resume_listener(Box::new(move || {
@@ -2146,10 +2436,12 @@ pub fn run() {
                     match st.platform.capture_screenshot_png() {
                         Ok(path) => {
                             if let Ok(tid) = st.transfer.send_file_to_phone(&path) {
-                                st.platform.show_native_toast(
-                                    "PC Screenshot Sent",
-                                    "Delivered to your phone via BridgerDroid",
-                                );
+                                if st.notifications.can_show_system_toast() {
+                                    st.platform.show_native_toast(
+                                        "PC Screenshot Sent",
+                                        "Delivered to your phone via BridgerDroid",
+                                    );
+                                }
                                 st.diag.info("ReverseShot", format!("Sent Ctrl+Alt+S screenshot ({tid})"));
                             }
                         }
@@ -2227,7 +2519,7 @@ pub fn run() {
             }
             let _ = tray_builder.build(app)?;
 
-            let listen_port = settings.listen_port;
+            let listen_port = active_port;
             let auto_usb = settings.auto_usb_tunnel;
             let auto_lan = settings.auto_lan_discovery;
             let plat_name = app.state::<AppState>().platform.platform_name();
@@ -2303,9 +2595,16 @@ pub fn run() {
                 let mut edge_dwell_ticks = 0u32;
                 let mut last_watched_dir = String::new();
                 let mut watched_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-                let mut watched_pending: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+                let mut watched_pending: std::collections::HashMap<String, (u64, Option<std::time::SystemTime>, u32)> =
+                    std::collections::HashMap::new();
                 let mut last_game_mode = false;
                 let mut trim_ticks = 0u32;
+                let mut last_conn_toast_at: Option<std::time::Instant> = None;
+                let maybe_system_toast = |notifs: &NotificationsModule, plat: &dyn PlatformBackend, title: &str, body: &str| {
+                    if notifs.can_show_system_toast() {
+                        plat.show_native_toast(title, body);
+                    }
+                };
                 loop {
                     tokio::select! {
                         Ok(ev) = ev_rx.recv() => {
@@ -2315,6 +2614,10 @@ pub fn run() {
                                 .lock()
                                 .map(|s| (s.connection_alerts_enabled, s.auto_lock_enabled, s.auto_lock_delay_sec))
                                 .unwrap_or((true, false, 30));
+                            let now_inst = std::time::Instant::now();
+                            let debounced = last_conn_toast_at
+                                .map(|t| now_inst.duration_since(t) < std::time::Duration::from_secs(6))
+                                .unwrap_or(false);
                             if ev.connected {
                                 *link_deadline.lock().expect("autolock lock") = None;
                                 // Auto-hydrate Gallery page 1, SMS threads, and Audio Mixer on every reconnect
@@ -2323,16 +2626,22 @@ pub fn run() {
                                 let _ = app_link_handle.state::<AppState>().notifications.request_sms_sync(40);
                                 app_link_handle.state::<AppState>().dock.push_audio_mixer();
                                 let _ = app_link_handle.emit("bridgerdroid-link", &ev);
-                                if alerts_on && !ev.is_transport_switch {
-                                    link_platform.show_native_toast(
+                                if alerts_on && !ev.is_transport_switch && !debounced {
+                                    last_conn_toast_at = Some(now_inst);
+                                    maybe_system_toast(
+                                        &link_notifications,
+                                        link_platform.as_ref(),
                                         &format!("Connected · {}", ev.peer_name),
                                         &ev.transport,
                                     );
                                 }
                             } else {
                                 let _ = app_link_handle.emit("bridgerdroid-link", &ev);
-                                if alerts_on {
-                                    link_platform.show_native_toast(
+                                if alerts_on && !debounced {
+                                    last_conn_toast_at = Some(now_inst);
+                                    maybe_system_toast(
+                                        &link_notifications,
+                                        link_platform.as_ref(),
                                         &format!("Disconnected · {}", ev.peer_name),
                                         &ev.reason,
                                     );
@@ -2341,7 +2650,9 @@ pub fn run() {
                                     let secs = lock_delay.max(10);
                                     *link_deadline.lock().expect("autolock lock") =
                                         Some(std::time::Instant::now() + std::time::Duration::from_secs(secs as u64));
-                                    link_platform.show_native_toast(
+                                    maybe_system_toast(
+                                        &link_notifications,
+                                        link_platform.as_ref(),
                                         "Walk-Away Auto-Lock",
                                         &format!("Locking PC in {secs}s unless phone reconnects"),
                                     );
@@ -2386,7 +2697,15 @@ pub fn run() {
                             trim_ticks += 1;
                             link_notifications.set_battery_guardian(bat_lim, bat_temp);
 
-                            let game_now = if game_auto && trim_ticks % 5 == 1 {
+                            let probe_fullscreen = game_auto || link_notifications.wants_fullscreen_probe();
+                            let game_now = if !probe_fullscreen {
+                                if last_game_mode {
+                                    last_game_mode = false;
+                                    link_game_active.store(false, std::sync::atomic::Ordering::Relaxed);
+                                    link_notifications.set_game_mode(false);
+                                }
+                                false
+                            } else if trim_ticks % 5 == 1 {
                                 let g = link_platform.is_fullscreen_game_active();
                                 if g != last_game_mode {
                                     last_game_mode = g;
@@ -2439,17 +2758,25 @@ pub fn run() {
                                                 continue;
                                             }
                                             let sz = meta.len();
-                                            match watched_pending.get(&name).copied() {
-                                                Some(prev) if prev == sz && sz > 0 => {
-                                                    watched_pending.remove(&name);
-                                                    watched_seen.insert(name.clone());
-                                                    let _ = link_notifications.send_reverse_alert(
-                                                        "Folder Watcher Complete".to_string(),
-                                                        format!("{name} finished ({:.1} MB)", sz as f64 / 1_048_576.0),
-                                                    );
+                                            let mtime = meta.modified().ok();
+                                            match watched_pending.get(&name).cloned() {
+                                                Some((prev_sz, prev_mtime, stable_ticks))
+                                                    if prev_sz == sz && prev_mtime == mtime && sz > 0 =>
+                                                {
+                                                    let next_ticks = stable_ticks + 1;
+                                                    if next_ticks >= 2 {
+                                                        watched_pending.remove(&name);
+                                                        watched_seen.insert(name.clone());
+                                                        let _ = link_notifications.send_reverse_alert(
+                                                            "Folder Watcher Complete".to_string(),
+                                                            format!("{name} finished ({:.1} MB)", sz as f64 / 1_048_576.0),
+                                                        );
+                                                    } else {
+                                                        watched_pending.insert(name, (sz, mtime, next_ticks));
+                                                    }
                                                 }
                                                 _ => {
-                                                    watched_pending.insert(name, sz);
+                                                    watched_pending.insert(name, (sz, mtime, 0));
                                                 }
                                             }
                                         }
@@ -2481,17 +2808,19 @@ pub fn run() {
                             // Edge-Slide Multi Control check (paused during Game Mode!)
                             if edge_on && !game_now && link_session.snapshot().connected {
                                 let (cx, cy) = link_platform.cursor_pos();
-                                let sw = link_platform.virtual_screen_width();
+                                let (vx, vy, vw, vh) = link_platform.virtual_screen_bounds();
                                 let at_edge = match edge_side.as_str() {
-                                    "left" => cx <= 1,
-                                    "bottom" => cy >= 1070,
-                                    _ => cx >= sw - 2,
+                                    "left" => cx <= vx + 1,
+                                    "bottom" => cy >= vy + vh - 2,
+                                    _ => cx >= vx + vw - 2,
                                 };
                                 if at_edge {
                                     edge_dwell_ticks += 1;
                                     if edge_dwell_ticks == 2 && !link_mc_active.load(std::sync::atomic::Ordering::Relaxed) {
                                         link_mc_active.store(true, std::sync::atomic::Ordering::Relaxed);
-                                        link_platform.show_native_toast(
+                                        maybe_system_toast(
+                                            &link_notifications,
+                                            link_platform.as_ref(),
                                             "Edge-Slide Multi Control Active",
                                             "Ctrl+Alt+P to return control to PC",
                                         );
@@ -2549,8 +2878,15 @@ pub fn run() {
                     st.platform.trim_working_set();
                 }
             }
-            if let WindowEvent::Focused(false) = event {
-                if window.label() == "flyout" {
+            if let WindowEvent::Focused(focused) = event {
+                if window.label() == "main" {
+                    window
+                        .app_handle()
+                        .state::<AppState>()
+                        .notifications
+                        .set_app_focused(*focused);
+                }
+                if !focused && window.label() == "flyout" {
                     hide_flyout_window(window.app_handle());
                 }
             }
@@ -2600,6 +2936,11 @@ pub fn run() {
             register_vcam_dll,
             export_deck_file,
             import_deck_file,
+            preview_deck_file,
+            import_deck_json_confirmed,
+            export_profile_file,
+            import_profile_file,
+            set_meeting_mode,
             trigger_termux_command,
             save_gallery_original,
             gallery_prefetch_full,
@@ -2631,6 +2972,8 @@ pub fn run() {
             gallery_copy_or_drag,
             get_transfers,
             send_file_to_phone,
+            pick_and_send_file_to_phone,
+            show_file_in_folder,
             toggle_transfer_pause,
             set_download_dir,
             get_storage_browse,

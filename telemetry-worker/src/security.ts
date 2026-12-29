@@ -2,11 +2,14 @@ export interface Env {
   DB: D1Database;
   SITE_NAME?: string;
   GITHUB_REPO?: string;
+  GITHUB_TOKEN?: string;
   ADMIN_SECRET?: string;
   METRICS_WEBHOOK_SECRET?: string;
   WA_PHONE?: string;
   CALLMEBOT_KEY?: string;
   NTFY_TOPIC?: string;
+  NTFY_URL?: string;
+  NTFY_TOKEN?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
   DISCORD_WEBHOOK_URL?: string;
@@ -115,18 +118,24 @@ export async function hmacSignHex(secret: string, payload: string): Promise<stri
   return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+export function normalizeSecret(s?: string): string {
+  return (s ?? "").trim();
+}
+
 export async function createAdminCookie(secret: string, ttlSec = 43200): Promise<string> {
+  const keySecret = normalizeSecret(secret);
   const exp = Math.floor(Date.now() / 1000) + ttlSec;
   const nonceBytes = new Uint8Array(12);
   crypto.getRandomValues(nonceBytes);
   const nonce = [...nonceBytes].map((b) => b.toString(16).padStart(2, "0")).join("");
   const payload = `${exp}.${nonce}`;
-  const sig = await hmacSignHex(secret, payload);
+  const sig = await hmacSignHex(keySecret, payload);
   return `bd_admin=${payload}.${sig}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${ttlSec}`;
 }
 
 export async function verifyAdminCookie(cookieHeader: string | null, secret: string | undefined): Promise<boolean> {
-  if (!cookieHeader || !secret || secret.length < 16) return false;
+  const keySecret = normalizeSecret(secret);
+  if (!cookieHeader || keySecret.length < 8) return false;
   const m = cookieHeader.match(/(?:^|;\s*)bd_admin=([0-9]+\.[a-f0-9]+\.[a-f0-9]+)/);
   if (!m) return false;
   const parts = m[1].split(".");
@@ -134,7 +143,7 @@ export async function verifyAdminCookie(cookieHeader: string | null, secret: str
   const [expStr, nonce, sig] = parts;
   const exp = Number(expStr);
   if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
-  const expected = await hmacSignHex(secret, `${expStr}.${nonce}`);
+  const expected = await hmacSignHex(keySecret, `${expStr}.${nonce}`);
   return timingSafeEqual(sig, expected);
 }
 

@@ -1,3 +1,6 @@
+# Local AI architect/builder handoff files
+.ai/
+
 # Secrets, Signing Keys & Local Config (NEVER COMMIT)
 *.jks
 *.keystore

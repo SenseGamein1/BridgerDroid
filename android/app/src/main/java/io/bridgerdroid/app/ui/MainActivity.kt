@@ -555,7 +555,7 @@ private fun onBannerHint(tab: NavTab, openScanner: () -> Unit) {
 @Composable
 private fun StatusChip(connected: Boolean, label: String, onClick: () -> Unit) {
     // Sleek dark-emerald USB pill matching Desktop Material 3 studio (zero harsh bright mint!)
-    val isUsb = connected && label.contains("USB", ignoreCase = true)
+    val isUsb = connected && label.contains("USB", ignoreCase = true) && !label.contains("Wi-Fi", ignoreCase = true)
     val dotColor = when {
         isUsb -> Color(0xFF34D399)
         connected -> MaterialTheme.colorScheme.primary
@@ -638,6 +638,24 @@ private fun ConnectScreen(
     var dialogPin by remember { mutableStateOf("") }
     var showPairOthers by remember { mutableStateOf(false) }
     val appPrefs = remember(context) { context.getSharedPreferences("bridgerdroid_prefs", android.content.Context.MODE_PRIVATE) }
+    val transfers by (service?.transferModule?.transfers?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            var ok = 0
+            for (u in uris) {
+                if (service?.sendSharedUri(u) == true) ok++
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                onBanner(
+                    if (ok > 0) "Sending $ok file(s) to PC → Downloads\\BridgerDroid"
+                    else "Could not send selected file(s) — check connection"
+                )
+            }
+        }
+    }
     val showMilestoneNudge = remember {
         val now = System.currentTimeMillis()
         val first = appPrefs.getLong("first_launch_ms", 0L)
@@ -733,11 +751,8 @@ private fun ConnectScreen(
                         ) {
                             Button(
                                 modifier = Modifier.weight(1f),
-                                onClick = {
-                                    service?.dockModule?.sendPower(scope, io.bridgerdroid.app.proto.PowerAction.POWER_LOCK)
-                                    onBanner("Locked PC")
-                                }
-                            ) { Text("Lock PC", maxLines = 1) }
+                                onClick = { filePickerLauncher.launch(arrayOf("*/*")) }
+                            ) { Text("Send Files", maxLines = 1) }
                             OutlinedButton(
                                 modifier = Modifier.weight(1f),
                                 onClick = {
@@ -745,6 +760,13 @@ private fun ConnectScreen(
                                     onBanner("Synced clipboard to PC")
                                 }
                             ) { Text("Push Clip", maxLines = 1) }
+                            OutlinedButton(
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    service?.dockModule?.sendPower(scope, io.bridgerdroid.app.proto.PowerAction.POWER_LOCK)
+                                    onBanner("Locked PC")
+                                }
+                            ) { Text("Lock PC", maxLines = 1) }
                         }
                     } else {
                         Text(
@@ -756,6 +778,52 @@ private fun ConnectScreen(
                             Icon(Icons.Default.QrCodeScanner, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Scan Desktop QR Code", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (transfers.isNotEmpty()) {
+            item(key = "live_transfers") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Recent File Transfers", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        transfers.take(3).forEach { tr ->
+                            val pct = if (tr.totalBytes > 0L) (tr.transferredBytes.toFloat() / tr.totalBytes.toFloat()).coerceIn(0f, 1f) else if (tr.state == "completed") 1f else 0f
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        tr.filename,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        if (tr.state == "sending" || tr.state == "receiving") "${(pct * 100).toInt()}%" else tr.state.replaceFirstChar { it.uppercase() },
+                                        style = MaterialTheme.typography.labelMedium.merge(TextStyle(fontFeatureSettings = "tnum")),
+                                        color = if (tr.state == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (tr.state == "sending" || tr.state == "receiving") {
+                                    androidx.compose.material3.LinearProgressIndicator(
+                                        progress = { pct },
+                                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp))
+                                    )
+                                }
+                                if (tr.detail.isNotBlank()) {
+                                    Text(tr.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                 }

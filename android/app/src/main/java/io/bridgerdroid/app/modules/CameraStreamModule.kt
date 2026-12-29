@@ -35,7 +35,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
@@ -77,7 +77,7 @@ class CameraStreamModule(
     fun startListener(scope: CoroutineScope) {
         if (inboundJob != null) return
         inboundJob = scope.launch(Dispatchers.IO) {
-            session.inbound.collectLatest { env ->
+            session.inbound.collect { env ->
                 if (env.hasCameraControl()) {
                     val c = env.cameraControl
                     if (c.start) {

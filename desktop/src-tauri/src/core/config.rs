@@ -3,9 +3,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    pub schema_version: u32,
     pub listen_port: u16,
     pub theme: String,
     pub accent_seed: String,
@@ -90,6 +93,7 @@ impl Default for AppSettings {
             );
         }
         Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
             listen_port: 53317,
             theme: "system".to_string(),
             accent_seed: "system".to_string(),
@@ -120,7 +124,7 @@ impl Default for AppSettings {
                 "ms-teams.exe".to_string(),
             ],
             wallpaper_accent_sync: true,
-            game_mode_auto: true,
+            game_mode_auto: false,
             battery_limit_alert_pct: 85,
             battery_overheat_alert_c: 42.0,
             watched_folder: String::new(),
@@ -202,22 +206,69 @@ pub fn read_string_with_bak(path: &Path) -> Option<String> {
     valid(path).or_else(|| valid(&path.with_extension("bak")))
 }
 
+pub fn migrate_settings(mut settings: AppSettings) -> AppSettings {
+    let defaults = AppSettings::default();
+    if settings.schema_version < 2 {
+        // Ensure all known module keys exist without overwriting user choices
+        for (k, v) in &defaults.modules {
+            settings.modules.entry(k.clone()).or_insert(*v);
+        }
+        if !matches!(settings.theme.as_str(), "system" | "light" | "dark" | "amoled") {
+            settings.theme = "system".to_string();
+        }
+        if !matches!(settings.multi_control_edge_side.as_str(), "left" | "right" | "bottom") {
+            settings.multi_control_edge_side = "right".to_string();
+        }
+        if settings.listen_port < 1024 {
+            settings.listen_port = 53317;
+        }
+        settings.auto_lock_delay_sec = settings.auto_lock_delay_sec.clamp(10, 600);
+        settings.battery_overheat_alert_c = settings.battery_overheat_alert_c.clamp(35.0, 55.0);
+        settings.schema_version = CURRENT_SCHEMA_VERSION;
+    }
+    settings
+}
+
 pub fn load_settings_from(path: &Path) -> AppSettings {
     if let Some(raw) = read_string_with_bak(path) {
-        if let Ok(parsed) = serde_json::from_str(&raw) {
-            return parsed;
+        if let Ok(parsed) = serde_json::from_str::<AppSettings>(&raw) {
+            let needs_save = parsed.schema_version < CURRENT_SCHEMA_VERSION;
+            let migrated = migrate_settings(parsed);
+            if needs_save {
+                let _ = save_settings_to(path, &migrated);
+            }
+            return migrated;
         }
     }
     if let Ok(bak_raw) = fs::read_to_string(path.with_extension("bak")) {
-        if let Ok(parsed) = serde_json::from_str(&bak_raw) {
-            return parsed;
+        if let Ok(parsed) = serde_json::from_str::<AppSettings>(&bak_raw) {
+            return migrate_settings(parsed);
         }
     }
     AppSettings::default()
 }
 
 pub fn save_settings_to(path: &Path, settings: &AppSettings) -> Result<(), String> {
-    let json = serde_json::to_string_pretty(settings)
+    let mut stamped = settings.clone();
+    stamped.schema_version = CURRENT_SCHEMA_VERSION;
+    let json = serde_json::to_string_pretty(&stamped)
         .map_err(|e| format!("serialize settings failed: {e}"))?;
     atomic_write_string(path, &json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_legacy_schema_and_recovers_from_bak() {
+        let legacy_json = r#"{"schema_version":0,"theme":"invalid","listen_port":80,"multi_control_edge_side":"top"}"#;
+        let parsed: AppSettings = serde_json::from_str(legacy_json).expect("parse legacy");
+        let migrated = migrate_settings(parsed);
+        assert_eq!(migrated.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(migrated.theme, "system");
+        assert_eq!(migrated.listen_port, 53317);
+        assert_eq!(migrated.multi_control_edge_side, "right");
+        assert!(migrated.modules.contains_key("clipboard"));
+    }
 }

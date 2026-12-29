@@ -131,7 +131,7 @@ export function SidebarDevicePill({
 }: {
   deviceName: string;
   batteryPct: number | null;
-  transport: "USB" | "LAN" | "OFFLINE";
+  transport: "USB" | "ADB Wi-Fi" | "LAN" | "OFFLINE";
   rttMs: number | null;
   onClick: () => void;
 }) {

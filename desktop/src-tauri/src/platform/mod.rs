@@ -106,6 +106,9 @@ pub trait PlatformBackend: Send + Sync {
     fn start_native_file_drag(&self, local_path: &str) -> Result<(), String> {
         self.drag_file_out(local_path)
     }
+    fn start_native_file_drag_with_hwnd(&self, _hwnd_raw: isize, local_path: &str) -> Result<(), String> {
+        self.start_native_file_drag(local_path)
+    }
 
     // Phase 4: Notifications, SMTC Media, Telemetry, Power
     fn show_native_toast(&self, title: &str, body: &str);
@@ -133,6 +136,9 @@ pub trait PlatformBackend: Send + Sync {
     }
     fn virtual_screen_width(&self) -> i32 {
         1920
+    }
+    fn virtual_screen_bounds(&self) -> (i32, i32, i32, i32) {
+        (0, 0, self.virtual_screen_width(), 1080)
     }
     fn start_pc_audio_loopback(
         &self,

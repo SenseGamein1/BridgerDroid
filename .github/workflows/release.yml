@@ -49,8 +49,13 @@ jobs:
       - working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease
+          ./gradlew assembleFullRelease assembleStandardRelease
+          mkdir -p dist-apks
+          STD_APK=$(ls app/build/outputs/apk/standard/release/*.apk | head -n 1)
+          FULL_APK=$(ls app/build/outputs/apk/full/release/*.apk | head -n 1)
+          cp "$STD_APK" "dist-apks/BridgerDroid-${GITHUB_REF_NAME}-standard.apk"
+          cp "$FULL_APK" "dist-apks/BridgerDroid-${GITHUB_REF_NAME}-full.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: android/app/build/outputs/apk/release/*.apk
+          path: android/dist-apks/*.apk

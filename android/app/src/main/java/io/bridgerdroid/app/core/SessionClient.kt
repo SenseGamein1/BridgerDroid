@@ -54,7 +54,7 @@ class SessionClient(private val identity: IdentityManager) {
     private val _state = MutableStateFlow(SessionState())
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
-    private val _inbound = MutableSharedFlow<Envelope>(extraBufferCapacity = 64)
+    private val _inbound = MutableSharedFlow<Envelope>(extraBufferCapacity = 512)
     val inbound: SharedFlow<Envelope> = _inbound.asSharedFlow()
 
     private val txSeq = AtomicLong(1L)
@@ -80,7 +80,8 @@ class SessionClient(private val identity: IdentityManager) {
 
     private fun classifyChannel(env: Envelope): Int = when {
         env.hasMirrorVideo() || env.hasCameraVideo() || env.hasAudioPacket() -> WireFrame.CHANNEL_REALTIME
-        env.hasTransferChunk() || env.hasGalleryThumbRes() -> WireFrame.CHANNEL_BULK
+        // CRITICAL: TransferComplete MUST stay on CHANNEL_BULK so it NEVER overtakes TransferChunk frames!
+        env.hasTransferChunk() || env.hasTransferComplete() || env.hasGalleryThumbRes() -> WireFrame.CHANNEL_BULK
         else -> WireFrame.CHANNEL_CONTROL
     }
 
@@ -444,7 +445,12 @@ class SessionClient(private val identity: IdentityManager) {
                         }
                     }
                     else -> {
-                        _inbound.tryEmit(env)
+                        // Never silently drop file transfer frames under heavy throughput; apply TCP backpressure
+                        if (env.hasTransferOffer() || env.hasTransferAccept() || env.hasTransferChunk() || env.hasTransferComplete()) {
+                            kotlinx.coroutines.runBlocking { _inbound.emit(env) }
+                        } else {
+                            _inbound.tryEmit(env)
+                        }
                     }
                 }
             }

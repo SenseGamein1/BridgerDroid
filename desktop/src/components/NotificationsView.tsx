@@ -206,6 +206,19 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
 
           <div className="m3-chips" style={{ flexWrap: "nowrap", flexShrink: 0 }}>
             <button
+              className={`m3-btn ${comms?.prefs.dnd_enabled ? "" : "outlined"}`}
+              style={{ padding: "6px 12px", fontSize: 12 }}
+              title="Do Not Disturb — pause desktop notification popups (Priority apps still show)"
+              onClick={() => {
+                if (!comms) return;
+                const next = !comms.prefs.dnd_enabled;
+                updatePrefs({ dnd_enabled: next });
+                notify("info", next ? "Do Not Disturb ON — notification popups paused" : "Do Not Disturb OFF — popups resumed");
+              }}
+            >
+              <BellOff size={13} /> {comms?.prefs.dnd_enabled ? "DND ON" : "DND"}
+            </button>
+            <button
               className="m3-btn tonal"
               style={{ padding: "6px 12px", fontSize: 12 }}
               onClick={() => {
@@ -624,11 +637,98 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
               </div>
             </div>
 
+            <div className="m3-card tonal" style={{ gap: 8, border: comms.prefs.dnd_enabled ? "1.5px solid var(--md-primary)" : undefined }}>
+              <strong style={{ fontSize: 12.5 }}>Popup Delivery &amp; Do Not Disturb</strong>
+              <div className="m3-row" style={{ padding: "2px 0" }}>
+                <div>
+                  <div style={{ fontSize: 12.5, fontWeight: 500 }}>Show Windows notification popups</div>
+                  <div className="m3-muted" style={{ fontSize: 11 }}>Turn off to collect alerts in this hub silently with zero popups.</div>
+                </div>
+                <button
+                  className={`m3-switch ${comms.prefs.win_toasts_enabled ? "on" : ""}`}
+                  onClick={() => updatePrefs({ win_toasts_enabled: !comms.prefs.win_toasts_enabled })}
+                />
+              </div>
+              <div className="m3-row" style={{ padding: "2px 0" }}>
+                <div>
+                  <div style={{ fontSize: 12.5, fontWeight: 500 }}>Do Not Disturb (pause popups)</div>
+                  <div className="m3-muted" style={{ fontSize: 11 }}>Suppresses desktop popups except Priority apps starred in Per-App Rules.</div>
+                </div>
+                <button
+                  className={`m3-switch ${comms.prefs.dnd_enabled ? "on" : ""}`}
+                  onClick={() => updatePrefs({ dnd_enabled: !comms.prefs.dnd_enabled })}
+                />
+              </div>
+              <div className="m3-row" style={{ padding: "2px 0" }}>
+                <span style={{ fontSize: 12 }}>Also sync DND state to Android phone</span>
+                <button
+                  className={`m3-switch ${comms.prefs.dnd_sync_to_phone ? "on" : ""}`}
+                  onClick={() => updatePrefs({ dnd_sync_to_phone: !comms.prefs.dnd_sync_to_phone })}
+                />
+              </div>
+
+              <div style={{ borderTop: "1px solid var(--md-outline-variant)", paddingTop: 8, marginTop: 2, display: "flex", flexDirection: "column", gap: 6 }}>
+                <strong style={{ fontSize: 12 }}>No notification popups when…</strong>
+                <span className="m3-muted" style={{ fontSize: 11 }}>
+                  All off by default — pick only the situations where you want popups hidden.
+                </span>
+                {(
+                  [
+                    ["suppress_popups_fullscreen", "Fullscreen app or game is active"],
+                    ["suppress_popups_when_focused", "BridgerDroid window is open & focused"],
+                    ["suppress_popups_screen_share", "Screen-sharing / call app (OBS, Zoom, Teams) is running"],
+                    ["suppress_popups_quiet_hours", "Quiet Hours schedule is active"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <div className="m3-row" key={key} style={{ padding: "2px 0" }}>
+                    <span style={{ fontSize: 12 }}>{label}</span>
+                    <button
+                      className={`m3-switch ${comms.prefs[key] ? "on" : ""}`}
+                      onClick={() =>
+                        updatePrefs(
+                          key === "suppress_popups_quiet_hours" && !comms.prefs[key]
+                            ? { [key]: true, quiet_hours_enabled: true }
+                            : { [key]: !comms.prefs[key] }
+                        )
+                      }
+                    />
+                  </div>
+                ))}
+                {(comms.prefs.quiet_hours_enabled || comms.prefs.suppress_popups_quiet_hours) && (
+                  <div className="m3-row" style={{ padding: "4px 0", gap: 8 }}>
+                    <span style={{ fontSize: 11.5 }} className="m3-muted">Quiet Hours</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <select
+                        className="m3-select"
+                        style={{ padding: "3px 6px", fontSize: 11.5 }}
+                        value={comms.prefs.quiet_hours_start_hour}
+                        onChange={(e) => updatePrefs({ quiet_hours_enabled: true, quiet_hours_start_hour: Number(e.target.value) })}
+                      >
+                        {Array.from({ length: 24 }, (_, h) => (
+                          <option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>
+                        ))}
+                      </select>
+                      <span className="m3-muted" style={{ fontSize: 11 }}>to</span>
+                      <select
+                        className="m3-select"
+                        style={{ padding: "3px 6px", fontSize: 11.5 }}
+                        value={comms.prefs.quiet_hours_end_hour}
+                        onChange={(e) => updatePrefs({ quiet_hours_enabled: true, quiet_hours_end_hour: Number(e.target.value) })}
+                      >
+                        {Array.from({ length: 24 }, (_, h) => (
+                          <option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
             <div className="m3-card tonal" style={{ gap: 6 }}>
               <strong style={{ fontSize: 12.5 }}>Behavior Toggles</strong>
               {(
                 [
-                  ["win_toasts_enabled", "Show Windows popups"],
                   ["mirror_system_notifications", "Include Android & Samsung system alerts"],
                   ["mirror_ongoing_notifications", "Mirror ongoing / live alerts"],
                   ["mirror_silent_notifications", "Mirror silent notifications"],
@@ -639,7 +739,7 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
                   ["privacy_hide_body_in_toasts", "Always hide message text in popups"],
                   ["toast_show_source_icon", "Show app icon badge"],
                   ["toast_silent", "Silent popups (no sound)"],
-                  ["dnd_enabled", "Do Not Disturb (syncs to phone)"],
+                  ["quiet_hours_enabled", "Quiet Hours (mute popup sound during schedule)"],
                   ["auto_pause_media_on_call", "Pause active PC media on call"],
                   ["auto_resume_media_after_call", "Resume only if BridgerDroid paused it"],
                   ["battery_alerts_enabled", "Battery Guardian & overheat alerts"],

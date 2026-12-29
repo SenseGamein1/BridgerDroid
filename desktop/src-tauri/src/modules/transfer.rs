@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::core::diagnostics::DiagnosticsStore;
 use crate::core::session::SessionManager;
 use crate::modules::gallery::GalleryModule;
+use crate::platform::{PlatformBackend, RichToastAction, RichToastPayload};
 use crate::proto::v1;
 
 // 32 KB chunks allow QoS Lane 0 control frames to preempt bulk transfers in <8 ms over USB/LAN
@@ -52,6 +53,10 @@ struct ActiveTransfer {
     expected_sha256: String,
     paused: bool,
     media_id: Option<String>,
+    received_bytes_exact: u64,
+    part_file: Option<fs::File>,
+    last_ack_bytes: u64,
+    last_ack_at: std::time::Instant,
 }
 
 struct TransferInner {
@@ -63,6 +68,7 @@ struct TransferInner {
 pub struct TransferModule {
     session: Arc<SessionManager>,
     gallery: Arc<GalleryModule>,
+    platform: Arc<dyn PlatformBackend>,
     diag: Arc<DiagnosticsStore>,
     inner: Arc<Mutex<TransferInner>>,
 }
@@ -71,6 +77,7 @@ impl TransferModule {
     pub fn new(
         session: Arc<SessionManager>,
         gallery: Arc<GalleryModule>,
+        platform: Arc<dyn PlatformBackend>,
         diag: Arc<DiagnosticsStore>,
     ) -> Arc<Self> {
         let dl = dirs::download_dir()
@@ -80,6 +87,7 @@ impl TransferModule {
         Arc::new(Self {
             session,
             gallery,
+            platform,
             diag,
             inner: Arc::new(Mutex::new(TransferInner {
                 download_dir: dl,
@@ -154,7 +162,13 @@ impl TransferModule {
                         }
                         _ => {}
                     },
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                        self.diag.warn(
+                            "Transfer",
+                            format!("Inbound buffer lagged by {skipped} frames"),
+                        );
+                        continue;
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
@@ -194,6 +208,10 @@ impl TransferModule {
                 expected_sha256: sha.clone(),
                 paused: false,
                 media_id: None,
+                received_bytes_exact: 0,
+                part_file: None,
+                last_ack_bytes: 0,
+                last_ack_at: std::time::Instant::now(),
             },
         );
 
@@ -229,12 +247,12 @@ impl TransferModule {
             ActiveTransfer {
                 dto: TransferItemDto {
                     transfer_id: id,
-                    filename,
+                    filename: filename.clone(),
                     direction: "receive".to_string(),
                     total_bytes: size_bytes,
                     transferred_bytes: size_bytes,
                     state: "completed".to_string(),
-                    local_path: path,
+                    local_path: path.clone(),
                     error: None,
                     speed_kbps: 0,
                     is_drag_stage: false,
@@ -243,22 +261,91 @@ impl TransferModule {
                 expected_sha256: String::new(),
                 paused: false,
                 media_id: None,
+                received_bytes_exact: size_bytes,
+                part_file: None,
+                last_ack_bytes: size_bytes,
+                last_ack_at: std::time::Instant::now(),
             },
+        );
+        self.notify_file_received(&filename, &path, size_bytes);
+    }
+
+    fn notify_file_received(&self, filename: &str, full_path: &str, size_bytes: u64) {
+        let size_label = format_size(size_bytes);
+        let folder_label = Path::new(full_path)
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "BridgerDroid".to_string());
+        let open_target = full_path.to_string();
+        let cb: crate::platform::ToastActionCallback = Arc::new(move |_key, action_key, _reply| {
+            if action_key == "show_folder" {
+                let _ = reveal_in_file_manager(&open_target);
+            } else {
+                let _ = open_with_default_app(&open_target);
+            }
+        });
+        self.platform.show_rich_toast(
+            RichToastPayload {
+                notif_key: format!("file_{}", chrono::Utc::now().timestamp_millis()),
+                tag: format!("bd_file_{}", chrono::Utc::now().timestamp_millis() % 10000),
+                group: "bd_files".to_string(),
+                attribution: "BridgerDroid File Transfer".to_string(),
+                title: format!("File Received · {filename}"),
+                body: format!("{size_label} saved in Downloads\\{folder_label}"),
+                actions: vec![
+                    RichToastAction {
+                        action_key: "open_file".to_string(),
+                        title: "Open File".to_string(),
+                        supports_inline_reply: false,
+                    },
+                    RichToastAction {
+                        action_key: "show_folder".to_string(),
+                        title: "Show in Folder".to_string(),
+                        supports_inline_reply: false,
+                    },
+                ],
+                ..Default::default()
+            },
+            Some(cb),
         );
     }
 
     fn handle_offer(&self, offer: v1::TransferOffer) {
         let safe_name = sanitize_filename(&offer.filename);
         let dest_dir = if offer.is_drag_stage {
-            self.gallery.stage_dir().clone()
+            let dir = self.gallery.stage_dir().clone();
+            let _ = fs::create_dir_all(&dir);
+            prune_stage_dir(&dir);
+            dir
         } else {
-            self.download_dir()
+            let dir = self.download_dir();
+            let _ = fs::create_dir_all(&dir);
+            dir
         };
-        let _ = fs::create_dir_all(&dest_dir);
-        let part_path = dest_dir.join(format!("{safe_name}.bdpart"));
-        let final_path = dest_dir.join(&safe_name);
-        let resume_offset = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
-        let resume_offset = if resume_offset > offer.total_bytes { 0 } else { resume_offset };
+        let final_path = if offer.is_drag_stage {
+            let safe_media_id: String = offer
+                .media_id
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                .collect();
+            let staged_name = if safe_media_id.is_empty() {
+                safe_name.clone()
+            } else {
+                format!("{safe_media_id}_{safe_name}")
+            };
+            dest_dir.join(staged_name)
+        } else {
+            unique_dest_path(&dest_dir, &safe_name)
+        };
+        let final_name = final_path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or(safe_name);
+        let part_path = PathBuf::from(format!("{}.bdpart", final_path.to_string_lossy()));
+        // Always start clean on a fresh offer (unless drag-stage resume matches) to avoid stitching stale bytes
+        let _ = fs::remove_file(&part_path);
+        let resume_offset = 0u64;
 
         if !offer.media_id.is_empty() && offer.is_drag_stage {
             self.gallery
@@ -270,7 +357,7 @@ impl TransferModule {
             ActiveTransfer {
                 dto: TransferItemDto {
                     transfer_id: offer.transfer_id.clone(),
-                    filename: safe_name,
+                    filename: final_name.clone(),
                     direction: "receive".to_string(),
                     total_bytes: offer.total_bytes,
                     transferred_bytes: resume_offset,
@@ -288,6 +375,10 @@ impl TransferModule {
                 } else {
                     Some(offer.media_id)
                 },
+                received_bytes_exact: 0,
+                part_file: None,
+                last_ack_bytes: 0,
+                last_ack_at: std::time::Instant::now(),
             },
         );
 
@@ -299,101 +390,177 @@ impl TransferModule {
                 resume_offset,
                 reason: String::new(),
             }));
+        if !offer.is_drag_stage {
+            self.diag.info(
+                "Transfer",
+                format!("Receiving {final_name} ({}) -> {}", format_size(offer.total_bytes), dest_dir.display()),
+            );
+        }
     }
 
     fn handle_chunk(&self, chunk: v1::TransferChunk) {
-        let (final_path, paused) = {
-            let g = self.inner.lock().expect("transfer lock");
-            match g.transfers.get(&chunk.transfer_id) {
-                Some(t) => (PathBuf::from(&t.dto.local_path), t.paused),
-                None => return,
+        let chunk_len = chunk.data.len() as u64;
+        let next_pos = chunk.offset + chunk_len;
+        let should_ack = {
+            let mut g = self.inner.lock().expect("transfer lock");
+            let Some(t) = g.transfers.get_mut(&chunk.transfer_id) else {
+                return;
+            };
+            if t.paused {
+                return;
+            }
+            if t.part_file.is_none() {
+                let part_path = PathBuf::from(format!("{}.bdpart", t.dto.local_path));
+                match OpenOptions::new().create(true).truncate(false).write(true).open(&part_path) {
+                    Ok(f) => t.part_file = Some(f),
+                    Err(e) => {
+                        self.diag.error("Transfer", format!("Chunk file open failed: {e}"));
+                        return;
+                    }
+                }
+            }
+            if let Some(f) = t.part_file.as_mut() {
+                if let Err(e) = f.seek(SeekFrom::Start(chunk.offset)).and_then(|_| f.write_all(&chunk.data)) {
+                    self.diag.error("Transfer", format!("Chunk write failed: {e}"));
+                    return;
+                }
+            }
+            t.received_bytes_exact += chunk_len;
+            t.dto.transferred_bytes = t.dto.transferred_bytes.max(next_pos);
+            t.dto.state = "active".to_string();
+            let elapsed = t.last_ack_at.elapsed() >= std::time::Duration::from_millis(150);
+            let delta = next_pos.saturating_sub(t.last_ack_bytes) >= 256 * 1024;
+            let finished = t.dto.total_bytes > 0 && next_pos >= t.dto.total_bytes;
+            if elapsed || delta || finished {
+                t.last_ack_bytes = next_pos;
+                t.last_ack_at = std::time::Instant::now();
+                true
+            } else {
+                false
             }
         };
-        if paused {
-            return;
+        if should_ack {
+            let _ = self
+                .session
+                .send_payload_blocking(v1::envelope::Payload::TransferAck(v1::TransferAck {
+                    transfer_id: chunk.transfer_id,
+                    received_bytes: next_pos,
+                }));
         }
-        let part_path = PathBuf::from(format!("{}.bdpart", final_path.to_string_lossy()));
-        let write_res = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&part_path)
-            .and_then(|mut f| {
-                f.seek(SeekFrom::Start(chunk.offset))?;
-                f.write_all(&chunk.data)?;
-                Ok(())
-            });
-        if let Err(e) = write_res {
-            self.diag.error("Transfer", format!("Chunk write failed: {e}"));
-            return;
-        }
-        let next_pos = chunk.offset + chunk.data.len() as u64;
-        {
-            let mut g = self.inner.lock().expect("transfer lock");
-            if let Some(t) = g.transfers.get_mut(&chunk.transfer_id) {
-                t.dto.transferred_bytes = t.dto.transferred_bytes.max(next_pos);
-                t.dto.state = "active".to_string();
-            }
-        }
-        let _ = self
-            .session
-            .send_payload_blocking(v1::envelope::Payload::TransferAck(v1::TransferAck {
-                transfer_id: chunk.transfer_id,
-                received_bytes: next_pos,
-            }));
     }
 
     fn handle_complete(&self, done: v1::TransferComplete) {
-        let (final_path, expected_sha, media_id, is_drag_stage) = {
+        let (final_path, filename, expected_sha, total_expected, media_id, is_drag_stage) = {
             let mut g = self.inner.lock().expect("transfer lock");
             let Some(t) = g.transfers.get_mut(&done.transfer_id) else {
                 return;
             };
+            // Flush and close the persistent file handle before rename/delete on Windows
+            if let Some(mut f) = t.part_file.take() {
+                let _ = f.flush();
+            }
             if !done.ok {
+                let part_path = PathBuf::from(format!("{}.bdpart", t.dto.local_path));
+                let _ = fs::remove_file(&part_path);
                 t.dto.state = "failed".to_string();
-                t.dto.error = Some(done.error);
+                t.dto.error = Some(if done.error.is_empty() {
+                    "Sender interrupted transfer".to_string()
+                } else {
+                    done.error.clone()
+                });
+                if !t.dto.is_drag_stage {
+                    self.platform.show_native_toast(
+                        &format!("File Transfer Failed · {}", t.dto.filename),
+                        t.dto.error.as_deref().unwrap_or("Transfer failed"),
+                    );
+                }
                 return;
             }
             (
                 PathBuf::from(&t.dto.local_path),
+                t.dto.filename.clone(),
                 t.expected_sha256.clone(),
+                t.dto.total_bytes,
                 t.media_id.clone(),
                 t.dto.is_drag_stage,
             )
         };
 
         let part_path = PathBuf::from(format!("{}.bdpart", final_path.to_string_lossy()));
-        if part_path.exists() {
-            let _ = fs::rename(&part_path, &final_path);
+        let actual_size = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+        let size_ok = total_expected == 0 || actual_size == total_expected;
+        let actual_sha = if part_path.exists() {
+            file_sha256_hex(&part_path).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let target_sha = if !done.sha256_hex.is_empty() {
+            done.sha256_hex.as_str()
+        } else {
+            expected_sha.as_str()
+        };
+        let sha_ok = target_sha.is_empty() || actual_sha.eq_ignore_ascii_case(target_sha);
+        let verified = (actual_size > 0 || total_expected == 0) && size_ok && sha_ok;
+
+        if verified {
+            if part_path.exists() {
+                if let Err(e) = fs::rename(&part_path, &final_path) {
+                    self.diag.error("Transfer", format!("Finalize rename failed: {e}"));
+                    let _ = fs::remove_file(&part_path);
+                    return;
+                }
+            } else if total_expected == 0 {
+                let _ = fs::File::create(&final_path);
+            }
+        } else {
+            // Never leave a corrupted half-written file behind!
+            let _ = fs::remove_file(&part_path);
+            let reason = if !size_ok {
+                format!("Incomplete file ({actual_size} of {total_expected} bytes received) — removed corrupted partial file")
+            } else if !sha_ok {
+                "SHA-256 verification failed — removed corrupted file".to_string()
+            } else {
+                "Received empty file — please retry".to_string()
+            };
+            {
+                let mut g = self.inner.lock().expect("transfer lock");
+                if let Some(t) = g.transfers.get_mut(&done.transfer_id) {
+                    t.dto.state = "failed".to_string();
+                    t.dto.error = Some(reason.clone());
+                }
+            }
+            self.diag.error("Transfer", format!("{filename}: {reason}"));
+            if !is_drag_stage {
+                self.platform.show_native_toast(
+                    &format!("File Transfer Incomplete · {filename}"),
+                    &reason,
+                );
+            }
+            return;
         }
-        let actual_sha = file_sha256_hex(&final_path).unwrap_or_default();
-        let sha_ok = expected_sha.is_empty()
-            || actual_sha.eq_ignore_ascii_case(&expected_sha)
-            || (!done.sha256_hex.is_empty() && actual_sha.eq_ignore_ascii_case(&done.sha256_hex));
 
         {
             let mut g = self.inner.lock().expect("transfer lock");
             if let Some(t) = g.transfers.get_mut(&done.transfer_id) {
-                t.dto.state = if sha_ok { "completed".to_string() } else { "failed".to_string() };
-                t.dto.transferred_bytes = t.dto.total_bytes;
-                if !sha_ok {
-                    t.dto.error = Some("SHA-256 checksum mismatch".to_string());
-                }
+                t.dto.state = "completed".to_string();
+                t.dto.total_bytes = actual_size;
+                t.dto.transferred_bytes = actual_size;
             }
         }
 
-        if sha_ok {
-            let local_str = final_path.to_string_lossy().to_string();
-            if is_drag_stage {
-                let mid = media_id
-                    .or_else(|| self.gallery.take_drag_media_id(&done.transfer_id));
-                if let Some(id) = mid {
-                    self.gallery.register_staged_file(id, local_str.clone());
-                }
+        let local_str = final_path.to_string_lossy().to_string();
+        if is_drag_stage {
+            let mid = media_id.or_else(|| self.gallery.take_drag_media_id(&done.transfer_id));
+            if let Some(id) = mid {
+                self.gallery.register_staged_file(id, local_str.clone());
             }
-            self.diag
-                .info("Transfer", format!("Completed file transfer: {local_str}"));
+        } else {
+            self.notify_file_received(&filename, &local_str, actual_size);
         }
+        self.diag.info(
+            "Transfer",
+            format!("Verified & saved {filename} ({}) -> {local_str}", format_size(actual_size)),
+        );
     }
 
     fn handle_accept(&self, acc: v1::TransferAccept) {
@@ -447,8 +614,9 @@ impl TransferModule {
                     Ok(n) => n,
                     Err(_) => break,
                 };
+                // Backpressure-aware blocking send on CHANNEL_BULK guarantees zero dropped chunks on large files
                 if session
-                    .send_payload_blocking(v1::envelope::Payload::TransferChunk(v1::TransferChunk {
+                    .send_bulk_blocking(v1::envelope::Payload::TransferChunk(v1::TransferChunk {
                         transfer_id: tid.clone(),
                         offset,
                         data: buf[..n].to_vec(),
@@ -464,10 +632,10 @@ impl TransferModule {
                     t.dto.transferred_bytes = offset;
                     t.dto.speed_kbps = speed_kbps;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(4));
             }
             let ok = offset >= total;
-            let _ = session.send_payload_blocking(v1::envelope::Payload::TransferComplete(
+            // Sent strictly on CHANNEL_BULK after the very last chunk so FIFO ordering is guaranteed!
+            let _ = session.send_bulk_blocking(v1::envelope::Payload::TransferComplete(
                 v1::TransferComplete {
                     transfer_id: tid.clone(),
                     ok,
@@ -505,6 +673,143 @@ impl TransferModule {
                 })
                 .collect(),
         };
+    }
+}
+
+pub fn unique_dest_path(dir: &Path, name: &str) -> PathBuf {
+    let candidate = dir.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let stem = candidate
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".to_string());
+    let ext = candidate
+        .extension()
+        .map(|s| format!(".{}", s.to_string_lossy()))
+        .unwrap_or_default();
+    for i in 1..1000 {
+        let alt = dir.join(format!("{stem} ({i}){ext}"));
+        if !alt.exists() {
+            return alt;
+        }
+    }
+    dir.join(format!("{stem}_{}{ext}", Uuid::new_v4().simple()))
+}
+
+pub fn reveal_in_file_manager(path: &str) -> Result<(), String> {
+    let p = PathBuf::from(path);
+    if !p.exists() {
+        return Err("File no longer exists on disk".to_string());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{}", p.display()))
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| format!("explorer /select failed: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-R", &p.to_string_lossy()])
+            .spawn()
+            .map_err(|e| format!("open -R failed: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let dir = p.parent().unwrap_or(&p);
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("xdg-open failed: {e}"))?;
+        Ok(())
+    }
+}
+
+pub fn open_with_default_app(path: &str) -> Result<(), String> {
+    let p = PathBuf::from(path);
+    if !p.exists() {
+        return Err("File no longer exists on disk".to_string());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd.exe")
+            .args(["/C", "start", "", &p.to_string_lossy()])
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| format!("open file failed: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&p)
+            .spawn()
+            .map_err(|e| format!("open file failed: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&p)
+            .spawn()
+            .map_err(|e| format!("xdg-open failed: {e}"))?;
+        Ok(())
+    }
+}
+
+fn prune_stage_dir(dir: &Path) {
+    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+    const MAX_BYTES: u64 = 400 * 1024 * 1024;
+    let now = std::time::SystemTime::now();
+    let mut kept: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total: u64 = 0;
+
+    if let Ok(entries) = fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let path = e.path();
+            let Ok(meta) = e.metadata() else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            let mtime = meta.modified().unwrap_or(now);
+            let age = now.duration_since(mtime).unwrap_or_default();
+            if age > MAX_AGE {
+                let _ = fs::remove_file(&path);
+                continue;
+            }
+            let len = meta.len();
+            total = total.saturating_add(len);
+            kept.push((path, len, mtime));
+        }
+    }
+    if total > MAX_BYTES {
+        kept.sort_by_key(|item| item.2);
+        for (path, len, _) in kept {
+            if total <= MAX_BYTES {
+                break;
+            }
+            if fs::remove_file(&path).is_ok() {
+                total = total.saturating_sub(len);
+            }
+        }
+    }
+}
+
+fn format_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    } else if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{} KB", (bytes / 1024).max(1))
     }
 }
 

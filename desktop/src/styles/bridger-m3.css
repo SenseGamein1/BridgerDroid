@@ -1,72 +1,80 @@
 /* desktop/src/styles/bridger-m3.css
-   Zero-bloat Material 3 tonal hierarchy · 0% idle GPU repaints */
+   v3.5.0 Obsidian Editorial + Material 3 Tonal Hierarchy · 0% idle GPU repaints */
 
 :root {
-  /* Dynamically set --seed-rgb from Windows Accent or Android Wallpaper (e.g. "129, 140, 248") */
   --seed-rgb: 129, 140, 248;
 
-  /* 3-Tier Calm Neutral Dark Surfaces (subtle 3-5% seed mix prevents muddy maroon/brown washes) */
-  --surface-canvas: #0c0d10;
-  --surface-rail: #101116;
-  --surface-card: color-mix(in srgb, #16181f 96%, rgb(var(--seed-rgb)) 4%);
-  --surface-card-raised: color-mix(in srgb, #1c1f28 94%, rgb(var(--seed-rgb)) 6%);
-  --surface-control: #222530;
+  /* 3-Tier Calm Neutral Obsidian Surfaces (strict 3-5% max accent tint) */
+  --surface-canvas: #09090b;
+  --surface-rail: #0d0d10;
+  --surface-card: color-mix(in srgb, #111114 96%, rgb(var(--seed-rgb)) 4%);
+  --surface-card-raised: color-mix(in srgb, #18181b 95%, rgb(var(--seed-rgb)) 5%);
+  --surface-control: #202026;
 
-  /* Hairline Borders */
+  /* Razor-sharp 1px hairlines */
   --outline-subtle: rgba(255, 255, 255, 0.07);
   --outline-strong: rgba(255, 255, 255, 0.14);
 
   /* Typography */
-  --ink-primary: #f4f5f8;
-  --ink-secondary: #9fa5b4;
-  --ink-muted: #6f7688;
+  --ink-primary: #fafafa;
+  --ink-secondary: #a1a1aa;
+  --ink-muted: #71717a;
 
   /* Accent & Semantics */
   --accent: rgb(var(--seed-rgb));
-  --accent-container: rgba(var(--seed-rgb), 0.16);
-  --accent-border: rgba(var(--seed-rgb), 0.36);
-  --on-accent: #0b0d12;
+  --accent-container: rgba(var(--seed-rgb), 0.14);
+  --accent-border: rgba(var(--seed-rgb), 0.34);
+  --on-accent: #09090b;
 
   --ok: #34d399;
-  --ok-container: rgba(52, 211, 153, 0.14);
+  --ok-container: rgba(52, 211, 153, 0.13);
   --ok-border: rgba(52, 211, 153, 0.28);
 
   --warn: #fbbf24;
-  --warn-container: rgba(251, 191, 36, 0.14);
+  --warn-container: rgba(251, 191, 36, 0.13);
 
   --danger: #f87171;
   --danger-container: rgba(248, 113, 113, 0.14);
 
   /* Geometry & Motion */
-  --r-card: 18px;
-  --r-inner: 12px;
+  --r-card: 16px;
+  --r-inner: 11px;
   --r-pill: 9999px;
-  --t-fast: 140ms cubic-bezier(0.2, 0, 0, 1);
+  --t-fast: 150ms cubic-bezier(0.2, 0, 0, 1);
 
-  --font-sans: "Segoe UI Variable", "Inter", system-ui, -apple-system, sans-serif;
-  --font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: "Inter", "Segoe UI Variable", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, monospace;
 }
 
 [data-theme="amoled"] {
   --surface-canvas: #000000;
   --surface-rail: #050507;
-  --surface-card: #0c0d11;
-  --surface-card-raised: #14161c;
-  --surface-control: #1b1e27;
+  --surface-card: #0a0a0d;
+  --surface-card-raised: #121318;
+  --surface-control: #1a1b22;
 }
 
 [data-theme="light"] {
-  --surface-canvas: #f5f6fa;
-  --surface-rail: #eef0f6;
+  --surface-canvas: #f7f8fa;
+  --surface-rail: #f1f3f7;
   --surface-card: #ffffff;
-  --surface-card-raised: #f7f8fc;
-  --surface-control: #eaedf5;
-  --outline-subtle: rgba(15, 23, 42, 0.08);
-  --outline-strong: rgba(15, 23, 42, 0.16);
-  --ink-primary: #11131a;
-  --ink-secondary: #4e5566;
-  --ink-muted: #757d90;
+  --surface-card-raised: #f4f5f8;
+  --surface-control: #e8ebf2;
+  --outline-subtle: rgba(9, 9, 11, 0.08);
+  --outline-strong: rgba(9, 9, 11, 0.16);
+  --ink-primary: #09090b;
+  --ink-secondary: #52525b;
+  --ink-muted: #71717a;
   --on-accent: #ffffff;
+}
+
+/* Native macOS overlay traffic-light clearance */
+[data-platform="macos"] .m3-titlebar-left {
+  padding-inline-start: 68px;
+}
+
+[data-platform="macos"] .m3-win-btn[data-win-chrome="true"] {
+  display: none;
 }
 
 * {
@@ -88,16 +96,32 @@ code {
   user-select: text;
 }
 
+/* Accessibility: clear keyboard focus rings everywhere */
+:is(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 .bd-num {
   font-variant-numeric: tabular-nums;
 }
 
-/* Card Primitive */
 .bd-card {
   background: var(--surface-card);
   border: 1px solid var(--outline-subtle);
   border-radius: var(--r-card);
-  padding: 20px;
+  padding-block: 18px;
+  padding-inline: 20px;
   transition: border-color var(--t-fast);
 }
 
@@ -105,25 +129,24 @@ code {
   border-color: var(--outline-strong);
 }
 
-/* Refined Hero Banner (Calm tonal wash, zero oversaturated slab) */
 .bd-hero {
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--surface-card) 86%, var(--accent) 14%),
+    color-mix(in srgb, var(--surface-card) 88%, var(--accent) 12%),
     var(--surface-card)
   );
   border: 1px solid var(--accent-border);
-  border-radius: 20px;
-  padding: 22px 24px;
+  border-radius: 18px;
+  padding-block: 20px;
+  padding-inline: 22px;
 }
 
-/* Crisp Status Pill (0% idle animation) */
 .bd-status-pill {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   height: 30px;
-  padding: 0 12px;
+  padding-inline: 12px;
   border-radius: var(--r-pill);
   font-size: 12px;
   font-weight: 600;
@@ -140,7 +163,7 @@ code {
   background: currentColor;
 }
 
-/* Material 3 Switch (Replaces raw browser checkboxes + fixes OFF contrast) */
+/* Crisp Material 3 Switch (unmistakable ON/OFF contrast across Light, Dark & AMOLED) */
 .bd-switch {
   position: relative;
   width: 44px;
@@ -157,7 +180,7 @@ code {
   content: "";
   position: absolute;
   top: 3px;
-  left: 3px;
+  inset-inline-start: 3px;
   width: 16px;
   height: 16px;
   border-radius: 50%;
@@ -175,7 +198,6 @@ code {
   background: var(--on-accent);
 }
 
-/* Material 3 Segmented Control */
 .bd-segmented {
   display: inline-flex;
   align-items: center;
@@ -193,7 +215,8 @@ code {
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 600;
-  padding: 6px 14px;
+  padding-block: 6px;
+  padding-inline: 14px;
   border-radius: var(--r-pill);
   cursor: pointer;
   white-space: nowrap;
@@ -210,7 +233,6 @@ code {
   box-shadow: inset 0 0 0 1px var(--accent-border);
 }
 
-/* Tactile Keycap Badges */
 .bd-keycaps {
   display: inline-flex;
   align-items: center;
@@ -223,7 +245,8 @@ code {
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
-  padding: 4px 7px;
+  padding-block: 4px;
+  padding-inline: 7px;
   border-radius: 6px;
   color: var(--ink-primary);
   background: var(--surface-control);
@@ -231,7 +254,6 @@ code {
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
 }
 
-/* Sleek Custom Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -247,8 +269,8 @@ code {
   background: rgba(255, 255, 255, 0.24);
 }
 [data-theme="light"] ::-webkit-scrollbar-thumb {
-  background: rgba(15, 23, 42, 0.18);
+  background: rgba(9, 9, 11, 0.16);
 }
 [data-theme="light"] ::-webkit-scrollbar-thumb:hover {
-  background: rgba(15, 23, 42, 0.3);
+  background: rgba(9, 9, 11, 0.28);
 }

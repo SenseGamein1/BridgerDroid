@@ -12,7 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -36,7 +36,7 @@ class AudioRelayModule(private val session: SessionClient) {
     fun startListener(scope: CoroutineScope) {
         if (inboundJob != null) return
         inboundJob = scope.launch(Dispatchers.IO) {
-            session.inbound.collectLatest { env ->
+            session.inbound.collect { env ->
                 when {
                     env.hasAudioControl() && env.audioControl.direction == AudioStreamDirection.AUDIO_PC_SYS_TO_PHONE -> {
                         val ctrl = env.audioControl

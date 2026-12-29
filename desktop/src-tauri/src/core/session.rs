@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 
 use qrcode::render::svg;
@@ -20,6 +21,7 @@ use super::diagnostics::DiagnosticsStore;
 use super::identity::{spki_fingerprint_sha256, IdentityManager, TrustedPeer};
 
 const REPLAY_BUFFER_CAP: usize = 256;
+const FALLBACK_PORTS: [u16; 5] = [53321, 53322, 53323, 53324, 53325];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PairingPayloadInfo {
@@ -58,7 +60,9 @@ impl QosSenders {
             Some(v1::envelope::Payload::MirrorVideo(_))
             | Some(v1::envelope::Payload::CameraVideo(_))
             | Some(v1::envelope::Payload::AudioPacket(_)) => CHANNEL_REALTIME,
+            // CRITICAL: TransferComplete MUST stay on CHANNEL_BULK so it NEVER overtakes TransferChunk frames!
             Some(v1::envelope::Payload::TransferChunk(_))
+            | Some(v1::envelope::Payload::TransferComplete(_))
             | Some(v1::envelope::Payload::GalleryThumbRes(_)) => CHANNEL_BULK,
             _ => CHANNEL_CONTROL,
         }
@@ -67,7 +71,6 @@ impl QosSenders {
     fn try_send(&self, env: v1::Envelope) -> Result<(), String> {
         match Self::classify_channel(&env.payload) {
             CHANNEL_REALTIME => {
-                // Drop stale media packet cleanly instead of stalling real-time input or building lag
                 let _ = self.media.try_send(env);
                 Ok(())
             }
@@ -81,6 +84,12 @@ impl QosSenders {
                 .map_err(|e| format!("Control queue busy or closed: {e}")),
         }
     }
+
+    fn send_bulk_blocking(&self, env: v1::Envelope) -> Result<(), String> {
+        self.bulk
+            .blocking_send(env)
+            .map_err(|e| format!("Bulk queue closed: {e}"))
+    }
 }
 
 struct ActiveLink {
@@ -90,6 +99,8 @@ struct ActiveLink {
     peer_name: String,
     peer_platform: String,
     transport: i32,
+    transport_display: String,
+    is_usb_direct: bool,
     capabilities: u64,
     tx: QosSenders,
     rtt_ms: Option<u32>,
@@ -108,7 +119,8 @@ pub struct SessionManager {
     identity: Arc<IdentityManager>,
     diag: Arc<DiagnosticsStore>,
     platform_name: &'static str,
-    port: u16,
+    port: AtomicU16,
+    prebound_listener: Mutex<Option<std::net::TcpListener>>,
     host_mac: Mutex<String>,
     state: Arc<Mutex<SessionInner>>,
     inbound_tx: broadcast::Sender<v1::Envelope>,
@@ -132,13 +144,15 @@ impl SessionManager {
         platform_name: &'static str,
         port: u16,
     ) -> Self {
-        let (inbound_tx, _) = broadcast::channel(128);
+        // Large inbound broadcast buffer (2048 frames = ~64 MiB of 32 KB chunks) so rapid file transfers NEVER drop chunks
+        let (inbound_tx, _) = broadcast::channel(2048);
         let (link_event_tx, _) = broadcast::channel(32);
         Self {
             identity,
             diag,
             platform_name,
-            port,
+            port: AtomicU16::new(port),
+            prebound_listener: Mutex::new(None),
             host_mac: Mutex::new(String::new()),
             state: Arc::new(Mutex::new(SessionInner {
                 next_link_id: 1,
@@ -152,6 +166,49 @@ impl SessionManager {
             inbound_tx,
             link_event_tx,
         }
+    }
+
+    pub fn active_port(&self) -> u16 {
+        self.port.load(Ordering::Relaxed)
+    }
+
+    /// Synchronously binds the listener before starting mDNS/ADB/QR.
+    /// Automatically steps to 53321..53325 if port 53317 is already occupied (e.g., by LocalSend).
+    pub fn bind_listener_sync(&self) -> Result<u16, String> {
+        let preferred = self.active_port();
+        let mut candidates = vec![preferred];
+        for p in FALLBACK_PORTS {
+            if p != preferred {
+                candidates.push(p);
+            }
+        }
+        let mut last_err = String::new();
+        for p in candidates {
+            let addr: SocketAddr = format!("0.0.0.0:{p}").parse().unwrap();
+            match std::net::TcpListener::bind(addr) {
+                Ok(std_listener) => {
+                    let _ = std_listener.set_nonblocking(true);
+                    self.port.store(p, Ordering::Relaxed);
+                    *self.prebound_listener.lock().expect("listener lock") = Some(std_listener);
+                    if p != preferred {
+                        self.diag.warn(
+                            "Transport",
+                            format!(
+                                "Port {preferred} was already in use (e.g. LocalSend) — auto-switched BridgerDroid to port {p}"
+                            ),
+                        );
+                    }
+                    return Ok(p);
+                }
+                Err(e) => {
+                    last_err = format!("{addr}: {e}");
+                }
+            }
+        }
+        let msg = format!("Could not bind any BridgerDroid port ({last_err})");
+        self.diag.error("Transport", &msg);
+        self.state.lock().expect("session lock").last_error = Some(msg.clone());
+        Err(msg)
     }
 
     pub fn set_host_mac(&self, mac: String) {
@@ -183,34 +240,33 @@ impl SessionManager {
         tx.try_send(env)
     }
 
+    /// Blocking backpressure-aware send strictly on CHANNEL_BULK (used for TransferChunk & TransferComplete).
+    /// Must be called from a dedicated OS thread (not a Tokio async worker).
+    pub fn send_bulk_blocking(&self, payload: v1::envelope::Payload) -> Result<(), String> {
+        let tx = {
+            let guard = self.state.lock().expect("session lock");
+            guard
+                .active
+                .as_ref()
+                .map(|l| l.tx.clone())
+                .ok_or_else(|| "No active device connected".to_string())?
+        };
+        let env = self.build_envelope(payload);
+        tx.send_bulk_blocking(env)
+    }
+
     pub fn generate_pairing_qr(&self) -> Result<PairingPayloadInfo, String> {
         let (secret, pin, exp) = self.identity.start_pairing_window();
-        let mut ips = Vec::new();
-        if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
-            for (_, ip) in ifaces {
-                if let std::net::IpAddr::V4(v4) = ip {
-                    if !v4.is_loopback() && !v4.is_link_local() {
-                        let s = v4.to_string();
-                        if !ips.contains(&s) {
-                            ips.push(s);
-                        }
-                    }
-                }
-            }
-        }
-        if ips.is_empty() {
-            if let Ok(ip) = local_ip_address::local_ip() {
-                ips.push(ip.to_string());
-            }
-        }
+        let active_port = self.active_port();
+        let ordered_ips: Vec<String> = ordered_lan_ips().into_iter().map(|(ip, _)| ip).collect();
 
         let json_obj = serde_json::json!({
             "v": 1,
             "device_id": self.identity.device_id,
             "name": self.identity.device_name,
             "platform": self.platform_name,
-            "ips": ips,
-            "port": self.port,
+            "ips": ordered_ips,
+            "port": active_port,
             "fp": self.identity.spki_sha256,
             "secret": secret,
             "exp": exp,
@@ -225,13 +281,16 @@ impl SessionManager {
             .light_color(svg::Color("#FFFFFF"))
             .build();
 
-        self.diag.info("Pairing", format!("Generated pairing QR & PIN ({pin}) valid for 5m"));
+        self.diag.info(
+            "Pairing",
+            format!("Generated pairing QR & PIN ({pin}) on port {active_port} valid for 5m"),
+        );
         Ok(PairingPayloadInfo {
             uri,
             qr_svg,
             pin,
-            ips,
-            port: self.port,
+            ips: ordered_ips,
+            port: active_port,
             fingerprint: self.identity.spki_sha256.clone(),
             expires_unix: exp,
         })
@@ -245,7 +304,7 @@ impl SessionManager {
                 peer_device_id: Some(link.peer_id.clone()),
                 peer_name: Some(link.peer_name.clone()),
                 peer_platform: Some(link.peer_platform.clone()),
-                transport: transport_label(link.transport).to_string(),
+                transport: link.transport_display.clone(),
                 session_id: Some(link.session_id.clone()),
                 rtt_ms: link.rtt_ms,
                 negotiated_capabilities: link.capabilities,
@@ -290,13 +349,14 @@ impl SessionManager {
     pub fn disconnect(&self) {
         let prev = {
             let mut guard = self.state.lock().expect("session lock");
+            guard.replay_buf.clear();
             guard.active.take()
         };
         if let Some(link) = prev {
             let _ = self.link_event_tx.send(LinkLifecycleEvent {
                 connected: false,
                 peer_name: link.peer_name,
-                transport: transport_label(link.transport).to_string(),
+                transport: link.transport_display,
                 reason: "Disconnected by user".to_string(),
                 is_transport_switch: false,
             });
@@ -380,6 +440,10 @@ impl SessionManager {
             paired_at: chrono::Utc::now().to_rfc3339(),
         });
 
+        let peer_ip = tls.get_ref().0.peer_addr().ok().map(|a| a.ip());
+        let is_usb_direct = peer_ip
+            .map(|ip| is_usb_direct_peer(transport_kind, ip))
+            .unwrap_or(false);
         let mgr = Arc::clone(self);
         let session_id = ack.session_id;
         let peer_id = ack.device_id;
@@ -394,6 +458,7 @@ impl SessionManager {
                 peer_name,
                 peer_plat,
                 transport_kind,
+                is_usb_direct,
                 caps,
                 peer_last_rx,
             )
@@ -404,18 +469,55 @@ impl SessionManager {
 
     pub fn start_listener(self: Arc<Self>) {
         tokio::spawn(async move {
-            let bind_addr: SocketAddr = format!("0.0.0.0:{}", self.port).parse().unwrap();
-            let listener = match TcpListener::bind(bind_addr).await {
-                Ok(l) => l,
-                Err(e) => {
-                    let msg = format!("TLS listener bind on {bind_addr} failed: {e}");
-                    self.diag.error("Transport", &msg);
-                    self.state.lock().expect("session lock").last_error = Some(msg);
-                    return;
+            let prebound = self.prebound_listener.lock().expect("listener lock").take();
+            let listener = if let Some(std_l) = prebound {
+                match TcpListener::from_std(std_l) {
+                    Ok(l) => l,
+                    Err(e) => {
+                        let msg = format!("TLS listener conversion failed: {e}");
+                        self.diag.error("Transport", &msg);
+                        return;
+                    }
+                }
+            } else {
+                let preferred = self.active_port();
+                let mut bound = None;
+                let mut candidates = vec![preferred];
+                for p in FALLBACK_PORTS {
+                    if p != preferred {
+                        candidates.push(p);
+                    }
+                }
+                for p in candidates {
+                    let addr: SocketAddr = format!("0.0.0.0:{p}").parse().unwrap();
+                    if let Ok(l) = TcpListener::bind(addr).await {
+                        self.port.store(p, Ordering::Relaxed);
+                        if p != preferred {
+                            self.diag.warn(
+                                "Transport",
+                                format!("Port {preferred} busy — auto-switched to {p}"),
+                            );
+                        }
+                        bound = Some(l);
+                        break;
+                    }
+                }
+                match bound {
+                    Some(l) => l,
+                    None => {
+                        let msg = format!("TLS listener bind failed on port {preferred} and fallbacks");
+                        self.diag.error("Transport", &msg);
+                        self.state.lock().expect("session lock").last_error = Some(msg);
+                        return;
+                    }
                 }
             };
+            let local_addr = listener
+                .local_addr()
+                .map(|a| a.to_string())
+                .unwrap_or_else(|_| format!("0.0.0.0:{}", self.active_port()));
             self.diag
-                .info("Transport", format!("TLS 1.3 listener active on {bind_addr}"));
+                .info("Transport", format!("TLS 1.3 listener active on {local_addr}"));
 
             let tls_cfg = match self.identity.server_tls_config() {
                 Ok(c) => c,
@@ -564,12 +666,18 @@ impl SessionManager {
             v1::TransportKind::TransportLan as i32
         };
 
+        let is_usb_direct = is_usb_direct_peer(transport_kind, remote.ip());
+        let transport_display = if is_usb_direct {
+            "USB Direct"
+        } else {
+            transport_label(transport_kind)
+        };
+
         self.diag.info(
             "Session",
             format!(
                 "{} connected via {} ({remote})",
-                hello.device_name,
-                transport_label(transport_kind)
+                hello.device_name, transport_display
             ),
         );
 
@@ -581,6 +689,7 @@ impl SessionManager {
             hello.device_name,
             peer_plat,
             transport_kind,
+            is_usb_direct,
             hello.capabilities & proto::caps::desktop_phase1(),
             hello.last_rx_seq,
         )
@@ -598,31 +707,38 @@ impl SessionManager {
         peer_name: String,
         peer_platform: String,
         transport: i32,
+        is_usb_direct: bool,
         capabilities: u64,
         peer_last_rx_seq: u64,
     ) where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
         let (mut reader, mut writer) = tokio::io::split(tls);
-        // 3-Lane QoS priority channels: Lane 0 Control (preempts all) > Lane 1 Live Media (drop-old) > Lane 2 Bulk (32KB paced)
+        // 3-Lane QoS priority channels: Lane 0 Control > Lane 1 Live Media > Lane 2 Bulk (FIFO chunks + complete)
         let (tx_rt, mut rx_rt) = mpsc::channel::<v1::Envelope>(128);
         let (tx_media, mut rx_media) = mpsc::channel::<v1::Envelope>(16);
-        let (tx_bulk, mut rx_bulk) = mpsc::channel::<v1::Envelope>(64);
+        let (tx_bulk, mut rx_bulk) = mpsc::channel::<v1::Envelope>(256);
         let tx = QosSenders {
             rt: tx_rt,
             media: tx_media,
             bulk: tx_bulk,
         };
 
+        let transport_display = if is_usb_direct {
+            "USB Direct".to_string()
+        } else {
+            transport_label(transport).to_string()
+        };
+
         let (link_id, replay_items, was_same_peer_connected) = {
             let mut g = self.state.lock().expect("session lock");
-            // Respect transport priority: keep USB active if a lower-priority LAN socket arrives
             if let Some(existing) = &g.active {
-                if existing.peer_id == peer_id
-                    && existing.transport == v1::TransportKind::TransportUsbAdb as i32
-                    && transport != v1::TransportKind::TransportUsbAdb as i32
-                {
-                    self.diag.info("Session", "Ignoring lower-priority LAN link while USB ADB link is active");
+                let existing_is_wired = existing.is_usb_direct
+                    || existing.transport == v1::TransportKind::TransportUsbAdb as i32;
+                let incoming_is_wired = is_usb_direct
+                    || transport == v1::TransportKind::TransportUsbAdb as i32;
+                if existing.peer_id == peer_id && existing_is_wired && !incoming_is_wired {
+                    self.diag.info("Session", "Ignoring lower-priority LAN link while wired USB link is active");
                     return;
                 }
             }
@@ -644,6 +760,8 @@ impl SessionManager {
                 peer_name: peer_name.clone(),
                 peer_platform: peer_platform.clone(),
                 transport,
+                transport_display: transport_display.clone(),
+                is_usb_direct,
                 capabilities,
                 tx: tx.clone(),
                 rtt_ms: None,
@@ -654,7 +772,7 @@ impl SessionManager {
         let _ = self.link_event_tx.send(LinkLifecycleEvent {
             connected: true,
             peer_name: peer_name.clone(),
-            transport: transport_label(transport).to_string(),
+            transport: transport_display.clone(),
             reason: if was_same_peer_connected {
                 "Transport upgraded".to_string()
             } else {
@@ -779,7 +897,7 @@ impl SessionManager {
                 Err(e) => {
                     self.diag.warn(
                         "Session",
-                        format!("{} link ({}) closed: {e}", peer_name, transport_label(transport)),
+                        format!("{} link ({}) closed: {e}", peer_name, transport_display),
                     );
                     break;
                 }
@@ -803,7 +921,7 @@ impl SessionManager {
             let _ = self.link_event_tx.send(LinkLifecycleEvent {
                 connected: false,
                 peer_name: link.peer_name,
-                transport: transport_label(link.transport).to_string(),
+                transport: link.transport_display,
                 reason: "Connection lost or peer closed".to_string(),
                 is_transport_switch: false,
             });
@@ -823,7 +941,12 @@ impl SessionManager {
         };
         if !matches!(
             env.payload,
-            Some(v1::envelope::Payload::Ping(_)) | Some(v1::envelope::Payload::Pong(_))
+            Some(v1::envelope::Payload::Ping(_))
+                | Some(v1::envelope::Payload::Pong(_))
+                | Some(v1::envelope::Payload::TransferChunk(_))
+                | Some(v1::envelope::Payload::MirrorVideo(_))
+                | Some(v1::envelope::Payload::CameraVideo(_))
+                | Some(v1::envelope::Payload::AudioPacket(_))
         ) {
             if g.replay_buf.len() >= REPLAY_BUFFER_CAP {
                 g.replay_buf.pop_front();
@@ -831,6 +954,115 @@ impl SessionManager {
             g.replay_buf.push_back(env.clone());
         }
         env
+    }
+}
+
+/// Enumerates local IPv4 LAN candidates ordered by `lan_ip_priority`, deduplicated by IP string.
+fn ordered_lan_ips() -> Vec<(String, u8)> {
+    let primary = local_ip_address::local_ip().ok().and_then(|ip| match ip {
+        std::net::IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local() => {
+            Some(v4.to_string())
+        }
+        _ => None,
+    });
+
+    let mut best: std::collections::HashMap<String, u8> = std::collections::HashMap::new();
+    if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
+        for (name, ip) in ifaces {
+            if let std::net::IpAddr::V4(v4) = ip {
+                if v4.is_loopback() || v4.is_link_local() {
+                    continue;
+                }
+                let prio = lan_ip_priority(&name, v4, primary.as_deref());
+                best.entry(v4.to_string())
+                    .and_modify(|p| *p = (*p).min(prio))
+                    .or_insert(prio);
+            }
+        }
+    }
+
+    let mut out: Vec<(String, u8)> = best.into_iter().collect();
+    out.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+
+    if out.is_empty() {
+        if let Some(p) = primary {
+            out.push((p, 0));
+        }
+    }
+    out
+}
+
+/// Identifies direct USB tethering links (Android RNDIS/NCM subnet or local RNDIS/NCM interface /24).
+fn is_usb_direct_peer(transport_kind: i32, peer_ip: std::net::IpAddr) -> bool {
+    if transport_kind != v1::TransportKind::TransportLan as i32 {
+        return false;
+    }
+    let std::net::IpAddr::V4(peer_v4) = peer_ip else {
+        return false;
+    };
+    if peer_v4.is_loopback() || peer_v4.is_link_local() {
+        return false;
+    }
+    let peer_oct = peer_v4.octets();
+    if peer_oct[0] == 192 && peer_oct[1] == 168 && peer_oct[2] == 42 {
+        return true;
+    }
+    if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
+        for (name, ip) in ifaces {
+            let std::net::IpAddr::V4(local_v4) = ip else {
+                continue;
+            };
+            let lower = name.to_lowercase();
+            let is_tether_iface = lower.contains("rndis")
+                || lower.contains("ncm")
+                || lower.contains("usb ethernet")
+                || lower.contains("usb tether");
+            if is_tether_iface {
+                let local_oct = local_v4.octets();
+                if local_oct[0] == peer_oct[0]
+                    && local_oct[1] == peer_oct[1]
+                    && local_oct[2] == peer_oct[2]
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Deprioritizes WSL/Hyper-V/Docker/VirtualBox virtual adapters so Android connects to the real LAN IP on try #1.
+fn lan_ip_priority(iface_name: &str, v4: std::net::Ipv4Addr, primary: Option<&str>) -> u8 {
+    let ip_str = v4.to_string();
+    let lower = iface_name.to_lowercase();
+    let is_virtual = lower.contains("vethernet")
+        || lower.contains("wsl")
+        || lower.contains("docker")
+        || lower.contains("hyper-v")
+        || lower.contains("virtualbox")
+        || lower.contains("vmware")
+        || lower.contains("loopback")
+        || lower.contains("zerotier")
+        || lower.contains("hamachi")
+        || (v4.octets()[0] == 192 && v4.octets()[1] == 168 && v4.octets()[2] == 56);
+    if primary == Some(ip_str.as_str()) && !is_virtual {
+        return 0;
+    }
+    if is_virtual {
+        return 9;
+    }
+    let oct = v4.octets();
+    if oct[0] == 192 && oct[1] == 168 {
+        1
+    } else if oct[0] == 10 {
+        2
+    } else if oct[0] == 172 && (16..=31).contains(&oct[1]) {
+        4
+    } else if oct[0] == 100 && (64..=127).contains(&oct[1]) {
+        // Tailscale CGNAT range — useful fallback after physical LAN
+        5
+    } else {
+        6
     }
 }
 
@@ -893,7 +1125,6 @@ mod tests {
         let diag_srv = Arc::new(DiagnosticsStore::new());
         let diag_cli = Arc::new(DiagnosticsStore::new());
 
-        // Pick an ephemeral port by binding then releasing
         let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = probe.local_addr().unwrap().port();
         drop(probe);
@@ -901,13 +1132,15 @@ mod tests {
         let srv = Arc::new(SessionManager::new(Arc::clone(&id_srv), diag_srv, "windows", port));
         let cli = Arc::new(SessionManager::new(Arc::clone(&id_cli), diag_cli, "android", port + 1));
 
+        let bound_port = srv.bind_listener_sync().expect("bind listener");
         let pair = srv.generate_pairing_qr().unwrap();
+        assert_eq!(pair.port, bound_port);
         Arc::clone(&srv).start_listener();
         tokio::time::sleep(Duration::from_millis(80)).await;
 
         cli.connect_outbound(
             "127.0.0.1",
-            port,
+            bound_port,
             Some(pair.fingerprint.clone()),
             pair.pin.clone(),
             v1::TransportKind::TransportLan as i32,
@@ -920,10 +1153,9 @@ mod tests {
         assert!(snap1.connected);
         assert_eq!(snap1.transport, "LAN Wi-Fi/Ethernet");
 
-        // Now simulate USB ADB link attaching and promoting over LAN with SessionResume
         cli.connect_outbound(
             "127.0.0.1",
-            port,
+            bound_port,
             Some(pair.fingerprint),
             String::new(),
             v1::TransportKind::TransportUsbAdb as i32,
@@ -939,5 +1171,22 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir_server);
         let _ = std::fs::remove_dir_all(&dir_client);
+    }
+
+    #[test]
+    fn transfer_complete_stays_in_bulk_lane() {
+        let complete = Some(v1::envelope::Payload::TransferComplete(v1::TransferComplete {
+            transfer_id: "t1".into(),
+            ok: true,
+            sha256_hex: String::new(),
+            error: String::new(),
+        }));
+        let chunk = Some(v1::envelope::Payload::TransferChunk(v1::TransferChunk {
+            transfer_id: "t1".into(),
+            offset: 0,
+            data: vec![1, 2, 3],
+        }));
+        assert_eq!(QosSenders::classify_channel(&complete), CHANNEL_BULK);
+        assert_eq!(QosSenders::classify_channel(&chunk), CHANNEL_BULK);
     }
 }

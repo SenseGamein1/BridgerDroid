@@ -64,6 +64,7 @@ export interface ClipboardHistoryItem {
 }
 
 export interface AppSettings {
+  schema_version?: number;
   listen_port: number;
   theme: string;
   accent_seed: string;
@@ -328,6 +329,11 @@ export interface NotificationPrefs {
   quiet_hours_start_hour: number;
   quiet_hours_end_hour: number;
   dnd_enabled: boolean;
+  dnd_sync_to_phone: boolean;
+  suppress_popups_fullscreen: boolean;
+  suppress_popups_when_focused: boolean;
+  suppress_popups_quiet_hours: boolean;
+  suppress_popups_screen_share: boolean;
   auto_pause_media_on_call: boolean;
   auto_resume_media_after_call: boolean;
   battery_alerts_enabled: boolean;
@@ -429,6 +435,23 @@ export interface DockConfig {
   context_auto_switch: boolean;
   pages: DockPage[];
   whitelisted_commands: WhitelistedCommand[];
+}
+
+export interface DeckPreviewItem {
+  page_name: string;
+  tile_label: string;
+  action_kind: string;
+  payload: string;
+  risky: boolean;
+}
+
+export interface DeckImportPreview {
+  path: string;
+  raw_json: string;
+  page_count: number;
+  tile_count: number;
+  risky_count: number;
+  items: DeckPreviewItem[];
 }
 
 export interface AudioSessionDto {

@@ -1,0 +1,6 @@
+BridgerDroid v3.5.0:
+- Dual Android editions: Full (app-release.apk) and Play-safe Standard edition
+- Fixed Gallery drag-and-drop end-to-end (true UI-thread Win32 SHDoDragDrop)
+- Fixed Battery Guardian 100% toast spam with independent hysteresis latches + call toast dedupe
+- Hardened edge-slide virtual screen bounds, Folder Watcher stability, Walk-Away Auto-Lock & local /send Origin checks
+- BridgerBase upgraded with live GitHub Stars card, granular alert toggles & channel badges

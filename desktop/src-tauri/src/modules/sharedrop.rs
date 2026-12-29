@@ -311,9 +311,10 @@ async fn download_file_handler(
     let Some(entry) = entry else {
         return (StatusCode::NOT_FOUND, "File no longer shared").into_response();
     };
-    match tokio::fs::read(&entry.local_path).await {
-        Ok(bytes) => {
+    match tokio::fs::File::open(&entry.local_path).await {
+        Ok(file) => {
             let safe = sanitize_filename(&entry.filename);
+            let stream = tokio_util::io::ReaderStream::with_capacity(file, 64 * 1024);
             (
                 StatusCode::OK,
                 [
@@ -323,7 +324,7 @@ async fn download_file_handler(
                         format!("attachment; filename=\"{safe}\""),
                     ),
                 ],
-                Body::from(bytes),
+                Body::from_stream(stream),
             )
                 .into_response()
         }
@@ -437,28 +438,32 @@ const SHAREDROP_HTML: &str = r##"<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>BridgerDroid ShareDrop</title>
 <style>
-  :root { color-scheme: light dark; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
-  body { margin: 0; padding: 18px; background: #0e111a; color: #edf1fc; }
+  :root { color-scheme: dark; font-family: "Inter", "Segoe UI Variable", system-ui, -apple-system, sans-serif; }
+  body { margin: 0; padding: 20px; background: #09090B; color: #FAFAFA; -webkit-font-smoothing: antialiased; }
   .wrap { max-width: 580px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-  .card { background: #171c2b; border: 1px solid #262e45; border-radius: 24px; padding: 18px 20px; }
+  .card { background: #111114; border: 1px solid rgba(255,255,255,.08); border-radius: 16px; padding: 18px 20px; }
   .brand { display: flex; align-items: center; gap: 12px; }
-  h1 { margin: 0; font-size: 19px; letter-spacing: -0.01em; }
-  p { color: #9aa6c2; font-size: 13px; margin: 4px 0 0; }
-  .dropzone { border: 2px dashed #3d4870; border-radius: 18px; padding: 20px; text-align: center; margin: 10px 0; cursor: pointer; background: #111522; transition: border-color .15s, background .15s; }
-  .dropzone.over { border-color: #727cf5; background: #1a2038; }
-  button, .dl-btn { background: #727cf5; color: #fff; border: 0; border-radius: 999px; padding: 9px 18px; font-weight: 600; font-size: 13.5px; cursor: pointer; text-decoration: none; display: inline-block; }
-  button.sec { background: #262f4a; color: #dce3f8; padding: 6px 12px; font-size: 12px; }
-  textarea { width: 100%; box-sizing: border-box; background: #101421; color: #edf1fc; border: 1px solid #2f3856; border-radius: 14px; padding: 10px 12px; font-size: 14px; margin: 8px 0; resize: vertical; }
-  .item { background: #101421; border: 1px solid #222940; border-radius: 14px; padding: 10px 12px; margin-top: 8px; display: flex; justify-content: space-between; align-items: center; gap: 10px; word-break: break-word; }
-  .meta { color: #8c99b8; font-size: 11.5px; }
-  .msg { font-size: 13px; color: #6ee7b7; min-height: 18px; margin-top: 8px; }
-  .bar { height: 6px; background: #232a42; border-radius: 999px; overflow: hidden; margin-top: 8px; display: none; }
-  .bar > div { height: 100%; width: 0; background: #727cf5; transition: width .12s; }
+  h1 { margin: 0; font-size: 18px; letter-spacing: -0.025em; font-weight: 700; }
+  p { color: #A1A1AA; font-size: 13px; margin: 4px 0 0; }
+  .dropzone { border: 1.5px dashed rgba(255,255,255,.16); border-radius: 12px; padding: 22px; text-align: center; margin: 12px 0; cursor: pointer; background: #18181B; color: #A1A1AA; font-size: 13.5px; transition: border-color .14s, background .14s, color .14s; }
+  .dropzone:hover, .dropzone.over { border-color: #818CF8; background: rgba(129,140,248,.08); color: #FAFAFA; }
+  button, .dl-btn { background: #FAFAFA; color: #09090B; border: 0; border-radius: 10px; padding: 9px 16px; font-weight: 600; font-size: 13px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; transition: opacity .14s; }
+  button:hover, .dl-btn:hover { opacity: .9; }
+  button.sec { background: #18181B; color: #FAFAFA; border: 1px solid rgba(255,255,255,.12); padding: 6px 12px; font-size: 12px; }
+  textarea { width: 100%; box-sizing: border-box; background: #18181B; color: #FAFAFA; border: 1px solid rgba(255,255,255,.1); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; margin: 8px 0; resize: vertical; font-family: inherit; outline: none; }
+  textarea:focus { border-color: #818CF8; }
+  .item { background: #18181B; border: 1px solid rgba(255,255,255,.07); border-radius: 12px; padding: 10px 12px; margin-top: 8px; display: flex; justify-content: space-between; align-items: center; gap: 10px; word-break: break-word; font-size: 13.5px; }
+  .meta { color: #71717A; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .msg { font-size: 12.5px; color: #34D399; min-height: 18px; margin-top: 8px; }
+  .bar { height: 5px; background: #27272A; border-radius: 999px; overflow: hidden; margin-top: 8px; display: none; }
+  .bar > div { height: 100%; width: 0; background: #34D399; transition: width .12s; }
   @media (prefers-color-scheme: light) {
-    body { background: #f4f6fc; color: #161924; }
-    .card { background: #ffffff; border-color: #dde2f0; }
-    .dropzone, textarea, .item { background: #f5f7fd; border-color: #d2d9ec; color: #161924; }
-    button.sec { background: #e6ebfa; color: #1f2a4a; }
+    :root { color-scheme: light; }
+    body { background: #FAFAFA; color: #09090B; }
+    .card { background: #FFFFFF; border-color: rgba(9,9,11,.09); }
+    .dropzone, textarea, .item { background: #F4F4F5; border-color: rgba(9,9,11,.12); color: #09090B; }
+    button, .dl-btn { background: #09090B; color: #FAFAFA; }
+    button.sec { background: #FFFFFF; color: #09090B; border-color: rgba(9,9,11,.14); }
     .msg { color: #059669; }
   }
 </style>

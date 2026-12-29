@@ -1,6 +1,7 @@
 use serde::Serialize;
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -27,9 +28,16 @@ pub fn is_wireless_serial(serial: &str) -> bool {
     serial.contains(':') || serial.contains("_adb-tls-connect")
 }
 
+struct PersistentInputShell {
+    serial: String,
+    child: Child,
+    stdin: ChildStdin,
+}
+
 pub struct AdbManager {
     pub adb_path: Option<PathBuf>,
     devices: Arc<Mutex<Vec<AdbDevice>>>,
+    input_shell: Mutex<Option<PersistentInputShell>>,
     diag: Arc<DiagnosticsStore>,
 }
 
@@ -44,6 +52,7 @@ impl AdbManager {
         Self {
             adb_path,
             devices: Arc::new(Mutex::new(Vec::new())),
+            input_shell: Mutex::new(None),
             diag,
         }
     }
@@ -87,39 +96,62 @@ impl AdbManager {
                 .map(|d| d.serial.clone())
                 .ok_or_else(|| "No authorized ADB device connected for Multi Control".to_string())?,
         };
-        let mut cmd = Command::new(adb);
-        cmd.args(["-s", &target_serial, "shell", "input"]);
-        match kind {
-            "tap" => {
-                cmd.args(["tap", &x.to_string(), &y.to_string()]);
-            }
-            "swipe" => {
-                cmd.args([
-                    "swipe",
-                    &x.to_string(),
-                    &y.to_string(),
-                    &x2.to_string(),
-                    &y2.to_string(),
-                    "140",
-                ]);
-            }
-            "key" => {
-                cmd.args(["keyevent", &keycode.to_string()]);
-            }
+        let shell_line = match kind {
+            "tap" => format!("input tap {x} {y}\n"),
+            "swipe" => format!("input swipe {x} {y} {x2} {y2} 140\n"),
+            "key" | "keyevent" => format!("input keyevent {keycode}\n"),
             "text" => {
-                let escaped = text.replace(' ', "%s").replace('\'', "");
-                cmd.args(["text", &escaped]);
+                let escaped: String = text
+                    .chars()
+                    .filter(|c| !matches!(c, '\'' | '"' | ';' | '&' | '|' | '`' | '$' | '\n' | '\r'))
+                    .collect::<String>()
+                    .replace(' ', "%s");
+                format!("input text {escaped}\n")
             }
             _ => return Err(format!("Unsupported Multi Control action: {kind}")),
+        };
+
+        let mut guard = self.input_shell.lock().expect("adb input_shell lock");
+        let needs_spawn = match guard.as_mut() {
+            Some(sh) if sh.serial == target_serial => {
+                sh.child.try_wait().ok().flatten().is_some()
+            }
+            _ => true,
+        };
+        if needs_spawn {
+            if let Some(mut old) = guard.take() {
+                let _ = old.child.kill();
+                let _ = old.child.wait();
+            }
+            let mut cmd = Command::new(adb);
+            cmd.args(["-s", &target_serial, "shell"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            let mut child = cmd.spawn().map_err(|e| format!("adb shell spawn failed: {e}"))?;
+            let stdin = child
+                .stdin
+                .take()
+                .ok_or_else(|| "adb shell stdin unavailable".to_string())?;
+            *guard = Some(PersistentInputShell {
+                serial: target_serial.clone(),
+                child,
+                stdin,
+            });
         }
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        let status = cmd.status().map_err(|e| format!("adb input failed: {e}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err("adb input command returned non-zero status".to_string())
+        if let Some(sh) = guard.as_mut() {
+            if sh.stdin.write_all(shell_line.as_bytes()).is_ok() && sh.stdin.flush().is_ok() {
+                return Ok(());
+            }
         }
+        // Pipe broke — clear so next call respawns cleanly
+        if let Some(mut old) = guard.take() {
+            let _ = old.child.kill();
+            let _ = old.child.wait();
+        }
+        Err("adb persistent input pipe closed — retrying on next event".to_string())
     }
 
     pub fn install_apk(&self, serial: Option<&str>, apk_path: &str) -> Result<String, String> {
