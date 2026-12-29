@@ -95,7 +95,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd release-artifacts
+          mkdir -p flat-assets
+          find release-artifacts -type f -exec cp -f {} flat-assets/ \;
+          cd flat-assets
           if [ -f app-full-release.apk ]; then
             cp app-full-release.apk app-release.apk
           elif ls BridgerDroid-*-full.apk >/dev/null 2>&1; then

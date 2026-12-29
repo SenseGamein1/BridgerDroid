@@ -2793,6 +2793,7 @@ pub fn run() {
                                 }
                             }
 
+                            #[cfg(windows)]
                             if let Some(main_win) = app_link_handle.get_webview_window("main") {
                                 let (done, total) = app_link_handle
                                     .state::<AppState>()
@@ -2801,7 +2802,6 @@ pub fn run() {
                                     .into_iter()
                                     .filter(|t| t.state == "active" && t.total_bytes > 0)
                                     .fold((0u64, 0u64), |acc, t| (acc.0 + t.transferred_bytes, acc.1 + t.total_bytes));
-                                #[cfg(windows)]
                                 if let Ok(hwnd) = main_win.hwnd() {
                                     link_platform.set_taskbar_progress(hwnd.0 as isize, done, total);
                                 }
