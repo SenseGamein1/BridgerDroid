@@ -29,6 +29,7 @@ import io.bridgerdroid.app.core.DiscoveryManager
 import io.bridgerdroid.app.core.EditionCapabilities
 import io.bridgerdroid.app.core.IdentityManager
 import io.bridgerdroid.app.core.SessionClient
+import io.bridgerdroid.app.core.UpdateChecker
 import io.bridgerdroid.app.modules.AudioRelayModule
 import io.bridgerdroid.app.modules.CameraStreamModule
 import io.bridgerdroid.app.modules.ClipboardModule
@@ -44,6 +45,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -222,6 +224,47 @@ class BridgeForegroundService : Service() {
         DiagnosticsLog.info("Service", "BridgeForegroundService started (all enabled modules live)")
         requestNotifListenerRebind()
         registerNetworkWake()
+        startBackgroundUpdatePing()
+    }
+
+    private fun startBackgroundUpdatePing() {
+        serviceScope.launch(Dispatchers.IO) {
+            delay(45_000L)
+            while (true) {
+                val p = getSharedPreferences("bridgerdroid_prefs", Context.MODE_PRIVATE)
+                if (p.getBoolean("auto_update_check", true)) {
+                    val info = runCatching { UpdateChecker.checkLatest(applicationContext) }.getOrNull()
+                    if (info != null && info.updateAvailable && info.latestVersion.isNotBlank()) {
+                        val lastPinged = p.getString("last_pinged_update_ver", "")
+                        if (info.latestVersion != lastPinged) {
+                            p.edit().putString("last_pinged_update_ver", info.latestVersion).apply()
+                            postUpdateAvailableNotification(info.latestVersion, info.releaseUrl)
+                        }
+                    }
+                }
+                delay(24L * 60L * 60L * 1000L)
+            }
+        }
+    }
+
+    private fun postUpdateAvailableNotification(latestVersion: String, releaseUrl: String) {
+        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val viewIntent = PendingIntent.getActivity(
+            this,
+            5,
+            Intent(Intent.ACTION_VIEW, Uri.parse(releaseUrl)),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val notif = NotificationCompat.Builder(this, CHANNEL_ID_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_bridge)
+            .setContentTitle("BridgerDroid v$latestVersion available")
+            .setContentText("Tap to download the latest release.")
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(viewIntent)
+            .build()
+        runCatching { mgr.notify(UPDATE_NOTIF_ID, notif) }
     }
 
     private fun requestNotifListenerRebind() {
@@ -509,6 +552,7 @@ class BridgeForegroundService : Service() {
         private const val CHANNEL_ID_ALERTS = "bridgerdroid_alerts"
         private const val NOTIF_ID = 1001
         private const val EVENT_NOTIF_ID = 1002
+        private const val UPDATE_NOTIF_ID = 1003
         const val ACTION_STOP = "io.bridgerdroid.app.STOP_BRIDGE"
         const val ACTION_STOP_MEDIA_STREAMS = "io.bridgerdroid.app.STOP_MEDIA_STREAMS"
         const val ACTION_STOP_RINGING = "io.bridgerdroid.app.STOP_RINGING"

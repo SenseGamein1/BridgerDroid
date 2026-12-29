@@ -248,6 +248,7 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
             val info = UpdateChecker.checkLatest(context)
             val skipped = prefs.getString("skipped_update_ver", "")
             if (info.updateAvailable && info.latestVersion != skipped) {
+                prefs.edit().putString("last_pinged_update_ver", info.latestVersion).apply()
                 fullScreenUpdate = info
             }
         }
@@ -300,10 +301,6 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
             != PackageManager.PERMISSION_GRANTED
         ) {
             notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        val info = UpdateChecker.checkLatest(context)
-        if (info.updateAvailable) {
-            bannerMessage = "BridgerDroid v${info.latestVersion} available! Open More → About to update."
         }
     }
 

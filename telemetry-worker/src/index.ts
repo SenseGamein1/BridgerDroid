@@ -36,6 +36,23 @@ interface CachedRelease {
   dmg_url: string;
   linux_url: string;
   checksums_url: string;
+  degraded?: boolean;
+}
+
+function buildReleaseFromTag(repo: string, tagName: string, body = ""): CachedRelease {
+  const cleanVer = tagName.replace(/^v/, "");
+  const base = `https://github.com/${repo}/releases/download/${tagName}`;
+  return {
+    tag_name: tagName,
+    html_url: `https://github.com/${repo}/releases/tag/${tagName}`,
+    body,
+    exe_url: `${base}/BridgerDroid_${cleanVer}_x64-setup.exe`,
+    apk_url: `${base}/BridgerDroid-${tagName}-full.apk`,
+    apk_standard_url: `${base}/BridgerDroid-${tagName}-standard.apk`,
+    dmg_url: `https://github.com/${repo}/releases/tag/${tagName}`,
+    linux_url: `https://github.com/${repo}/releases/tag/${tagName}`,
+    checksums_url: `${base}/SHA256SUMS.txt`,
+  };
 }
 
 function githubHeaders(env: Env, accept = "application/vnd.github+json"): Record<string, string> {
@@ -50,61 +67,125 @@ function githubHeaders(env: Env, accept = "application/vnd.github+json"): Record
   return hdrs;
 }
 
+async function persistReleaseCache(
+  cache: Cache,
+  cacheKey: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  repo: string,
+  data: CachedRelease
+): Promise<void> {
+  const payloadJson = JSON.stringify(data);
+  ctx.waitUntil(
+    cache.put(
+      cacheKey,
+      new Response(payloadJson, {
+        headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300" },
+      })
+    )
+  );
+  // Write to D1 only when tag changes (near-zero writes/day on Free Tier)
+  ctx.waitUntil(
+    (async () => {
+      const existing = await env.DB.prepare("SELECT tag_name FROM release_cache WHERE repo = ?")
+        .bind(repo)
+        .first<{ tag_name: string }>()
+        .catch(() => null);
+      if (existing?.tag_name !== data.tag_name) {
+        await env.DB.prepare(
+          "INSERT INTO release_cache (repo, tag_name, payload_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(repo) DO UPDATE SET tag_name = excluded.tag_name, payload_json = excluded.payload_json, updated_at = excluded.updated_at"
+        )
+          .bind(repo, data.tag_name, payloadJson, Math.floor(Date.now() / 1000))
+          .run();
+      }
+    })().catch(() => {})
+  );
+}
+
 async function getLatestReleaseCached(env: Env, ctx: ExecutionContext): Promise<CachedRelease> {
   const repo = env.GITHUB_REPO || "SenseGamein1/BridgerDroid";
   const fallback: CachedRelease = {
-    tag_name: "v3.5.1",
-    html_url: `https://github.com/${repo}/releases/latest`,
-    body: "",
-    exe_url: `https://github.com/${repo}/releases/latest`,
-    apk_url: `https://github.com/${repo}/releases/latest`,
-    apk_standard_url: `https://github.com/${repo}/releases/latest`,
-    dmg_url: `https://github.com/${repo}/releases/latest`,
-    linux_url: `https://github.com/${repo}/releases/latest`,
-    checksums_url: `https://github.com/${repo}/releases/latest`,
+    ...buildReleaseFromTag(repo, "v3.6.1"),
+    degraded: true,
   };
-  const cacheKey = new Request(`https://cache.bridgerbase.local/latest/${repo}`);
+  // Bump cache key to latest-v2 so any stale v3.5.1 response is evicted immediately
+  const cacheKey = new Request(`https://cache.bridgerbase.local/latest-v2/${repo}`);
   const cache = caches.default;
   const hit = await cache.match(cacheKey);
   if (hit) {
     return (await hit.json()) as CachedRelease;
   }
+
+  // Layer 1: GitHub REST API (gives exact asset URLs + release notes)
   try {
     const resp = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
       headers: githubHeaders(env),
       signal: AbortSignal.timeout(5000),
     });
-    if (!resp.ok) return fallback;
-    const raw = (await resp.json()) as {
-      tag_name?: string;
-      html_url?: string;
-      body?: string;
-      assets?: Array<{ name: string; browser_download_url: string }>;
-    };
-    const assets = raw.assets || [];
-    const data: CachedRelease = {
-      tag_name: raw.tag_name || fallback.tag_name,
-      html_url: raw.html_url || fallback.html_url,
-      body: (raw.body || "").slice(0, 800),
-      exe_url: assets.find((a) => a.name.endsWith(".exe"))?.browser_download_url || fallback.html_url,
-      apk_url: assets.find((a) => a.name === "app-release.apk" || a.name.endsWith("-full.apk") || a.name.endsWith(".apk"))?.browser_download_url || fallback.html_url,
-      apk_standard_url: assets.find((a) => a.name.endsWith("-standard.apk"))?.browser_download_url || assets.find((a) => a.name.endsWith(".apk"))?.browser_download_url || fallback.html_url,
-      dmg_url: assets.find((a) => a.name.endsWith(".dmg"))?.browser_download_url || fallback.html_url,
-      linux_url: assets.find((a) => a.name.endsWith(".AppImage") || a.name.endsWith(".deb"))?.browser_download_url || fallback.html_url,
-      checksums_url: assets.find((a) => a.name === "SHA256SUMS.txt")?.browser_download_url || fallback.html_url,
-    };
-    ctx.waitUntil(
-      cache.put(
-        cacheKey,
-        new Response(JSON.stringify(data), {
-          headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300" },
-        })
-      )
-    );
-    return data;
+    if (resp.ok) {
+      const raw = (await resp.json()) as {
+        tag_name?: string;
+        html_url?: string;
+        body?: string;
+        assets?: Array<{ name: string; browser_download_url: string }>;
+      };
+      if (raw.tag_name && /^v?\d+\.\d+\.\d+$/.test(raw.tag_name)) {
+        const tag = raw.tag_name.startsWith("v") ? raw.tag_name : `v${raw.tag_name}`;
+        const assets = raw.assets || [];
+        const baseRel = buildReleaseFromTag(repo, tag, (raw.body || "").slice(0, 800));
+        const data: CachedRelease = {
+          tag_name: tag,
+          html_url: raw.html_url || baseRel.html_url,
+          body: baseRel.body,
+          exe_url: assets.find((a) => a.name.endsWith(".exe"))?.browser_download_url || baseRel.exe_url,
+          apk_url: assets.find((a) => a.name === "app-release.apk" || a.name.endsWith("-full.apk") || a.name.endsWith(".apk"))?.browser_download_url || baseRel.apk_url,
+          apk_standard_url: assets.find((a) => a.name.endsWith("-standard.apk"))?.browser_download_url || assets.find((a) => a.name.endsWith(".apk"))?.browser_download_url || baseRel.apk_standard_url,
+          dmg_url: assets.find((a) => a.name.endsWith(".dmg"))?.browser_download_url || baseRel.dmg_url,
+          linux_url: assets.find((a) => a.name.endsWith(".AppImage") || a.name.endsWith(".deb"))?.browser_download_url || baseRel.linux_url,
+          checksums_url: assets.find((a) => a.name === "SHA256SUMS.txt")?.browser_download_url || baseRel.checksums_url,
+        };
+        await persistReleaseCache(cache, cacheKey, env, ctx, repo, data);
+        return data;
+      }
+    }
   } catch {
-    return fallback;
+    // Fall through to zero-quota redirect check
   }
+
+  // Layer 2: Zero-quota GitHub web redirect (immune to REST API 60 req/hr shared-IP limits!)
+  try {
+    const redir = await fetch(`https://github.com/${repo}/releases/latest`, {
+      method: "HEAD",
+      redirect: "manual",
+      headers: { "User-Agent": "BridgerBase-Worker" },
+      signal: AbortSignal.timeout(4000),
+    });
+    const loc = redir.headers.get("Location") || "";
+    const m = loc.match(/\/releases\/tag\/(v\d+\.\d+\.\d+)/);
+    if (m?.[1]) {
+      const data = buildReleaseFromTag(repo, m[1]);
+      await persistReleaseCache(cache, cacheKey, env, ctx, repo, data);
+      return data;
+    }
+  } catch {
+    // Fall through to D1 persisted last-known release
+  }
+
+  // Layer 3: Last-known real release persisted in D1
+  const dbRow = await env.DB.prepare("SELECT payload_json FROM release_cache WHERE repo = ?")
+    .bind(repo)
+    .first<{ payload_json: string }>()
+    .catch(() => null);
+  if (dbRow?.payload_json) {
+    try {
+      const parsed = JSON.parse(dbRow.payload_json) as CachedRelease;
+      if (parsed.tag_name) return parsed;
+    } catch {
+      // Fall through to hardcoded latest
+    }
+  }
+
+  return fallback;
 }
 
 interface LiveGitHubStats {

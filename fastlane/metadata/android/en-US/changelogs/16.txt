@@ -1,0 +1,6 @@
+BridgerDroid v3.6.1:
+- Fixed Windows desktop window failing to reopen from tray hibernation or clicking the Desktop shortcut (forces visible=true and recreates WebView2 off the UI thread to prevent hangs)
+- Fixed window close-to-tray using async destroy to match OS close handling
+- Fixed BridgerBase /v1/check returning stale v3.5.1 when GitHub REST API rate-limits Cloudflare Workers (added zero-quota GitHub redirect lookup, D1 release_cache persistence & degraded-mode client fallback)
+- Added one-time-per-release background update notification ping on both Windows and Android (respects auto-update toggle; zero spam)
+- Removed duplicate Android startup update check

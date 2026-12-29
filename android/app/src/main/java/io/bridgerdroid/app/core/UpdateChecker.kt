@@ -71,7 +71,10 @@ object UpdateChecker {
                         .putBoolean("first_checkin_done", true)
                         .apply()
                 }
-                return@withContext parseRelease(hubRes, current)
+                // If BridgerBase signals degraded fallback, transparently cross-check GitHub API
+                if (!hubRes.optBoolean("degraded", false)) {
+                    return@withContext parseRelease(hubRes, current)
+                }
             }
         }
 

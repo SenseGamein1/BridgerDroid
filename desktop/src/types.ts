@@ -100,6 +100,7 @@ export interface AppSettings {
   remote_mode_enabled: boolean;
   remote_peer_ip: string;
   auto_update_check: boolean;
+  last_pinged_update_ver?: string;
   telemetry_checkin_enabled: boolean;
   last_checkin_day: string;
   first_checkin_done: boolean;

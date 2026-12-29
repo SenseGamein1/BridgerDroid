@@ -1424,10 +1424,14 @@ fn submit_feedback_to_hub(
 
 #[tauri::command]
 fn check_for_updates(state: State<'_, AppState>, force: Option<bool>) -> UpdateCheckResult {
+    check_for_updates_impl(&state, force.unwrap_or(false))
+}
+
+fn check_for_updates_impl(state: &AppState, force: bool) -> UpdateCheckResult {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let fallback_url = "https://github.com/SenseGamein1/BridgerDroid/releases/latest".to_string();
     let snap = state.settings.lock().expect("settings lock").clone();
-    if !force.unwrap_or(false) && !snap.auto_update_check {
+    if !force && !snap.auto_update_check {
         return UpdateCheckResult {
             current_version: current,
             latest_version: String::new(),
@@ -1456,7 +1460,14 @@ fn check_for_updates(state: State<'_, AppState>, force: Option<bool>) -> UpdateC
                 g.first_checkin_done = true;
                 let _ = save_settings_to(&settings_path(), &g);
             }
-            raw_opt = Some(resp);
+            // If BridgerBase signals degraded fallback, transparently cross-check GitHub API
+            let is_degraded = serde_json::from_str::<serde_json::Value>(&resp)
+                .ok()
+                .and_then(|v| v.get("degraded").and_then(|d| d.as_bool()))
+                .unwrap_or(false);
+            if !is_degraded {
+                raw_opt = Some(resp);
+            }
         }
     }
 
@@ -1622,12 +1633,24 @@ fn window_close_to_tray(app: AppHandle) {
             .unwrap_or(true);
         st.gallery.trim_memory_cache();
         st.notifications.trim_memory_caches();
+        let _ = w.hide();
         if hibernate {
-            let _ = w.destroy();
+            let h = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(160));
+                let h2 = h.clone();
+                let _ = h.run_on_main_thread(move || {
+                    if let Some(win) = h2.get_webview_window("main") {
+                        if !win.is_visible().unwrap_or(false) {
+                            let _ = win.destroy();
+                            h2.state::<AppState>().platform.trim_working_set();
+                        }
+                    }
+                });
+            });
         } else {
-            let _ = w.hide();
+            st.platform.trim_working_set();
         }
-        st.platform.trim_working_set();
     }
 }
 
@@ -2171,14 +2194,69 @@ fn reset_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
     Ok(def)
 }
 
+static MAIN_WINDOW_BUILDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 fn show_or_recreate_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.show();
+        let h = app.clone();
         let _ = win.unminimize();
+        let _ = win.show();
         let _ = win.set_focus();
-    } else if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() {
-        let _ = tauri::WebviewWindowBuilder::from_config(app, &cfg).and_then(|b| b.build());
+        let _ = app.run_on_main_thread(move || {
+            if let Some(w) = h.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        });
+        return;
     }
+    if MAIN_WINDOW_BUILDING
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        return;
+    }
+    let Some(mut cfg) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+    else {
+        MAIN_WINDOW_BUILDING.store(false, std::sync::atomic::Ordering::SeqCst);
+        return;
+    };
+    // CRITICAL: tauri.conf.json sets "visible": false for zero-taskbar startup.
+    // Force visible=true when recreating after tray hibernation and build off the
+    // Windows UI thread to prevent WebView2 wry#583 / wry#1665 deadlocks.
+    cfg.visible = true;
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        let res = tauri::WebviewWindowBuilder::from_config(&app_handle, &cfg)
+            .and_then(|b| b.visible(true).build());
+        MAIN_WINDOW_BUILDING.store(false, std::sync::atomic::Ordering::SeqCst);
+        match res {
+            Ok(win) => {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+            Err(e) => {
+                app_handle
+                    .state::<AppState>()
+                    .diag
+                    .warn("Window", format!("Failed to recreate main window: {e}"));
+            }
+        }
+    });
 }
 
 fn hide_flyout_window(app: &AppHandle) {
@@ -2357,6 +2435,25 @@ pub fn run() {
         .find(|w| w[0] == "--send-file")
         .map(|w| w[1].clone());
     let platform: Arc<dyn PlatformBackend> = Arc::from(platform::create_backend());
+
+    // CRITICAL: Check single-instance BEFORE binding ports, running netsh, or building
+    // WebView2 in tauri::Builder — otherwise a second launch can deadlock inside WebView2
+    // initialization on 'Tao Thread Event Target' before setup() ever runs!
+    let wake_app_slot: Arc<Mutex<Option<AppHandle>>> = Arc::new(Mutex::new(None));
+    let wake_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let wake_slot_cb = Arc::clone(&wake_app_slot);
+    let wake_pending_cb = Arc::clone(&wake_pending);
+    let is_primary = platform.try_acquire_single_instance(Box::new(move || {
+        if let Some(app_h) = wake_slot_cb.lock().ok().and_then(|g| g.clone()) {
+            show_or_recreate_main_window(&app_h);
+        } else {
+            wake_pending_cb.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }));
+    if !is_primary {
+        std::process::exit(0);
+    }
+
     let settings = load_settings_from(&settings_path());
     if settings.launch_on_startup {
         let _ = platform.set_launch_on_startup(true);
@@ -2479,19 +2576,8 @@ pub fn run() {
     tauri::Builder::default()
         .manage(state)
         .setup(move |app| {
-            let wake_handle = app.handle().clone();
-            let is_primary = app
-                .state::<AppState>()
-                .platform
-                .try_acquire_single_instance(Box::new(move || {
-                    let h = wake_handle.clone();
-                    let _ = wake_handle.run_on_main_thread(move || {
-                        show_or_recreate_main_window(&h);
-                    });
-                }));
-            if !is_primary {
-                std::process::exit(0);
-            }
+            *wake_app_slot.lock().expect("wake slot lock") = Some(app.handle().clone());
+            let woke_early = wake_pending.swap(false, std::sync::atomic::Ordering::SeqCst);
 
             let hotkey_handle = app.handle().clone();
             app.state::<AppState>()
@@ -2600,8 +2686,51 @@ pub fn run() {
                 }),
             );
 
+            // Background once-per-release update ping (respects auto_update_check; zero spam)
+            let upd_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(tokio::time::Duration::from_secs(45)).await;
+                let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(86400));
+                loop {
+                    interval.tick().await;
+                    let h_bg = upd_handle.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let st = h_bg.state::<AppState>();
+                        let (auto_chk, last_pinged) = st
+                            .settings
+                            .lock()
+                            .map(|s| (s.auto_update_check, s.last_pinged_update_ver.clone()))
+                            .unwrap_or((true, String::new()));
+                        if !auto_chk {
+                            return;
+                        }
+                        let res = check_for_updates_impl(&st, false);
+                        if res.update_available
+                            && !res.latest_version.is_empty()
+                            && res.latest_version != last_pinged
+                        {
+                            {
+                                let mut g = st.settings.lock().expect("settings lock");
+                                g.last_pinged_update_ver = res.latest_version.clone();
+                                let _ = save_settings_to(&settings_path(), &g);
+                            }
+                            let _ = h_bg.emit("bridgerdroid-update", &res);
+                            st.platform.show_native_toast(
+                                &format!("BridgerDroid v{} available", res.latest_version),
+                                "Open BridgerDroid to review & install the update.",
+                            );
+                            st.diag.info(
+                                "Updater",
+                                format!("Sent one-time update ping for v{}", res.latest_version),
+                            );
+                        }
+                    })
+                    .await;
+                }
+            });
+
             // Zero-taskbar startup: window starts hidden (`visible: false`); only show if launched interactively
-            if start_minimized {
+            if start_minimized && !woke_early {
                 let st = app.state::<AppState>();
                 if let Some(win) = app.get_webview_window("main") {
                     let hibernate = st
@@ -2616,6 +2745,10 @@ pub fn run() {
                     }
                 }
                 st.platform.trim_working_set();
+            } else if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
             } else {
                 show_or_recreate_main_window(app.handle());
             }
