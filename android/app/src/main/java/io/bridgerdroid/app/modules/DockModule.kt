@@ -66,6 +66,11 @@ class DockModule(private val session: SessionClient) {
     private val _mixer = MutableStateFlow(MixerStateUi())
     val mixer: StateFlow<MixerStateUi> = _mixer.asStateFlow()
 
+    private val _lastPcScreenUrl = MutableStateFlow<String?>(null)
+    val lastPcScreenUrl: StateFlow<String?> = _lastPcScreenUrl.asStateFlow()
+
+    @Volatile var onTabHandoff: ((url: String, title: String, openImmediately: Boolean) -> Unit)? = null
+
     private var inboundJob: Job? = null
 
     fun start(scope: CoroutineScope) {
@@ -81,6 +86,16 @@ class DockModule(private val session: SessionClient) {
                         }
                     }
                     env.hasAudioMixerState() -> updateMixer(env.audioMixerState)
+                    env.hasTabHandoff() -> {
+                        val tab = env.tabHandoff
+                        val url = tab.url.trim()
+                        if (url.startsWith("http://") || url.startsWith("https://")) {
+                            if (url.contains(":53326")) {
+                                _lastPcScreenUrl.value = url
+                            }
+                            onTabHandoff?.invoke(url, tab.title, tab.openImmediately)
+                        }
+                    }
                 }
             }
         }

@@ -1260,13 +1260,31 @@ private fun ConnectScreen(
             }
 
             item(key = "home_quick_actions") {
+                var confirmPowerAction by remember { mutableStateOf<Pair<String, io.bridgerdroid.app.proto.PowerAction>?>(null) }
+                confirmPowerAction?.let { (label, act) ->
+                    AlertDialog(
+                        onDismissRequest = { confirmPowerAction = null },
+                        title = { Text("$label PC?") },
+                        text = { Text("Send the $label command to ${sessionState.peerName ?: "your PC"} right now?") },
+                        confirmButton = {
+                            Button(onClick = {
+                                confirmPowerAction = null
+                                service?.dockModule?.sendPower(scope, act)
+                                onBanner("Sent $label PC command")
+                            }) { Text(label) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmPowerAction = null }) { Text("Cancel") }
+                        }
+                    )
+                }
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Quick Actions", style = MaterialTheme.typography.titleMedium)
+                        Text("Remote PC Power & Shortcuts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(modifier = Modifier.weight(1f), onClick = onOpenDock) {
                                 Text("Desk Stand", maxLines = 1)
@@ -1274,20 +1292,42 @@ private fun ConnectScreen(
                             OutlinedButton(modifier = Modifier.weight(1f), onClick = onOpenTrackpad) {
                                 Text("Trackpad", maxLines = 1)
                             }
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(modifier = Modifier.weight(1f), onClick = onOpenFeatures) {
                                 Text("Modules", maxLines = 1)
                             }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    service?.dockModule?.sendPower(scope, io.bridgerdroid.app.proto.PowerAction.POWER_LOCK)
+                                    onBanner("Locked PC")
+                                }
+                            ) { Text("Lock", maxLines = 1) }
+                            OutlinedButton(
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    service?.dockModule?.sendPower(scope, io.bridgerdroid.app.proto.PowerAction.POWER_MONITOR_OFF)
+                                    onBanner("Turned off PC display")
+                                }
+                            ) { Text("Display Off", maxLines = 1) }
                             OutlinedButton(
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     service?.dockModule?.sendPower(scope, io.bridgerdroid.app.proto.PowerAction.POWER_SLEEP)
                                     onBanner("Sent Sleep PC command")
                                 }
-                            ) {
-                                Text("Sleep PC", maxLines = 1)
-                            }
+                            ) { Text("Sleep", maxLines = 1) }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                modifier = Modifier.weight(1f),
+                                onClick = { confirmPowerAction = "Restart" to io.bridgerdroid.app.proto.PowerAction.POWER_RESTART }
+                            ) { Text("Restart PC", maxLines = 1) }
+                            TextButton(
+                                modifier = Modifier.weight(1f),
+                                onClick = { confirmPowerAction = "Shut Down" to io.bridgerdroid.app.proto.PowerAction.POWER_SHUTDOWN }
+                            ) { Text("Shut Down", color = MaterialTheme.colorScheme.error, maxLines = 1) }
                         }
                     }
                 }

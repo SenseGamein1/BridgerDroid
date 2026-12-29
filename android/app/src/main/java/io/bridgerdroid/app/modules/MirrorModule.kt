@@ -154,6 +154,7 @@ class MirrorModule(
 
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
             setInteger(MediaFormat.KEY_BIT_RATE, p.bitrateBps)
             setInteger(MediaFormat.KEY_FRAME_RATE, p.maxFps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)

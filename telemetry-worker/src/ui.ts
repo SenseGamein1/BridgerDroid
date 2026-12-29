@@ -537,7 +537,7 @@ export function renderHomePage(
     <section id="roadmap" aria-label="Future goals and roadmap">
       <div class="section-eyebrow">Future Goals &amp; Roadmap</div>
       <h2 class="section-title">What we're building next.</h2>
-      <p class="section-desc">Combining the best of GlideX, PC Remote (Monect), KDE Connect, and native Linux/Apple continuity — still zero-bloat, local-first, and open source. Vote or pitch ideas on <a href="/feedback" style="color:var(--text);text-decoration:underline;text-underline-offset:2px">Feedback &amp; Roadmap</a>.</p>
+      <p class="section-desc">Combining the best of extended displays, PC Remote (Monect), KDE Connect, and native Linux/Apple continuity — still zero-bloat, local-first, and open source. Vote or pitch ideas on <a href="/feedback" style="color:var(--text);text-decoration:underline;text-underline-offset:2px">Feedback &amp; Roadmap</a>.</p>
       <div class="roadmap-grid">
         <article class="rm-card">
           <div class="rm-top"><span class="rm-cat">Linux Desktop</span><span class="rm-status ip">In Progress</span></div>
@@ -550,12 +550,12 @@ export function renderHomePage(
           <p>Automated open-source signing (eliminating Windows SmartScreen &amp; macOS Gatekeeper warnings), reproducible F-Droid / IzzyOnDroid builds, plus official Winget, Scoop &amp; Homebrew packages.</p>
         </article>
         <article class="rm-card">
-          <div class="rm-top"><span class="rm-cat">GlideX-Style Display</span><span class="rm-status pl">Planned</span></div>
+          <div class="rm-top"><span class="rm-cat">Wireless Display</span><span class="rm-status ip">Live &amp; Expanding</span></div>
           <h3>Extend / Mirror PC as a 2nd Monitor</h3>
           <p>Turn any Android tablet or phone into a silky low-latency extended PC display over USB or LAN — with touch input, stylus passthrough, and automatic resolution/DPI matching.</p>
         </article>
         <article class="rm-card">
-          <div class="rm-top"><span class="rm-cat">GlideX-Style Control</span><span class="rm-status pl">Planned</span></div>
+          <div class="rm-top"><span class="rm-cat">Multi-Device Control</span><span class="rm-status pl">Planned</span></div>
           <h3>Cross-OS Unify Control &amp; Roaming</h3>
           <p>Push your cursor effortlessly off any screen edge across Windows, Linux, macOS, phones, and tablets — sharing clipboard and drag-drop files seamlessly without switching hotkeys.</p>
         </article>
@@ -998,8 +998,8 @@ document.getElementById('fbSend').addEventListener('click', async ()=>{
 const PLANNED_ROADMAP = [
   { category: 'linux', status: 'in-progress', message: 'Full Wayland remote input (libei / xdg-desktop-portal), PipeWire screen & audio streaming, Flatpak & AUR packages' },
   { category: 'security', status: 'in-progress', message: 'Free open-source code signing for Windows & macOS installers + reproducible F-Droid / IzzyOnDroid, Winget, Scoop & Homebrew channels' },
-  { category: 'glidex', status: 'planned', message: 'Extend or Mirror PC display to any Android tablet/phone as a wired USB or LAN 2nd monitor with touch & stylus support' },
-  { category: 'glidex', status: 'planned', message: 'Cross-OS Unify Control: glide mouse, keyboard, clipboard & drag-drop files seamlessly across Windows, Linux, macOS & Android' },
+  { category: 'display', status: 'in-progress', message: 'Extend or Mirror PC display to any Android tablet/phone as a wired USB or LAN 2nd monitor with touch & stylus support' },
+  { category: 'control', status: 'planned', message: 'Cross-OS Unify Control: glide mouse, keyboard, clipboard & drag-drop files seamlessly across Windows, Linux, macOS & Android' },
   { category: 'pc-remote', status: 'planned', message: 'Monect-style virtual Xbox/XInput gamepad, gyroscope steering wheel, laser air-mouse & customizable gaming macro layouts' },
   { category: 'ios/macos', status: 'planned', message: 'Native SwiftUI iOS & iPadOS companion app + full macOS ScreenCaptureKit & CoreAudio parity' },
   { category: 'wireless', status: 'planned', message: 'Wireless ADB auto-pair via mDNS QR, BLE proximity wake/auto-lock & encrypted multi-PC .bprofile sync' },

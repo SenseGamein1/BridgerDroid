@@ -1,0 +1,10 @@
+BridgerDroid v3.7.0:
+- Fixed Pop-Out PiP screen share stalling (dynamic H.264 SPS profile parsing, subscribe-before-snapshot order, keyframe-safe decoding & zero-re-render canvas painting)
+- Fixed Camera zoom, filter, lens, and torch sync across Windows & Android with live in-place Camera2 updates (no restart lag!) and reusable filter bitmaps
+- Fixed externally copied images turning into symbols on clipboard (reads image/* URIs before text coercion with API 28+ ImageDecoder support)
+- Added "Send key = Enter" option on Phone keyboard & clear background copy sync toast ("Copied to clipboard — you can paste it on your connected PC")
+- Removed trademarked name references and fixed the PC Second Screen phone button (now handles TabHandoff & opens browser directly with copyable link)
+- Moved Remote PC Power (with Restart/Shut Down confirmation) onto Home & upgraded Sketch Pad into a Sketch & Signature Studio (Pen, Highlighter, Eraser, Brush Slider, Backgrounds, Save PNG)
+- Upgraded PC Dock & Windows Audio Mixer with chunky tactile capsule sliders, percentage badges, and -5%/+5% step nudges
+- Unified More section (Settings, Clipboard, Logs, About) with clean readability, collapsible Termux hook, and clean device security details
+- Fixed GitHub Release workflow caching, macOS runner capacity handling & APK signing preservation

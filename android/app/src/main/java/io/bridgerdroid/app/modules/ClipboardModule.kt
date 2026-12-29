@@ -94,6 +94,28 @@ class ClipboardModule(
     val syncImagesEnabled: StateFlow<Boolean> = _syncImagesEnabled.asStateFlow()
     private val _maxImageMb = MutableStateFlow(prefs.getInt("clip_max_img_mb", 4))
     val maxImageMb: StateFlow<Int> = _maxImageMb.asStateFlow()
+    private val _syncToastEnabled = MutableStateFlow(prefs.getBoolean("clip_sync_toast", true))
+    val syncToastEnabled: StateFlow<Boolean> = _syncToastEnabled.asStateFlow()
+    @Volatile var onBackgroundSyncedToast: ((String) -> Unit)? = null
+    @Volatile private var lastSyncToastMs: Long = 0L
+
+    fun setSyncToastEnabled(enabled: Boolean) {
+        _syncToastEnabled.value = enabled
+        prefs.edit().putBoolean("clip_sync_toast", enabled).apply()
+    }
+
+    private fun maybeNotifySyncedToPc(kindLabel: String) {
+        if (!_syncToastEnabled.value || !session.state.value.connected) return
+        val now = System.currentTimeMillis()
+        if (now - lastSyncToastMs < 2500L) return
+        lastSyncToastMs = now
+        val msg = if (kindLabel == "image") {
+            "Image copied to clipboard — you can paste it on your connected PC"
+        } else {
+            "Copied to clipboard — you can paste it on your connected PC"
+        }
+        onBackgroundSyncedToast?.invoke(msg)
+    }
 
     fun setAutoSyncEnabled(enabled: Boolean) {
         _autoSyncEnabled.value = enabled
@@ -260,22 +282,35 @@ class ClipboardModule(
     private fun readAndPushClipboardDetailed(scope: CoroutineScope, silentIfEmpty: Boolean): ClipReadResult {
         val clip = runCatching { clipboard.primaryClip }.getOrNull()
         val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-        // 1) Try text first
-        val text = item?.coerceToText(context)?.toString()?.trim().orEmpty()
-        if (text.isNotEmpty()) {
-            return pushTextDetailed(scope, text, sensitive = false)
-        }
-        // 2) Try image URI on clipboard (e.g., Copy Image in Chrome/Gallery)
+        // 1) Check image URI FIRST so coerceToText() never turns a content:// image URI into garbage symbols!
         val uri = item?.uri
-        if (uri != null && _syncImagesEnabled.value) {
+        if (uri != null) {
             val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
-            if (mime.startsWith("image/")) {
+            val descHasImage = clip.description?.hasMimeType("image/*") == true
+            if (mime.startsWith("image/") || descHasImage) {
+                if (!_syncImagesEnabled.value) return ClipReadResult.DUPLICATE_OR_SUPPRESSED
                 val maxBytes = _maxImageMb.value * 1024 * 1024
                 val bytes = readCompressedImageSafe(uri, maxBytes)
                 if (bytes != null && bytes.isNotEmpty()) {
-                    return pushImagePngDetailed(scope, bytes, "Copied Image")
+                    val res = pushImagePngDetailed(scope, bytes, "Copied Image")
+                    if (res == ClipReadResult.SYNCED_NEW && silentIfEmpty) {
+                        maybeNotifySyncedToPc("image")
+                    }
+                    return res
                 }
+                return ClipReadResult.EMPTY_OR_BLOCKED
             }
+        }
+        // 2) Plain text only (avoid coercing arbitrary binary/file URIs into garbage text)
+        val rawText = item?.text?.toString()?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: if (uri == null) item?.coerceToText(context)?.toString()?.trim().orEmpty() else ""
+        if (rawText.isNotEmpty() && !rawText.startsWith("content://") && !rawText.startsWith("file://")) {
+            val res = pushTextDetailed(scope, rawText, sensitive = false)
+            if (res == ClipReadResult.SYNCED_NEW && silentIfEmpty) {
+                maybeNotifySyncedToPc("text")
+            }
+            return res
         }
         if (!silentIfEmpty) {
             DiagnosticsLog.warn("Clipboard", "Clipboard empty or blocked — run ADB Booster or enable Auto-Clipboard Accessibility")
@@ -284,18 +319,33 @@ class ClipboardModule(
     }
 
     private fun readCompressedImageSafe(uri: android.net.Uri, maxBytes: Int): ByteArray? = runCatching {
-        val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
-        if (raw.size <= maxBytes && raw.size <= 1_500_000) return@runCatching raw
-        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
-        var sample = 1
-        while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) {
-            sample *= 2
-        }
-        val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
-        val bmp = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, opts) ?: return@runCatching null
+        // Use ImageDecoder on API 28+ (supports PNG/JPEG/WebP/GIF/HEIC cleanly in software ARGB_8888)
+        val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val src = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
+            android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width
+                val h = info.size.height
+                if (w > 1600 || h > 1600) {
+                    val scale = 1600f / maxOf(w, h).toFloat()
+                    decoder.setTargetSize((w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1))
+                }
+            }
+        } else {
+            val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) {
+                sample *= 2
+            }
+            android.graphics.BitmapFactory.decodeByteArray(
+                raw, 0, raw.size,
+                android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            )
+        } ?: return@runCatching null
         val out = java.io.ByteArrayOutputStream()
-        bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, out)
+        bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 92, out)
         bmp.recycle()
         val encoded = out.toByteArray()
         if (encoded.size <= maxBytes) encoded else null

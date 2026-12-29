@@ -20,7 +20,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -57,6 +56,7 @@ fun ClipboardScreen(
     val autoSyncOn by (service?.clipboardModule?.autoSyncEnabled?.collectAsState() ?: remember { mutableStateOf(true) })
     val syncImagesOn by (service?.clipboardModule?.syncImagesEnabled?.collectAsState() ?: remember { mutableStateOf(true) })
     val maxImgMb by (service?.clipboardModule?.maxImageMb?.collectAsState() ?: remember { mutableStateOf(4) })
+    val syncToastOn by (service?.clipboardModule?.syncToastEnabled?.collectAsState() ?: remember { mutableStateOf(true) })
     var search by remember { mutableStateOf("") }
     var draftText by remember { mutableStateOf("") }
     var markSensitive by remember { mutableStateOf(false) }
@@ -108,6 +108,14 @@ fun ClipboardScreen(
                     ) {
                         Text("Sync copied images (downscales >1600px)", style = MaterialTheme.typography.bodySmall)
                         Switch(checked = syncImagesOn, onCheckedChange = { service?.clipboardModule?.setSyncImagesEnabled(it) })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Confirm toast when copied to PC", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = syncToastOn, onCheckedChange = { service?.clipboardModule?.setSyncToastEnabled(it) })
                     }
                     if (syncImagesOn) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -223,7 +231,11 @@ fun ClipboardScreen(
                     item = item,
                     onCopy = {
                         service?.clipboardModule?.copyToLocal(item)
-                        onBanner("Copied to phone clipboard")
+                        val connected = service?.session?.state?.value?.connected == true
+                        onBanner(
+                            if (connected) "Copied to clipboard — you can paste it on your connected PC"
+                            else "Copied to phone clipboard"
+                        )
                     },
                     onPin = { service?.clipboardModule?.togglePin(item.id) },
                     onDelete = { service?.clipboardModule?.deleteItem(item.id) }

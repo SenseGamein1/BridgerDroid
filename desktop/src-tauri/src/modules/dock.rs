@@ -915,6 +915,28 @@ impl DockAndPeripheralsModule {
                                 me.diag.info("TabHandoff", format!("Opened URL from phone: {}", tab.url));
                             }
                         }
+                        Some(v1::envelope::Payload::LinkNotice(notice)) => {
+                            if notice.kind == "camera_state" {
+                                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&notice.body) {
+                                    if let Some(active) = v.get("active").and_then(|x| x.as_bool()) {
+                                        let mut g = me.inner.lock().expect("dock lock");
+                                        g.webcam_active = active;
+                                        if !active {
+                                            g.latest_camera_frame = None;
+                                        }
+                                    }
+                                    if let Some(h) = me.app_handle.lock().expect("dock app_handle lock").as_ref() {
+                                        for label in ["main", "pip"] {
+                                            if let Some(win) = h.get_webview_window(label) {
+                                                if win.is_visible().unwrap_or(false) {
+                                                    let _ = h.emit_to(label, "bridgerdroid-camera-state", &v);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         Some(v1::envelope::Payload::AudioPacket(pkt)) => {
                             let is_mic = pkt.direction == v1::AudioStreamDirection::AudioPhoneMicToPc as i32;
                             let is_phone_sys = pkt.direction == v1::AudioStreamDirection::AudioPhoneSysToPc as i32;

@@ -270,6 +270,9 @@ fun PermissionHealthScreen(
                 val prefs = remember(context) { context.getSharedPreferences("bridgerdroid_prefs", Context.MODE_PRIVATE) }
                 var wolMac by remember(refreshTick) { mutableStateOf(prefs.getString("pc_mac_address", "").orEmpty()) }
                 var wolBcast by remember { mutableStateOf(prefs.getString("pc_wol_broadcast", "255.255.255.255").orEmpty()) }
+                val termuxEnabled = remember(service, refreshTick) {
+                    service?.moduleManager?.isEnabled("termux_hooks") == true
+                }
                 val scope = rememberCoroutineScope()
                 val clipMgr = LocalClipboardManager.current
 
@@ -520,28 +523,47 @@ fun PermissionHealthScreen(
                         }
                     }
 
-                    if (BuildConfig.IS_FULL_EDITION) {
+                    if (BuildConfig.IS_FULL_EDITION && termuxEnabled) {
                         item(key = "termux_card") {
                             val tok = remember(service) { EditionCapabilities.termuxLocalToken() }
+                            var showCurl by remember { mutableStateOf(false) }
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(22.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                             ) {
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Termux Power-User CLI Hook", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text("Termux Power-User Hook", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        "POST to http://127.0.0.1:53319/notify or /clipboard with Bearer token:",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        "Local endpoint ready on 127.0.0.1:53319 for scripts and build alerts.",
+                                        style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     if (tok.isNotBlank()) {
-                                        val curl = "curl -H \"Authorization: Bearer $tok\" -X POST http://127.0.0.1:53319/notify -d '{\"title\":\"Termux\",\"text\":\"Build done!\"}'"
-                                        Text(curl, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
-                                        OutlinedButton(onClick = {
-                                            clipMgr.setText(AnnotatedString(curl))
-                                            onBanner("Copied Termux curl command!")
-                                        }) { Text("Copy curl Snippet") }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(onClick = { showCurl = !showCurl }) {
+                                                Text(if (showCurl) "Hide Command" else "Show curl Command")
+                                            }
+                                            OutlinedButton(onClick = {
+                                                val curl = "curl -H \"Authorization: Bearer $tok\" -X POST http://127.0.0.1:53319/notify -d '{\"title\":\"Termux\",\"text\":\"Build done!\"}'"
+                                                clipMgr.setText(AnnotatedString(curl))
+                                                onBanner("Copied Termux curl command!")
+                                            }) { Text("Copy") }
+                                        }
+                                        if (showCurl) {
+                                            val curl = "curl -H \"Authorization: Bearer $tok\" -X POST http://127.0.0.1:53319/notify -d '{\"title\":\"Termux\",\"text\":\"Build done!\"}'"
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                            ) {
+                                                Text(
+                                                    curl,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    modifier = Modifier.padding(10.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -708,28 +730,106 @@ fun PermissionHealthScreen(
 @Composable
 private fun EmbeddedLogsView() {
     val logs by DiagnosticsLog.entries.collectAsState()
-    val reversed = remember(logs) { logs.asReversed() }
-
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Live Diagnostics (${logs.size})", style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = { DiagnosticsLog.clear() }) { Text("Clear") }
+    val clipMgr = LocalClipboardManager.current
+    var filterLevel by remember { mutableStateOf("ALL") }
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(logs, filterLevel, query) {
+        logs.asReversed().filter { row ->
+            (filterLevel == "ALL" || row.level.equals(filterLevel, ignoreCase = true)) &&
+                (query.isBlank() || row.message.contains(query, true) || row.component.contains(query, true))
         }
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            items(reversed, key = { it.id }, contentType = { "log_row" }) { item ->
-                Text(
-                    "${item.timestamp} [${item.level}] ${item.component}: ${item.message}",
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall
-                )
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "logs_header") {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Live Diagnostics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${filtered.size} of ${logs.size} events captured locally",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row {
+                            TextButton(onClick = {
+                                val text = filtered.take(100).joinToString("\n") { "${it.timestamp} [${it.level}] ${it.component}: ${it.message}" }
+                                clipMgr.setText(AnnotatedString(text))
+                            }) { Text("Copy") }
+                            TextButton(onClick = { DiagnosticsLog.clear() }) { Text("Clear") }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("Search logs") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("ALL", "INFO", "WARN").forEach { lvl ->
+                            FilterChip(
+                                selected = filterLevel == lvl,
+                                onClick = { filterLevel = lvl },
+                                label = { Text(lvl.lowercase().replaceFirstChar { it.uppercase() }) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (filtered.isEmpty()) {
+            item(key = "logs_empty") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Text(
+                        "No matching diagnostic events yet.",
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            items(filtered, key = { it.id }, contentType = { "log_row" }) { item ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                item.component,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (item.level.equals("WARN", true)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            )
+                            Text(item.timestamp, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(item.message, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
             }
         }
     }
@@ -966,27 +1066,53 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
             }
         }
         item(key = "id") {
+            var showSecDetails by remember { mutableStateOf(false) }
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        IdentityManager.friendlyDeviceName(service?.identity?.deviceName),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "TLS SPKI: ${service?.identity?.spkiSha256?.take(32).orEmpty()}...",
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        "LAN pairing requires a valid 6-digit PIN or QR code with TLS 1.3 pinned ECDSA P-256 certs.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                IdentityManager.friendlyDeviceName(service?.identity?.deviceName),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "End-to-end encrypted · TLS 1.3",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFF6EE7B7)
+                            )
+                        }
+                        TextButton(onClick = { showSecDetails = !showSecDetails }) {
+                            Text(if (showSecDetails) "Hide" else "Details")
+                        }
+                    }
+                    if (showSecDetails) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    "Certificate Fingerprint: ${service?.identity?.spkiSha256?.take(24).orEmpty()}…",
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    "LAN pairing requires a valid 6-digit PIN or QR code with pinned ECDSA P-256 certificates.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

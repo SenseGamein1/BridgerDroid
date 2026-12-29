@@ -278,7 +278,7 @@ fun SmoothSparkline(
     }
 }
 
-/** 3. Clean Slider without M3 end-dot and with safe horizontal padding */
+/** 3. Expressive Chunky Capsule Slider with distinct tactile handle & safe padding */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BridgerSlider(
@@ -288,6 +288,8 @@ fun BridgerSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     onValueChangeFinished: (() -> Unit)? = null,
     enabled: Boolean = true,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    trackHeightDp: Int = 16,
 ) {
     Slider(
         value = value,
@@ -295,13 +297,35 @@ fun BridgerSlider(
         onValueChangeFinished = onValueChangeFinished,
         valueRange = valueRange,
         enabled = enabled,
-        modifier = modifier.padding(horizontal = 4.dp),
+        modifier = modifier.height((trackHeightDp + 22).dp),
+        colors = SliderDefaults.colors(
+            thumbColor = accentColor,
+            activeTrackColor = accentColor,
+            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            disabledThumbColor = MaterialTheme.colorScheme.outline,
+            disabledActiveTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+        ),
+        thumb = {
+            Box(
+                modifier = Modifier
+                    .width(8.dp)
+                    .height((trackHeightDp + 16).dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (enabled) accentColor else MaterialTheme.colorScheme.outline)
+            )
+        },
         track = { sliderState ->
             SliderDefaults.Track(
                 sliderState = sliderState,
                 drawStopIndicator = {},
-                thumbTrackGapSize = 4.dp,
-                modifier = Modifier.height(6.dp),
+                thumbTrackGapSize = 6.dp,
+                colors = SliderDefaults.colors(
+                    activeTrackColor = accentColor,
+                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                ),
+                modifier = Modifier
+                    .height(trackHeightDp.dp)
+                    .clip(RoundedCornerShape(999.dp)),
             )
         },
     )

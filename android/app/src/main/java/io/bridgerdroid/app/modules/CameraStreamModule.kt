@@ -56,6 +56,23 @@ class CameraStreamModule(
     private val _filter = MutableStateFlow("none")
     val filter: StateFlow<String> = _filter.asStateFlow()
 
+    private val _lens = MutableStateFlow("front")
+    val lens: StateFlow<String> = _lens.asStateFlow()
+
+    private val _torch = MutableStateFlow(false)
+    val torch: StateFlow<Boolean> = _torch.asStateFlow()
+
+    private var activeScopeRef: CoroutineScope? = null
+    private var activeWidth: Int = 640
+    private var activeHeight: Int = 480
+    private var activeFps: Int = 20
+    private var lastAppliedZoom: Float = 1.0f
+    @Volatile private var lastCamStatePushMs: Long = 0L
+    private var filterDstBmp: Bitmap? = null
+    private var filterCanvas: Canvas? = null
+    private val filterPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val filterOut = ByteArrayOutputStream(128 * 1024)
+
     private var sensorActiveArray: Rect? = null
     private var activeSurface: android.view.Surface? = null
     private var activeFacing: Int = CameraCharacteristics.LENS_FACING_FRONT
@@ -78,24 +95,67 @@ class CameraStreamModule(
     private var chromaRowBuf = ByteArray(0)
     private val jpegOut = ByteArrayOutputStream(128 * 1024)
 
+    private fun pushCameraStateToPc(scope: CoroutineScope? = activeScopeRef) {
+        val sc = scope ?: return
+        if (!session.state.value.connected) return
+        val body = org.json.JSONObject()
+            .put("active", _active.value)
+            .put("lens", _lens.value)
+            .put("width", activeWidth)
+            .put("height", activeHeight)
+            .put("fps", activeFps)
+            .put("torch", _torch.value)
+            .put("zoom", _zoomRatio.value.toDouble())
+            .put("filter", _filter.value)
+            .toString()
+        session.sendEnvelope(sc) {
+            setLinkNotice(
+                io.bridgerdroid.app.proto.LinkNotice.newBuilder()
+                    .setKind("camera_state")
+                    .setBody(body)
+            )
+        }
+    }
+
     fun startListener(scope: CoroutineScope) {
+        activeScopeRef = scope
         if (inboundJob != null) return
         inboundJob = scope.launch(Dispatchers.IO) {
             session.inbound.collect { env ->
                 if (env.hasCameraControl()) {
                     val c = env.cameraControl
                     if (c.start) {
-                        val fps = c.fps.coerceIn(5, 24)
-                        targetIntervalMs = (1000L / fps)
-                        _zoomRatio.value = if (c.zoomRatio >= 1.0f) c.zoomRatio.coerceIn(1.0f, 5.0f) else 1.0f
-                        _filter.value = c.filter.ifBlank { "none" }.lowercase()
-                        startStreaming(
-                            scope = scope,
-                            lens = c.lens.ifBlank { "front" },
-                            width = if (c.width in 320..1280) c.width else 640,
-                            height = if (c.height in 240..720) c.height else 480,
-                            torch = c.torch
-                        )
+                        val reqLens = c.lens.ifBlank { "front" }.lowercase()
+                        val reqW = if (c.width in 320..1920) c.width else 640
+                        val reqH = if (c.height in 240..1080) c.height else 480
+                        val reqFps = c.fps.coerceIn(5, 30)
+                        val reqZoom = if (c.zoomRatio >= 1.0f) c.zoomRatio.coerceIn(1.0f, 5.0f) else 1.0f
+                        val reqFilter = c.filter.ifBlank { "none" }.lowercase()
+                        val reqTorch = c.torch
+
+                        activeFps = reqFps
+                        targetIntervalMs = (1000L / reqFps)
+                        _filter.value = reqFilter
+                        // Live in-place update when lens & resolution haven't changed (ZERO camera restart lag!)
+                        if (_active.value && reqLens == _lens.value && reqW == activeWidth && reqH == activeHeight) {
+                            val torchChanged = reqTorch != activeTorch
+                            activeTorch = reqTorch
+                            _torch.value = reqTorch
+                            if (abs(reqZoom - lastAppliedZoom) >= 0.02f || torchChanged) {
+                                setZoom(reqZoom, notifyPc = false)
+                            }
+                        } else {
+                            _zoomRatio.value = reqZoom
+                            _lens.value = reqLens
+                            _torch.value = reqTorch
+                            startStreaming(
+                                scope = scope,
+                                lens = reqLens,
+                                width = reqW,
+                                height = reqH,
+                                torch = reqTorch
+                            )
+                        }
                     } else {
                         stopStreaming()
                     }
@@ -162,8 +222,13 @@ class CameraStreamModule(
         val chars = runCatching { mgr.getCameraCharacteristics(camId) }.getOrNull()
         sensorActiveArray = chars?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         maxZoomRatio = (chars?.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 4.0f).coerceIn(1.0f, 8.0f)
+        activeScopeRef = scope
         activeFacing = wantedFacing
         activeTorch = torch
+        _torch.value = torch
+        _lens.value = lens.lowercase()
+        activeWidth = width
+        activeHeight = height
         val chosenSize = runCatching {
             val map = chars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             pickBestYuvSize(map, width, height)
@@ -259,6 +324,7 @@ class CameraStreamModule(
                                     activeSurface = surface
                                     applyRepeatingRequest(device, sessionCam, surface, handler)
                                     _active.value = true
+                                    pushCameraStateToPc(scope)
                                     DiagnosticsLog.info(
                                         "VCam",
                                         "Streaming $lens camera (${chosenSize.width}x${chosenSize.height}) -> PC"
@@ -307,9 +373,17 @@ class CameraStreamModule(
         }
     }
 
-    fun setZoom(zoom: Float) {
+    fun setZoom(zoom: Float, notifyPc: Boolean = true) {
         val clamped = zoom.coerceIn(1.0f, maxZoomRatio.coerceAtMost(5.0f))
         _zoomRatio.value = clamped
+        lastAppliedZoom = clamped
+        if (notifyPc) {
+            val now = System.currentTimeMillis()
+            if (now - lastCamStatePushMs >= 75L) {
+                lastCamStatePushMs = now
+                pushCameraStateToPc()
+            }
+        }
         val dev = cameraDevice ?: return
         val sess = captureSession ?: return
         val surf = activeSurface ?: return
@@ -317,8 +391,20 @@ class CameraStreamModule(
         runCatching { applyRepeatingRequest(dev, sess, surf, h) }
     }
 
-    fun setFilter(name: String) {
+    fun setFilter(name: String, notifyPc: Boolean = true) {
         _filter.value = name.lowercase().ifBlank { "none" }
+        if (notifyPc) pushCameraStateToPc()
+    }
+
+    fun setTorch(enabled: Boolean, notifyPc: Boolean = true) {
+        activeTorch = enabled
+        _torch.value = enabled
+        if (notifyPc) pushCameraStateToPc()
+        val dev = cameraDevice ?: return
+        val sess = captureSession ?: return
+        val surf = activeSurface ?: return
+        val h = bgHandler ?: return
+        runCatching { applyRepeatingRequest(dev, sess, surf, h) }
     }
 
     private fun applyRepeatingRequest(
@@ -366,12 +452,17 @@ class CameraStreamModule(
             bgThread = null
             bgHandler = null
         }
+        val wasActive = _active.value
         _active.value = false
         runCatching { oldSession?.stopRepeating() }
         runCatching { oldSession?.close() }
         runCatching { oldDevice?.close() }
         runCatching { oldReader?.close() }
         runCatching { oldThread?.quitSafely() }
+        filterDstBmp?.recycle()
+        filterDstBmp = null
+        filterCanvas = null
+        if (wasActive) pushCameraStateToPc()
     }
 
     fun stopAll() {
@@ -512,14 +603,18 @@ class CameraStreamModule(
             else -> return jpeg
         }
         val src = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return jpeg
-        val dst = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        val cv = Canvas(dst)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(cm) }
-        cv.drawBitmap(src, 0f, 0f, paint)
+        val dst = filterDstBmp?.takeIf { !it.isRecycled && it.width == src.width && it.height == src.height }
+            ?: Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888).also {
+                filterDstBmp?.recycle()
+                filterDstBmp = it
+                filterCanvas = Canvas(it)
+            }
+        val cv = filterCanvas ?: Canvas(dst).also { filterCanvas = it }
+        filterPaint.colorFilter = ColorMatrixColorFilter(cm)
+        cv.drawBitmap(src, 0f, 0f, filterPaint)
         src.recycle()
-        val out = ByteArrayOutputStream(jpeg.size)
-        dst.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(35, 92), out)
-        dst.recycle()
-        return out.toByteArray()
+        filterOut.reset()
+        dst.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(35, 92), filterOut)
+        return filterOut.toByteArray()
     }
 }

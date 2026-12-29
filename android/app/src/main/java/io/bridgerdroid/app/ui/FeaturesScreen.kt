@@ -145,7 +145,28 @@ fun FeaturesScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (idx == 0 || idx == 3) {
-                    item(key = "glidex_pc_screen") {
+                    item(key = "pc_second_screen") {
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        val clipMgr = androidx.compose.ui.platform.LocalClipboardManager.current
+                        val pcScreenUrl by (service?.dockModule?.lastPcScreenUrl?.collectAsState()
+                            ?: remember { mutableStateOf<String?>(null) })
+                        var waitingForUrl by remember { mutableStateOf(false) }
+
+                        androidx.compose.runtime.LaunchedEffect(pcScreenUrl, waitingForUrl) {
+                            val url = pcScreenUrl
+                            if (waitingForUrl && !url.isNullOrBlank()) {
+                                waitingForUrl = false
+                                runCatching {
+                                    ctx.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse(url)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(22.dp),
@@ -153,30 +174,61 @@ fun FeaturesScreen(
                         ) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    "PC Second Screen (GlideX Mode)",
+                                    "PC Second Screen",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                                 Text(
-                                    "Stream your Windows screen onto this phone/tablet with touch-to-click — zero virtual driver required.",
+                                    "Stream your Windows screen onto this phone or tablet browser with touch-to-click — zero virtual driver required.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f)
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.88f)
                                 )
-                                Button(onClick = {
-                                    service?.dockModule?.triggerTile(
-                                        scope,
-                                        io.bridgerdroid.app.modules.DockTileUi(
-                                            id = "glidex_pc_screen",
-                                            label = "PC Second Screen",
-                                            icon = "monitor",
-                                            color = "#818CF8",
-                                            actionKind = "pc_screen_start",
-                                            payload = "{}"
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = {
+                                        waitingForUrl = true
+                                        service?.dockModule?.triggerTile(
+                                            scope,
+                                            io.bridgerdroid.app.modules.DockTileUi(
+                                                id = "pc_second_screen",
+                                                label = "PC Second Screen",
+                                                icon = "monitor",
+                                                color = "#818CF8",
+                                                actionKind = "pc_screen_start",
+                                                payload = "{}"
+                                            )
                                         )
+                                    }) {
+                                        Text(if (waitingForUrl) "Opening..." else "Open PC Screen", maxLines = 1)
+                                    }
+                                    if (!pcScreenUrl.isNullOrBlank()) {
+                                        androidx.compose.material3.OutlinedButton(onClick = {
+                                            runCatching {
+                                                ctx.startActivity(
+                                                    android.content.Intent(
+                                                        android.content.Intent.ACTION_VIEW,
+                                                        android.net.Uri.parse(pcScreenUrl)
+                                                    )
+                                                )
+                                            }
+                                        }) {
+                                            Text("Re-open", maxLines = 1)
+                                        }
+                                    }
+                                }
+                                if (!pcScreenUrl.isNullOrBlank()) {
+                                    Text(
+                                        pcScreenUrl!!,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                }) {
-                                    Text("Cast PC Screen Here", maxLines = 1)
+                                    androidx.compose.material3.TextButton(onClick = {
+                                        clipMgr.setText(androidx.compose.ui.text.AnnotatedString(pcScreenUrl!!))
+                                    }) {
+                                        Text("Copy Portal Link")
+                                    }
                                 }
                             }
                         }

@@ -10,12 +10,18 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
       - run: npm --prefix desktop ci
       - run: npm --prefix desktop run tauri build
       - uses: actions/upload-artifact@v4
@@ -25,6 +31,7 @@ jobs:
 
   build-linux:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux Tauri system libraries
@@ -34,7 +41,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
       - run: npm --prefix desktop ci
       - run: npm --prefix desktop run tauri build -- --config src-tauri/tauri.linux.conf.json
       - uses: actions/upload-artifact@v4
@@ -46,12 +58,19 @@ jobs:
 
   build-macos:
     runs-on: macos-latest
+    timeout-minutes: 45
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
       - run: npm --prefix desktop ci
       - run: npm --prefix desktop run tauri build -- --bundles dmg
       - uses: actions/upload-artifact@v4
@@ -61,13 +80,18 @@ jobs:
 
   build-android:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
       - name: Restore optional release signing keystore from GitHub Secrets
+        id: signing
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
@@ -83,9 +107,11 @@ jobs:
           keyAlias=${ANDROID_KEY_ALIAS}
           keyPassword=${ANDROID_KEY_PASSWORD}
           EOF
+            echo "signed=true" >> "$GITHUB_OUTPUT"
             echo "Configured release signing keystore from GitHub Secrets."
           else
-            echo "::warning::ANDROID_KEYSTORE_B64 secrets not configured; falling back to runner debug key."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::ANDROID_KEYSTORE_B64 secrets not configured; skipping overwrite of release-signed APKs."
           fi
       - working-directory: android
         run: |
@@ -97,7 +123,8 @@ jobs:
           cp "$STD_APK" "dist-apks/BridgerDroid-${GITHUB_REF_NAME}-standard.apk"
           cp "$FULL_APK" "dist-apks/BridgerDroid-${GITHUB_REF_NAME}-full.apk"
           rm -f release.jks signing.properties
-      - uses: actions/upload-artifact@v4
+      - if: steps.signing.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
         with:
           name: android-apk
           path: android/dist-apks/*.apk
@@ -115,15 +142,28 @@ jobs:
       - name: Attach multi-platform assets to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          ANDROID_SIGNED: ${{ needs.build-android.outputs.signed }}
         run: |
           mkdir -p flat-assets
           find release-artifacts -type f -exec cp -f {} flat-assets/ \;
           cd flat-assets
-          if [ -f app-full-release.apk ]; then
-            cp app-full-release.apk app-release.apk
-          elif ls BridgerDroid-*-full.apk >/dev/null 2>&1; then
-            cp BridgerDroid-*-full.apk app-release.apk
+          if [ "$ANDROID_SIGNED" = "true" ]; then
+            if [ -f app-full-release.apk ]; then
+              cp app-full-release.apk app-release.apk
+            elif ls BridgerDroid-*-full.apk >/dev/null 2>&1; then
+              cp BridgerDroid-*-full.apk app-release.apk
+            fi
           fi
-          sha256sum * > SHA256SUMS.txt
+          if ls * >/dev/null 2>&1; then
+            sha256sum * > CI_SHA256SUMS.txt
+          fi
           gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || gh release create "${GITHUB_REF_NAME}" --title "BridgerDroid ${GITHUB_REF_NAME}" --generate-notes
-          gh release upload "${GITHUB_REF_NAME}" * --clobber
+          # Never overwrite locally published SHA256SUMS.txt or release-keystore-signed APKs with unsigned CI artifacts
+          if [ "$ANDROID_SIGNED" = "true" ]; then
+            gh release upload "${GITHUB_REF_NAME}" * --clobber
+          else
+            # Upload Linux/macOS bundles without overwriting locally built/hashed Windows .exe, signed APKs, or SHA256SUMS.txt
+            for f in *.AppImage *.deb *.dmg; do
+              [ -f "$f" ] && gh release upload "${GITHUB_REF_NAME}" "$f" --clobber
+            done
+          fi

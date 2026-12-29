@@ -102,7 +102,8 @@ fun TrackpadScreen(
     var lastLiveText by remember { mutableStateOf("") }
     var presentationMode by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("bridgerdroid_prefs", android.content.Context.MODE_PRIVATE) }
-    var subMode by remember { mutableIntStateOf(0) } // 0=Trackpad, 1=Cam & Mic, 2=Sketch & Power
+    var sendAsEnter by remember { mutableStateOf(prefs.getBoolean("kbd_send_enter", true)) }
+    var subMode by remember { mutableIntStateOf(0) } // 0=Trackpad, 1=Cam & Mic, 2=Sketch
     var padSize by remember { mutableStateOf(prefs.getString("trackpad_size", "normal") ?: "normal") }
     var talkTimerRunning by remember { mutableStateOf(false) }
     var talkTimerSec by remember { mutableIntStateOf(0) }
@@ -114,14 +115,14 @@ fun TrackpadScreen(
             talkTimerSec += 1
         }
     }
-    var camLens by remember { mutableStateOf("front") }
-    var camTorch by remember { mutableStateOf(false) }
     var camPreviewOff by remember { mutableStateOf(false) }
 
     val camActive by (service?.cameraStreamModule?.active?.collectAsState() ?: remember { mutableStateOf(false) })
     val camErr by (service?.cameraStreamModule?.lastError?.collectAsState() ?: remember { mutableStateOf<String?>(null) })
     val camZoom by (service?.cameraStreamModule?.zoomRatio?.collectAsState() ?: remember { mutableFloatStateOf(1.0f) })
     val camFilter by (service?.cameraStreamModule?.filter?.collectAsState() ?: remember { mutableStateOf("none") })
+    val camLens by (service?.cameraStreamModule?.lens?.collectAsState() ?: remember { mutableStateOf("front") })
+    val camTorch by (service?.cameraStreamModule?.torch?.collectAsState() ?: remember { mutableStateOf(false) })
     val camPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -516,6 +517,19 @@ fun TrackpadScreen(
                             placeholder = {
                                 Text(if (liveKeyboard) "Start typing or dictating..." else "Type message to send...")
                             },
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                imeAction = if (sendAsEnter) androidx.compose.ui.text.input.ImeAction.Send
+                                else androidx.compose.ui.text.input.ImeAction.Default
+                            ),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                onSend = {
+                                    if (!liveKeyboard && textInput.isNotEmpty()) {
+                                        service?.dockModule?.sendText(scope, textInput)
+                                        textInput = ""
+                                    }
+                                    sendVk(0x0D)
+                                }
+                            ),
                             modifier = Modifier.weight(1f).onFocusChanged { fs ->
                                 if (fs.isFocused) {
                                     scope.launch {
@@ -532,8 +546,11 @@ fun TrackpadScreen(
                             Button(onClick = {
                                 if (textInput.isNotEmpty()) {
                                     service?.dockModule?.sendText(scope, textInput)
+                                    if (sendAsEnter) sendVk(0x0D)
                                     textInput = ""
-                                    onBanner("Typed into active PC window")
+                                    onBanner(if (sendAsEnter) "Sent + Enter" else "Typed into active PC window")
+                                } else if (sendAsEnter) {
+                                    sendVk(0x0D)
                                 }
                             }) {
                                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
@@ -543,6 +560,20 @@ fun TrackpadScreen(
                                 sendVk(0x08) // VK_BACK
                             }) { Text("⌫") }
                         }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = sendAsEnter,
+                            onClick = {
+                                sendAsEnter = !sendAsEnter
+                                prefs.edit().putBoolean("kbd_send_enter", sendAsEnter).apply()
+                            },
+                            label = { Text(if (sendAsEnter) "Send key = Enter ↵ (ON)" else "Send key = Enter ↵", maxLines = 1) }
+                        )
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         item { OutlinedButton(onClick = { sendVk(0x0D) }) { Text("Enter") } }
@@ -726,8 +757,13 @@ fun TrackpadScreen(
                             FilterChip(
                                 selected = camLens == id,
                                 onClick = {
-                                    camLens = id
-                                    if (camActive) service?.cameraStreamModule?.startStreaming(scope, lens = id, torch = camTorch)
+                                    if (camActive) {
+                                        service?.cameraStreamModule?.startStreaming(scope, lens = id, torch = camTorch)
+                                    } else {
+                                        val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                        if (ok) service?.cameraStreamModule?.startStreaming(scope, lens = id, torch = camTorch)
+                                        else camPermLauncher.launch(Manifest.permission.CAMERA)
+                                    }
                                 },
                                 label = { Text(lbl, maxLines = 1) }
                             )
@@ -736,8 +772,7 @@ fun TrackpadScreen(
                             FilterChip(
                                 selected = camTorch,
                                 onClick = {
-                                    camTorch = !camTorch
-                                    if (camActive) service?.cameraStreamModule?.startStreaming(scope, lens = camLens, torch = camTorch)
+                                    service?.cameraStreamModule?.setTorch(!camTorch)
                                 },
                                 label = { Text("Torch", maxLines = 1) }
                             )
@@ -786,29 +821,6 @@ fun TrackpadScreen(
 
         if (activeMode == 2) item(key = "sketch_pad") {
             SketchPadCard(service = service, onBanner = onBanner)
-        }
-
-        if (activeMode == 2) item(key = "power") {
-            Card(
-                modifier = Modifier.fillMaxWidth().bringIntoViewRequester(kbdBringIntoView),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Remote PC Power", style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { service?.dockModule?.sendPower(scope, PowerAction.POWER_LOCK) }) {
-                            Text("Lock")
-                        }
-                        OutlinedButton(onClick = { service?.dockModule?.sendPower(scope, PowerAction.POWER_MONITOR_OFF) }) {
-                            Text("Screen Off")
-                        }
-                        OutlinedButton(onClick = { service?.dockModule?.sendPower(scope, PowerAction.POWER_SLEEP) }) {
-                            Text("Sleep")
-                        }
-                    }
-                }
-            }
         }
             }
         }

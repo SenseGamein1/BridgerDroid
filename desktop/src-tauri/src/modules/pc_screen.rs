@@ -113,7 +113,7 @@ impl PcScreenModule {
         if let Some(s) = tx {
             let _ = s.send(());
         }
-        self.diag.info("PcScreen", "GlideX PC Second Screen stream stopped");
+        self.diag.info("PcScreen", "PC Second Screen stream stopped");
     }
 
     pub fn start(
@@ -180,7 +180,7 @@ impl PcScreenModule {
         tauri::async_runtime::spawn(async move {
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(listener) => {
-                    diag.info("PcScreen", format!("GlideX PC Second Screen active at {url}"));
+                    diag.info("PcScreen", format!("PC Second Screen active at {url}"));
                     let _ = axum::serve(listener, router)
                         .with_graceful_shutdown(async {
                             let _ = shutdown_rx.await;

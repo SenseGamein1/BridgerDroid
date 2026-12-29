@@ -35,6 +35,24 @@ function isJpeg(bytes: Uint8Array): boolean {
   return bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8;
 }
 
+function codecFromSps(bytes: Uint8Array): string | null {
+  for (let i = 0; i + 7 < bytes.length; i++) {
+    const startLen =
+      bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1
+        ? 3
+        : bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 0 && bytes[i + 3] === 1
+        ? 4
+        : 0;
+    if (startLen > 0 && (bytes[i + startLen] & 0x1f) === 7) {
+      const p = bytes[i + startLen + 1].toString(16).padStart(2, "0");
+      const c = bytes[i + startLen + 2].toString(16).padStart(2, "0");
+      const l = bytes[i + startLen + 3].toString(16).padStart(2, "0");
+      return `avc1.${p}${c}${l}`.toUpperCase();
+    }
+  }
+  return null;
+}
+
 function H264OrJpegCanvas({
   frame,
   emptyLabel,
@@ -49,6 +67,8 @@ function H264OrJpegCanvas({
   const lastSeqRef = useRef<number>(0);
   const lastDimsRef = useRef<string>("");
   const configRef = useRef<Uint8Array | null>(null);
+  const codecRef = useRef<string>("avc1.42E01F");
+  const waitingKeyRef = useRef<boolean>(true);
   const [jpegSrc, setJpegSrc] = useState<string | null>(null);
   const [stats, setStats] = useState<string>("");
   const [unsupported, setUnsupported] = useState<string | null>(null);
@@ -86,12 +106,13 @@ function H264OrJpegCanvas({
       }
       return;
     }
-    if (frame.seq === lastSeqRef.current) return;
+    if (!frame.is_config && !frame.is_keyframe && frame.seq === lastSeqRef.current) return;
     lastSeqRef.current = frame.seq;
     const dims = `${frame.width || 0}x${frame.height || 0}`;
     if (frame.width && frame.height && lastDimsRef.current && lastDimsRef.current !== dims && decoderRef.current) {
       try { decoderRef.current.close(); } catch { /* ignore */ }
       decoderRef.current = null;
+      waitingKeyRef.current = true;
     }
     if (frame.width && frame.height) lastDimsRef.current = dims;
 
@@ -109,6 +130,15 @@ function H264OrJpegCanvas({
     }
 
     setJpegSrc(null);
+    const detected = codecFromSps(bytes);
+    if (detected && detected !== codecRef.current) {
+      codecRef.current = detected;
+      if (decoderRef.current) {
+        try { decoderRef.current.close(); } catch { /* ignore */ }
+        decoderRef.current = null;
+        waitingKeyRef.current = true;
+      }
+    }
     if (frame.is_config) {
       configRef.current = bytes;
       return;
@@ -148,10 +178,12 @@ function H264OrJpegCanvas({
               // ignore
             }
             decoderRef.current = null;
+            waitingKeyRef.current = true;
           },
         });
-        dec.configure({ codec: "avc1.42E01F", optimizeForLatency: true, hardwareAcceleration: "prefer-software" });
+        dec.configure({ codec: codecRef.current, optimizeForLatency: true, hardwareAcceleration: "no-preference" });
         decoderRef.current = dec;
+        waitingKeyRef.current = true;
         setUnsupported(null);
       } catch (e) {
         setUnsupported(String(e));
@@ -162,10 +194,11 @@ function H264OrJpegCanvas({
     try {
       const dec = decoderRef.current;
       if (dec.state !== "configured") return;
+      if (waitingKeyRef.current && !frame.is_keyframe) return;
       // Drop non-keyframe deltas if decoder falls behind to prevent UI freeze
-      if (!frame.is_keyframe && dec.decodeQueueSize > 3) return;
+      if (!frame.is_keyframe && dec.decodeQueueSize > 2) return;
       let chunkData = bytes;
-      if (frame.is_keyframe && configRef.current && bytes[4] !== 0x67 && bytes[3] !== 0x67) {
+      if (frame.is_keyframe && configRef.current && !codecFromSps(bytes)) {
         chunkData = new Uint8Array(configRef.current.length + bytes.length);
         chunkData.set(configRef.current, 0);
         chunkData.set(bytes, configRef.current.length);
@@ -177,8 +210,9 @@ function H264OrJpegCanvas({
           data: chunkData,
         })
       );
+      if (frame.is_keyframe) waitingKeyRef.current = false;
     } catch {
-      // Wait cleanly for next IDR keyframe
+      waitingKeyRef.current = true;
     }
   }, [frame, mirrorX]);
 
@@ -268,6 +302,7 @@ export function MirrorPeripheralsView({
 
   const [liveMirrorFrame, setLiveMirrorFrame] = useState<StreamFrameDto | null>(null);
   const [liveCamFrame, setLiveCamFrame] = useState<StreamFrameDto | null>(null);
+  const remoteCamSyncRef = useRef(false);
 
   useEffect(() => {
     load(true);
@@ -278,12 +313,59 @@ export function MirrorPeripheralsView({
     const unCam = listen<StreamFrameDto>("bridgerdroid-camera-frame", (ev) => {
       setLiveCamFrame(ev.payload);
     });
+    const unCamState = listen<{
+      active?: boolean;
+      lens?: string;
+      zoom?: number;
+      filter?: string;
+      torch?: boolean;
+      fps?: number;
+      width?: number;
+    }>("bridgerdroid-camera-state", (ev) => {
+      const s = ev.payload;
+      if (!s) return;
+      remoteCamSyncRef.current = true;
+      if (typeof s.lens === "string" && s.lens) setCamLens(s.lens);
+      if (typeof s.zoom === "number" && s.zoom >= 1) setCamZoom(Number(s.zoom.toFixed(1)));
+      if (typeof s.filter === "string" && s.filter) setCamFilter(s.filter);
+      if (typeof s.torch === "boolean") setCamTorch(s.torch);
+      if (typeof s.fps === "number" && s.fps >= 10) setCamFps(s.fps);
+      if (typeof s.width === "number") {
+        setCamRes(s.width <= 640 ? "480" : s.width >= 1600 ? "1080" : "720");
+      }
+      if (typeof s.active === "boolean" && !s.active) setLiveCamFrame(null);
+      window.setTimeout(() => {
+        remoteCamSyncRef.current = false;
+      }, 150);
+    });
     return () => {
       window.clearInterval(id);
       unMirror.then((fn) => fn()).catch(() => {});
       unCam.then((fn) => fn()).catch(() => {});
+      unCamState.then((fn) => fn()).catch(() => {});
     };
   }, []);
+
+  // Push live zoom / filter / lens / torch / fps / resolution changes straight to active phone camera!
+  useEffect(() => {
+    if (!snap?.webcam_active || remoteCamSyncRef.current) return;
+    const dims = camRes === "480" ? [640, 480] : camRes === "1080" ? [1920, 1080] : [1280, 720];
+    const timer = window.setTimeout(() => {
+      invoke("control_virtual_camera", {
+        start: true,
+        lens: camLens,
+        width: dims[0],
+        height: dims[1],
+        fps: camFps,
+        torch: camTorch,
+        rotationDeg: 0,
+        mirrorHorizontal: camMirror,
+        zoomRatio: camZoom,
+        filter: camFilter,
+      }).catch(() => {});
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [snap?.webcam_active, camLens, camRes, camFps, camTorch, camMirror, camZoom, camFilter]);
 
   useEffect(() => {
     if (subTab === "mirror" && snap?.mirroring_active) {
@@ -395,7 +477,7 @@ export function MirrorPeripheralsView({
             <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
               <div>
                 <h2 className="m3-title">
-                  <MonitorSmartphone size={17} /> PC Second Screen (GlideX Mode)
+                  <MonitorSmartphone size={17} /> PC Second Screen
                 </h2>
                 <span className="m3-muted" style={{ fontSize: 12 }}>
                   Zero-driver live stream of your Windows screen to any phone, tablet, or iPad browser over LAN/USB with touch-to-click.
@@ -756,7 +838,7 @@ export function MirrorPeripheralsView({
             <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
               <div>
                 <h2 className="m3-title">
-                  <MonitorSmartphone size={17} /> PC Second Screen (GlideX Mode)
+                  <MonitorSmartphone size={17} /> PC Second Screen
                 </h2>
                 <span className="m3-muted" style={{ fontSize: 12 }}>
                   Zero-driver live stream of your Windows screen to any phone, tablet, or iPad browser over LAN/USB with touch-to-click.

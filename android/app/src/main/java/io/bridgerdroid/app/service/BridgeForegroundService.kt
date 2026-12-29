@@ -112,6 +112,30 @@ class BridgeForegroundService : Service() {
         audioRelayModule = AudioRelayModule(session)
         cameraStreamModule = CameraStreamModule(this, session)
         mirrorModule = MirrorModule(this, session)
+        clipboardModule.onBackgroundSyncedToast = { msg ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                runCatching { android.widget.Toast.makeText(applicationContext, msg, android.widget.Toast.LENGTH_SHORT).show() }
+            }
+        }
+        dockModule.onTabHandoff = { url, title, openImmediately ->
+            val label = title.ifBlank { if (url.contains(":53326")) "PC Second Screen" else "Link from PC" }
+            if (openImmediately) {
+                val opened = runCatching {
+                    val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(i)
+                    true
+                }.getOrDefault(false)
+                if (!opened) {
+                    postOpenUrlNotification(label, url)
+                } else if (url.contains(":53326")) {
+                    postOpenUrlNotification(label, url)
+                }
+            } else {
+                postOpenUrlNotification(label, url)
+            }
+        }
         EditionCapabilities.initTermux(this, session, clipboardModule)
         val prefs = getSharedPreferences("bridgerdroid_prefs", Context.MODE_PRIVATE)
         _minimizeNotif.value = prefs.getBoolean("minimize_persistent_notif", false)
@@ -245,6 +269,26 @@ class BridgeForegroundService : Service() {
                 delay(24L * 60L * 60L * 1000L)
             }
         }
+    }
+
+    private fun postOpenUrlNotification(title: String, url: String) {
+        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val openIntent = PendingIntent.getActivity(
+            this,
+            6,
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val notif = NotificationCompat.Builder(this, CHANNEL_ID_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_bridge)
+            .setContentTitle(title)
+            .setContentText("Tap to open $url")
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openIntent)
+            .build()
+        runCatching { mgr.notify(1004, notif) }
     }
 
     private fun postUpdateAvailableNotification(latestVersion: String, releaseUrl: String) {

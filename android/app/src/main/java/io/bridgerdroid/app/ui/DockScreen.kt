@@ -490,28 +490,35 @@ fun DockScreen(
         item(key = "audio_mixer") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text("Windows Volume Mixer", style = MaterialTheme.typography.titleMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text("Windows Audio Mixer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         }
-                        Text(
-                            if (connected) "Live" else "Offline",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (connected) Color(0xFF6EE7B7) else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (connected) Color(0xFF0E2A20) else MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Text(
+                                if (connected) "Live Sync" else "Offline",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (connected) Color(0xFF6EE7B7) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
 
                     MixerSliderRow(
                         name = "Master Volume",
+                        isMaster = true,
                         volume = mixer.masterVolume,
                         muted = mixer.masterMuted,
                         onVolumeChange = { v ->
@@ -521,10 +528,25 @@ fun DockScreen(
                         onToggleMute = { service?.dockModule?.setVolume(scope, "__master__", null, !mixer.masterMuted) }
                     )
 
+                    if (mixer.outputs.size > 1) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(mixer.outputs, key = { it.endpointId }) { out ->
+                                FilterChip(
+                                    selected = out.isDefault,
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                        service?.dockModule?.setDefaultOutput(scope, out.endpointId)
+                                    },
+                                    label = { Text(out.name.take(20), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
+                            }
+                        }
+                    }
+
                     if (mixer.sessions.isEmpty()) {
                         Text(
                             if (connected) "Per-app faders appear automatically when apps play audio on Windows."
-                            else "Connect to your PC to adjust per-app volumes.",
+                            else "Connect to your PC to adjust master and per-app volumes.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -532,6 +554,7 @@ fun DockScreen(
                         mixer.sessions.forEach { app ->
                             MixerSliderRow(
                                 name = app.appName,
+                                isMaster = false,
                                 volume = app.volume,
                                 muted = app.muted,
                                 onVolumeChange = { v ->
@@ -1145,36 +1168,111 @@ private fun DockTileButton(
 @Composable
 private fun MixerSliderRow(
     name: String,
+    isMaster: Boolean = false,
     volume: Float,
     muted: Boolean,
     onVolumeChange: (Float) -> Unit,
     onToggleMute: () -> Unit
 ) {
     var localVol by remember(volume) { mutableStateOf(volume) }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    val accent = when {
+        muted -> MaterialTheme.colorScheme.error
+        isMaster -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.secondary
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = if (isMaster) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+        else MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text(
-                "${(localVol * 100).toInt()}%",
-                style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
-                modifier = Modifier.padding(end = 2.dp)
-            )
-            IconButton(onClick = onToggleMute) {
-                Icon(
-                    if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = "Mute"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = accent.copy(alpha = 0.16f),
+                    modifier = Modifier.size(36.dp),
+                    onClick = onToggleMute
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "Mute",
+                            tint = accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Text(
+                    name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (isMaster) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest
+                ) {
+                    Text(
+                        if (muted) "Muted" else "${(localVol * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelLarge.merge(TextStyle(fontFeatureSettings = "tnum")),
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (muted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.size(36.dp),
+                    onClick = {
+                        val next = (localVol - 0.05f).coerceIn(0f, 1f)
+                        localVol = next
+                        onVolumeChange(next)
+                    }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("−", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+                BridgerSlider(
+                    value = localVol,
+                    onValueChange = { localVol = it },
+                    onValueChangeFinished = { onVolumeChange(localVol) },
+                    accentColor = accent,
+                    trackHeightDp = if (isMaster) 20 else 16,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.size(36.dp),
+                    onClick = {
+                        val next = (localVol + 0.05f).coerceIn(0f, 1f)
+                        localVol = next
+                        onVolumeChange(next)
+                    }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("+", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
-        BridgerSlider(
-            value = localVol,
-            onValueChange = { localVol = it },
-            onValueChangeFinished = { onVolumeChange(localVol) },
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }

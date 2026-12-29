@@ -23,9 +23,31 @@ function b64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
+function codecFromSps(bytes: Uint8Array): string | null {
+  for (let i = 0; i + 7 < bytes.length; i++) {
+    const startLen =
+      bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1
+        ? 3
+        : bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 0 && bytes[i + 3] === 1
+        ? 4
+        : 0;
+    if (startLen > 0 && (bytes[i + startLen] & 0x1f) === 7) {
+      const p = bytes[i + startLen + 1].toString(16).padStart(2, "0");
+      const c = bytes[i + startLen + 2].toString(16).padStart(2, "0");
+      const l = bytes[i + startLen + 3].toString(16).padStart(2, "0");
+      return `avc1.${p}${c}${l}`.toUpperCase();
+    }
+  }
+  return null;
+}
+
+function containsSps(bytes: Uint8Array): boolean {
+  return codecFromSps(bytes) !== null;
+}
+
 export function PipWindow() {
   const mode = window.location.search.includes("pip=cam") ? "cam" : "mirror";
-  const [frame, setFrame] = useState<StreamFrameDto | null>(null);
+  const [jpegSrc, setJpegSrc] = useState<string | null>(null);
   const [hasDecoded, setHasDecoded] = useState(false);
   const [streamInfo, setStreamInfo] = useState("");
   const [kbdOpen, setKbdOpen] = useState(false);
@@ -36,9 +58,13 @@ export function PipWindow() {
   const imgRef = useRef<HTMLImageElement | null>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const configRef = useRef<Uint8Array | null>(null);
+  const codecRef = useRef<string>("avc1.42E01F");
+  const swFallbackRef = useRef<boolean>(false);
   const lastDimsRef = useRef<string>("");
+  const lastInfoRef = useRef<string>("");
   const lastSeq = useRef(0);
   const hasDecodedRef = useRef(false);
+  const waitingForKeyRef = useRef(true);
   const pointerDownRef = useRef<{ x: number; y: number; t: number } | null>(null);
 
   const feedFrame = useCallback(
@@ -47,8 +73,12 @@ export function PipWindow() {
       if (isJpeg(incoming.nal_b64)) {
         setHasDecoded(true);
         hasDecodedRef.current = true;
-        setStreamInfo(`${incoming.width || "?"}×${incoming.height || "?"} · JPEG`);
-        setFrame(incoming);
+        setJpegSrc(`data:image/jpeg;base64,${incoming.nal_b64}`);
+        const nextInfo = `${incoming.width || "?"}×${incoming.height || "?"} · JPEG`;
+        if (lastInfoRef.current !== nextInfo) {
+          lastInfoRef.current = nextInfo;
+          setStreamInfo(nextInfo);
+        }
         return;
       }
 
@@ -58,15 +88,28 @@ export function PipWindow() {
       } catch {
         return;
       }
+      const detectedCodec = codecFromSps(bytes);
+      if (detectedCodec && detectedCodec !== codecRef.current) {
+        codecRef.current = detectedCodec;
+        if (decoderRef.current) {
+          try {
+            decoderRef.current.close();
+          } catch {
+            // ignore
+          }
+          decoderRef.current = null;
+          waitingForKeyRef.current = true;
+        }
+      }
       if (incoming.is_config) {
         configRef.current = bytes;
         return;
       }
-      setFrame(incoming);
       if (typeof VideoDecoder === "undefined") {
         setStreamInfo("WebCodecs unavailable");
         return;
       }
+      setJpegSrc(null);
 
       const dims = `${incoming.width || 0}x${incoming.height || 0}`;
       if (incoming.width && incoming.height && lastDimsRef.current && lastDimsRef.current !== dims && decoderRef.current) {
@@ -76,6 +119,7 @@ export function PipWindow() {
           // ignore
         }
         decoderRef.current = null;
+        waitingForKeyRef.current = true;
       }
       if (incoming.width && incoming.height) lastDimsRef.current = dims;
 
@@ -89,9 +133,15 @@ export function PipWindow() {
                 if (c.height !== vf.displayHeight) c.height = vf.displayHeight;
                 c.getContext("2d")?.drawImage(vf, 0, 0);
               }
-              hasDecodedRef.current = true;
-              setHasDecoded(true);
-              setStreamInfo(`${vf.displayWidth}×${vf.displayHeight} · H.264`);
+              if (!hasDecodedRef.current) {
+                hasDecodedRef.current = true;
+                setHasDecoded(true);
+              }
+              const nextInfo = `${vf.displayWidth}×${vf.displayHeight} · H.264`;
+              if (lastInfoRef.current !== nextInfo) {
+                lastInfoRef.current = nextInfo;
+                setStreamInfo(nextInfo);
+              }
               vf.close();
             },
             error: () => {
@@ -101,15 +151,18 @@ export function PipWindow() {
                 // ignore
               }
               decoderRef.current = null;
+              waitingForKeyRef.current = true;
+              swFallbackRef.current = !swFallbackRef.current;
               if (mode === "mirror") invoke("request_mirror_idr").catch(() => {});
             },
           });
           dec.configure({
-            codec: "avc1.42E01F",
+            codec: codecRef.current,
             optimizeForLatency: true,
-            hardwareAcceleration: "prefer-software",
+            hardwareAcceleration: swFallbackRef.current ? "prefer-software" : "no-preference",
           });
           decoderRef.current = dec;
+          waitingForKeyRef.current = true;
         } catch {
           return;
         }
@@ -117,9 +170,10 @@ export function PipWindow() {
 
       const dec = decoderRef.current;
       if (!dec || dec.state !== "configured") return;
-      if (!incoming.is_keyframe && dec.decodeQueueSize > 3) return;
+      if (waitingForKeyRef.current && !incoming.is_keyframe) return;
+      if (!incoming.is_keyframe && dec.decodeQueueSize > 2) return;
       let chunkData = bytes;
-      if (incoming.is_keyframe && configRef.current && bytes[4] !== 0x67 && bytes[3] !== 0x67) {
+      if (incoming.is_keyframe && configRef.current && !containsSps(bytes)) {
         chunkData = new Uint8Array(configRef.current.length + bytes.length);
         chunkData.set(configRef.current, 0);
         chunkData.set(bytes, configRef.current.length);
@@ -132,7 +186,9 @@ export function PipWindow() {
             data: chunkData,
           })
         );
+        if (incoming.is_keyframe) waitingForKeyRef.current = false;
       } catch {
+        waitingForKeyRef.current = true;
         if (mode === "mirror") invoke("request_mirror_idr").catch(() => {});
       }
     },
@@ -140,56 +196,65 @@ export function PipWindow() {
   );
 
   useEffect(() => {
+    let active = true;
     invoke<[number, number] | null>("get_phone_screen_size")
       .then((sz) => {
-        if (sz && sz[0] > 100 && sz[1] > 100) setPhoneSize(sz);
+        if (active && sz && sz[0] > 100 && sz[1] > 100) setPhoneSize(sz);
       })
       .catch(() => {});
-
-    invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot", {
-      forceRefresh: false,
-      includeFrames: true,
-    })
-      .then((snap) => {
-        if (mode === "cam") {
-          if (snap.latest_camera_frame) {
-            lastSeq.current = snap.latest_camera_frame.seq;
-            feedFrame(snap.latest_camera_frame);
-          }
-        } else {
-          if (snap.latest_mirror_config) {
-            feedFrame(snap.latest_mirror_config);
-          }
-          if (snap.latest_mirror_frame) {
-            lastSeq.current = snap.latest_mirror_frame.seq;
-            feedFrame(snap.latest_mirror_frame);
-          }
-        }
-      })
-      .catch(() => {});
-
-    if (mode === "mirror") {
-      invoke("request_mirror_idr").catch(() => {});
-    }
-
-    // Retry IDR keyframe until the first frame actually paints inside PiP!
-    const retryId = window.setInterval(() => {
-      if (mode === "mirror" && !hasDecodedRef.current) {
-        invoke("request_mirror_idr").catch(() => {});
-      }
-    }, 1200);
 
     const evName = mode === "cam" ? "bridgerdroid-camera-frame" : "bridgerdroid-mirror-frame";
-    const unlisten = listen<StreamFrameDto>(evName, (ev) => {
-      if (ev.payload && (ev.payload.is_config || ev.payload.seq !== lastSeq.current)) {
-        lastSeq.current = ev.payload.seq;
-        feedFrame(ev.payload);
+    // Subscribe FIRST so zero SPS/IDR frames are lost between snapshot and listener attach!
+    const unlistenPromise = listen<StreamFrameDto>(evName, (ev) => {
+      const p = ev.payload;
+      if (!p) return;
+      if (p.is_config || p.is_keyframe || p.seq > lastSeq.current) {
+        lastSeq.current = Math.max(lastSeq.current, p.seq);
+        feedFrame(p);
       }
     });
 
+    unlistenPromise.then(() => {
+      if (!active) return;
+      invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot", {
+        forceRefresh: false,
+        includeFrames: true,
+      })
+        .then((snap) => {
+          if (!active) return;
+          if (mode === "cam") {
+            if (snap.latest_camera_frame) {
+              lastSeq.current = Math.max(lastSeq.current, snap.latest_camera_frame.seq);
+              feedFrame(snap.latest_camera_frame);
+            }
+          } else {
+            if (snap.latest_mirror_config) feedFrame(snap.latest_mirror_config);
+            if (snap.latest_mirror_frame) {
+              lastSeq.current = Math.max(lastSeq.current, snap.latest_mirror_frame.seq);
+              feedFrame(snap.latest_mirror_frame);
+            }
+          }
+        })
+        .catch(() => {});
+
+      if (mode === "mirror") {
+        invoke("request_mirror_idr").catch(() => {});
+      }
+    });
+
+    // Retry IDR keyframe until first frame actually paints inside PiP, and periodically recover if stalled
+    let lastDecodedAt = Date.now();
+    const retryId = window.setInterval(() => {
+      if (mode === "mirror" && (!hasDecodedRef.current || Date.now() - lastDecodedAt > 4000)) {
+        invoke("request_mirror_idr").catch(() => {});
+        lastDecodedAt = Date.now();
+      }
+    }, 1000);
+
     return () => {
+      active = false;
       window.clearInterval(retryId);
-      unlisten.then((fn) => fn()).catch(() => {});
+      unlistenPromise.then((fn) => fn()).catch(() => {});
       try {
         decoderRef.current?.close();
       } catch {
@@ -200,7 +265,7 @@ export function PipWindow() {
   }, [feedFrame, mode]);
 
   const mapCoords = (clientX: number, clientY: number): [number, number] | null => {
-    const el = mode === "cam" || (frame && isJpeg(frame.nal_b64)) ? imgRef.current : canvasRef.current;
+    const el = mode === "cam" || jpegSrc !== null ? imgRef.current : canvasRef.current;
     if (!el) return null;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
@@ -291,10 +356,10 @@ export function PipWindow() {
         onWheel={handleWheel}
         title={mode === "mirror" ? "Click to tap · Drag to swipe · Scroll · Type keys" : "Live Camera Preview"}
       >
-        {frame && isJpeg(frame.nal_b64) ? (
+        {jpegSrc ? (
           <img
             ref={imgRef}
-            src={`data:image/jpeg;base64,${frame.nal_b64}`}
+            src={jpegSrc}
             alt="PiP Stream"
             draggable={false}
             style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
