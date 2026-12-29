@@ -351,12 +351,23 @@ export function renderHomePage(
     .cmp-cell{padding:14px 18px;font-size:.87rem}.cmp-bd{color:var(--green);font-family:var(--mono);font-size:.8rem;font-weight:600}.cmp-pl{color:var(--text-3);font-size:.84rem}
     .cmp-lbl{display:none;font-family:var(--mono);font-size:.68rem;text-transform:uppercase;color:var(--text-3);margin-bottom:2px}
     .hub-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:60px}
+    .roadmap-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:64px}
+    .rm-card{background:var(--bg-elev);border:1px solid var(--border);border-radius:16px;padding:20px 22px;display:flex;flex-direction:column;gap:10px;transition:border-color 140ms ease}
+    .rm-card:hover{border-color:var(--border-strong)}
+    .rm-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+    .rm-cat{font-family:var(--mono);font-size:.69rem;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3)}
+    .rm-status{font-family:var(--mono);font-size:.68rem;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid var(--border)}
+    .rm-status.ip{background:var(--green-soft);color:var(--green);border-color:rgba(52,211,153,.28)}
+    .rm-status.pl{background:var(--accent-soft);color:var(--accent);border-color:rgba(129,140,248,.28)}
+    .rm-status.ex{background:var(--bg-subtle);color:var(--text-2);border-color:var(--border-strong)}
+    .rm-card h3{font-size:1rem;font-weight:700;letter-spacing:-.02em}
+    .rm-card p{font-size:.85rem;color:var(--text-2);line-height:1.5}
     .hub-card{background:var(--bg-elev);border:1px solid var(--border);border-radius:16px;padding:24px;display:flex;flex-direction:column;justify-content:space-between;gap:18px}
     .hub-card h3{font-size:1.08rem;font-weight:700;letter-spacing:-.02em;margin-bottom:6px}.hub-card p{font-size:.88rem;color:var(--text-2)}
     footer{border-top:1px solid var(--border);padding:24px 0 36px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;font-size:.8rem;color:var(--text-3)}
     .foot-links{display:flex;gap:16px;flex-wrap:wrap}.foot-links a{color:var(--text-2);text-decoration:none}.foot-links a:hover{color:var(--text)}
     .mobile-dock{display:none}
-    @media(max-width:860px){.nav-center{display:none}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric:nth-child(2n){border-right:none}.metric:nth-child(1),.metric:nth-child(2),.metric:nth-child(3),.metric:nth-child(4){border-bottom:1px solid var(--border)}.metric:nth-child(5){grid-column:1 / -1;border-right:none}.span-7,.span-5,.span-6{grid-column:span 12}.hub-grid{grid-template-columns:1fr}}
+    @media(max-width:860px){.nav-center{display:none}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric:nth-child(2n){border-right:none}.metric:nth-child(1),.metric:nth-child(2),.metric:nth-child(3),.metric:nth-child(4){border-bottom:1px solid var(--border)}.metric:nth-child(5){grid-column:1 / -1;border-right:none}.span-7,.span-5,.span-6{grid-column:span 12}.hub-grid,.roadmap-grid{grid-template-columns:1fr}}
     @media(max-width:680px){
       body{padding-bottom:calc(74px + env(safe-area-inset-bottom,0px))}
       .container,.topbar-inner{padding-left:16px;padding-right:16px}
@@ -388,6 +399,7 @@ export function renderHomePage(
       <nav class="nav-center" aria-label="Main navigation">
         <a class="nav-a" href="#features">Features</a>
         <a class="nav-a" href="#compare">Compare</a>
+        <a class="nav-a" href="#roadmap">Roadmap</a>
         <a class="nav-a" href="/chat">Community Chat</a>
         <a class="nav-a" href="/feedback">Feedback &amp; Bugs</a>
         <a class="nav-a" href="https://github.com/${safeRepo}" target="_blank" rel="noopener noreferrer">GitHub · ★ ${stars}</a>
@@ -520,6 +532,53 @@ export function renderHomePage(
         <div class="cmp-row"><div class="cmp-cell cmp-feat">PC mouse &amp; keyboard → Phone</div><div class="cmp-cell cmp-bd"><span class="cmp-lbl">BridgerDroid</span>Any Windows 10 / 11 PC</div><div class="cmp-cell cmp-pl"><span class="cmp-lbl">Phone Link</span>Galaxy Book only</div></div>
         <div class="cmp-row"><div class="cmp-cell cmp-feat">Virtual Cam, Mic, Desk Stand &amp; Mixer</div><div class="cmp-cell cmp-bd"><span class="cmp-lbl">BridgerDroid</span>Win 10 &amp; 11 · Built-in</div><div class="cmp-cell cmp-pl"><span class="cmp-lbl">Phone Link</span>Not included</div></div>
         <div class="cmp-row"><div class="cmp-cell cmp-feat">iPhone / Mac / Linux guest file drop</div><div class="cmp-cell cmp-bd"><span class="cmp-lbl">BridgerDroid</span>Built-in ShareDrop</div><div class="cmp-cell cmp-pl"><span class="cmp-lbl">Phone Link</span>Not included</div></div>
+      </div>
+    </section>
+    <section id="roadmap" aria-label="Future goals and roadmap">
+      <div class="section-eyebrow">Future Goals &amp; Roadmap</div>
+      <h2 class="section-title">What we're building next.</h2>
+      <p class="section-desc">Combining the best of GlideX, PC Remote (Monect), KDE Connect, and native Linux/Apple continuity — still zero-bloat, local-first, and open source. Vote or pitch ideas on <a href="/feedback" style="color:var(--text);text-decoration:underline;text-underline-offset:2px">Feedback &amp; Roadmap</a>.</p>
+      <div class="roadmap-grid">
+        <article class="rm-card">
+          <div class="rm-top"><span class="rm-cat">Linux Desktop</span><span class="rm-status ip">In Progress</span></div>
+          <h3>Full Wayland &amp; PipeWire Parity</h3>
+          <p>Native remote input via <code>libei</code> / <code>xdg-desktop-portal</code>, PipeWire screen &amp; audio streaming, polished tray integration, plus Flatpak and AUR packages alongside <code>.AppImage</code> and <code>.deb</code>.</p>
+        </article>
+        <article class="rm-card">
+          <div class="rm-top"><span class="rm-cat">Security &amp; Distribution</span><span class="rm-status ip">In Progress</span></div>
+          <h3>Free Code Signing &amp; Store Channels</h3>
+          <p>Automated open-source signing (eliminating Windows SmartScreen &amp; macOS Gatekeeper warnings), reproducible F-Droid / IzzyOnDroid builds, plus official Winget, Scoop &amp; Homebrew packages.</p>
+        </article>
+        <article class="rm-card">
+          <div class="rm-top"><span class="rm-cat">GlideX-Style Display</span><span class="rm-status pl">Planned</span></div>
+          <h3>Extend / Mirror PC as a 2nd Monitor</h3>
+          <p>Turn any Android tablet or phone into a silky low-latency extended PC display over USB or LAN — with touch input, stylus passthrough, and automatic resolution/DPI matching.</p>
+        </article>
+        <article class="rm-card">
+          <div class="rm-top"><span class="rm-cat">GlideX-Style Control</span><span class="rm-status pl">Planned</span></div>
+          <h3>Cross-OS Unify Control &amp; Roaming</h3>
+          <p>Push your cursor effortlessly off any screen edge across Windows, Linux, macOS, phones, and tablets — sharing clipboard and drag-drop files seamlessly without switching hotkeys.</p>
+        </article>
+        <article class="rm-card">
+          <div class="rm-top"><span class="rm-cat">PC Remote &amp; Gaming</span><span class="rm-status pl">Planned</span></div>
+          <h3>Virtual Gamepad, Gyro &amp; Air-Mouse</h3>
+          <p>Monect-style customizable Xbox/XInput controller layouts on your phone, gyroscope steering wheel &amp; laser pointer air-mouse, racing pedals, and low-latency game key-mapping macros.</p>
+        </article>
+        <article class="rm-card">
+          <div class="rm-top"><span class="rm-cat">Apple Ecosystem</span><span class="rm-status pl">Planned</span></div>
+          <h3>Native iOS / iPadOS &amp; macOS Polish</h3>
+          <p>Dedicated SwiftUI companion for iPhone &amp; iPad (Local Network pairing, Handoff clipboard, Share Sheet &amp; Desk Stand) alongside full ScreenCaptureKit &amp; CoreAudio parity on macOS.</p>
+        </article>
+        <article class="rm-card">
+          <div class="rm-top"><span class="rm-cat">Wireless &amp; Power</span><span class="rm-status pl">Planned</span></div>
+          <h3>Wireless ADB Auto-Pair &amp; BLE Wake</h3>
+          <p>Automatic mDNS QR wireless ADB setup without cables, Bluetooth Low Energy proximity auto-unlock/lock, and multi-PC quick switching with encrypted LAN <code>.bprofile</code> sync.</p>
+        </article>
+        <article class="rm-card">
+          <div class="rm-top"><span class="rm-cat">Offline &amp; Next-Gen</span><span class="rm-status ex">Exploring</span></div>
+          <h3>Bluetooth HID, Offline Dictation &amp; Wear OS</h3>
+          <p>Driverless Bluetooth HID mouse/keyboard (works on BIOS, TVs &amp; locked PCs), 100% local on-device voice-to-PC typing (<code>Whisper.cpp</code>), low-latency AV1/H.265 streaming, and Wear OS quick tiles.</p>
+        </article>
       </div>
     </section>
     <section aria-label="Community and feedback">
@@ -937,11 +996,14 @@ document.getElementById('fbSend').addEventListener('click', async ()=>{
   btn.disabled = false; btn.textContent = 'Submit Report';
 });
 const PLANNED_ROADMAP = [
-  { category: 'security', status: 'in-progress', message: 'Free open-source code signing for Windows & macOS installers (no SmartScreen or Gatekeeper warnings)' },
-  { category: 'linux', status: 'in-progress', message: 'Full Wayland remote input (libei / xdg-desktop-portal) & PipeWire screen sharing on Linux' },
-  { category: 'ios', status: 'planned', message: 'Native iOS & iPadOS companion app with Local Network pairing, Clipboard & Desk Stand' },
-  { category: 'feature', status: 'planned', message: 'Multi-PC quick switcher, synced custom decks & encrypted LAN profile backup' },
-  { category: 'feature', status: 'planned', message: 'Wireless ADB auto-pair & seamless Bluetooth Low Energy proximity wake' }
+  { category: 'linux', status: 'in-progress', message: 'Full Wayland remote input (libei / xdg-desktop-portal), PipeWire screen & audio streaming, Flatpak & AUR packages' },
+  { category: 'security', status: 'in-progress', message: 'Free open-source code signing for Windows & macOS installers + reproducible F-Droid / IzzyOnDroid, Winget, Scoop & Homebrew channels' },
+  { category: 'glidex', status: 'planned', message: 'Extend or Mirror PC display to any Android tablet/phone as a wired USB or LAN 2nd monitor with touch & stylus support' },
+  { category: 'glidex', status: 'planned', message: 'Cross-OS Unify Control: glide mouse, keyboard, clipboard & drag-drop files seamlessly across Windows, Linux, macOS & Android' },
+  { category: 'pc-remote', status: 'planned', message: 'Monect-style virtual Xbox/XInput gamepad, gyroscope steering wheel, laser air-mouse & customizable gaming macro layouts' },
+  { category: 'ios/macos', status: 'planned', message: 'Native SwiftUI iOS & iPadOS companion app + full macOS ScreenCaptureKit & CoreAudio parity' },
+  { category: 'wireless', status: 'planned', message: 'Wireless ADB auto-pair via mDNS QR, BLE proximity wake/auto-lock & encrypted multi-PC .bprofile sync' },
+  { category: 'exploring', status: 'exploring', message: 'Driverless Bluetooth HID mode (offline/BIOS/TV control), 100% local Whisper.cpp voice-to-PC dictation, AV1/H.265 streaming, Wear OS tiles & BridgerBase .bdeck marketplace' }
 ];
 fetch('/v1/roadmap').then(r=>r.json()).then(d=>{
   const box = document.getElementById('roadmap'); box.replaceChildren();
