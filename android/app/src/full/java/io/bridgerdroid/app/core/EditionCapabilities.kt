@@ -108,6 +108,24 @@ object EditionCapabilities {
     fun openAccessibilitySettingsIntent(): Intent? =
         Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
+    fun injectRemoteInput(
+        kind: String,
+        x: Float,
+        y: Float,
+        x2: Float,
+        y2: Float,
+        text: String,
+        keycode: Int
+    ): Boolean {
+        val svc = BridgerClipboardAccessibilityService.instance ?: return false
+        return when (kind) {
+            "tap" -> svc.injectTap(x, y)
+            "swipe" -> svc.injectSwipe(x, y, x2, y2)
+            "keyevent" -> svc.injectGlobalKey(keycode)
+            else -> false
+        }
+    }
+
     fun smsPermissionNames(): Array<String> = arrayOf(
         Manifest.permission.READ_PHONE_STATE,
         Manifest.permission.READ_SMS,

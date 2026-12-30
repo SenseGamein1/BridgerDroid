@@ -593,7 +593,7 @@ export function renderHomePage(
         <article class="rm-card">
           <div class="rm-top"><span class="rm-cat">Wireless Display</span><span class="rm-status ip">Live &amp; Expanding</span></div>
           <h3>True Extended 2nd Monitor Driver</h3>
-          <p>Zero-driver PC Second Screen (mirror + touch-to-click) shipped in <code>v3.7.0</code> (plus <code>v3.8.1</code> in-app APK updater &amp; Windows stability hotfix). Next: Windows Indirect Display Driver (IDD) for a true extended 2nd desktop with 60 fps H.264/HEVC, stylus pressure &amp; auto DPI matching.</p>
+          <p>Zero-driver PC Second Screen (mirror + touch-to-click) shipped in <code>v3.7.0</code> (plus <code>v3.8.2</code> HKLM Virtual Cam fix, interactive mirroring &amp; Android theming). Next: Windows Indirect Display Driver (IDD) for a true extended 2nd desktop with 60 fps H.264/HEVC, stylus pressure &amp; auto DPI matching.</p>
         </article>
         <article class="rm-card">
           <div class="rm-top"><span class="rm-cat">Linux Desktop</span><span class="rm-status ip">In Progress</span></div>

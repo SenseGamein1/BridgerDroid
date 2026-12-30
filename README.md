@@ -114,7 +114,13 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 
 ## Features
 
-### Tier 1 — Native Windows 11, Linux & Android (`v3.8.1`, Live Hardware Verified)
+### Tier 1 — Native Windows 11, Linux & Android (`v3.8.2`, Live Hardware Verified)
+
+- **Virtual Camera HKLM Fix, Sharper Interactive Mirroring & Android Theming (`v3.8.2`)**
+  - **Virtual Camera UAC Fix:** Fixed `bridgerdroid_vcam.dll` writing to `HKEY_CLASSES_ROOT` (which Windows silently redirected to `HKCU` when shadowed), now registering directly under `HKLM\SOFTWARE\Classes` so Windows 11 `FrameServer` and Windows 10 DirectShow reliably detect *BridgerDroid Camera*.
+  - **Home Gallery Auto-Load & Alive Touches:** Reconnecting automatically hydrates thumbnails for the first 8 captures (zero empty *Recent Phone Captures*), added **Now Playing** mini controls, 1-click **Ping** RTT readout, inline **Beam URL**, version pill in Settings, and a subtle one-shot activity indicator flash (0% idle animation).
+  - **Sharper Screen Mirroring + Wireless Controls:** Defaulted to 720p with higher CBR/VBR bitrate (`3.5 / 6 / 12 Mbps`), added full tap/swipe/scroll/keyboard/Back/Home/Recents/Power controls directly inside the main Mirror preview, and added encrypted wireless Accessibility fallback for the Full edition when USB ADB isn't attached.
+  - **Android Appearance & Theme Controls:** Choose **Auto / Light / Dark / AMOLED Black** plus **Wallpaper Dynamic** or 5 curated accent swatches (*Indigo, Emerald, Rose, Amber, Ocean*) matching Desktop.
 
 - **Windows Freeze / Deadlock Hotfix (`v3.8.1`)**
   - Fixed the root-cause Win32 STA UI deadlock (`"Not Responding"` / Event ID 1002 hang on launch & reconnect) where `get_comms_snapshot` invoked WinRT SMTC (`GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get()`) synchronously on the UI thread.
@@ -188,12 +194,12 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 ## 3-Step Setup
 
 1. **Download from [Releases](https://github.com/SenseGamein1/BridgerDroid/releases/latest):**
-   - Windows: `BridgerDroid_3.8.1_x64-setup.exe` (configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll`).
+   - Windows: `BridgerDroid_3.8.2_x64-setup.exe` (configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll`).
    - Linux: `.AppImage` or `.deb` package.
-   - `winget` manifest: `winget/manifests/s/SenseGamein1/BridgerDroid/3.8.1/`.
+   - `winget` manifest: `winget/manifests/s/SenseGamein1/BridgerDroid/3.8.2/`.
    - Android (signed, R8-minified, Android 8.0+ / API 26–35):
-     - **Standard APK (recommended):** `BridgerDroid-v3.8.1-standard.apk` — Play-Protect clean (zero SMS, Call, Notification Listener, or Accessibility permissions/code).
-     - **Full APK (opt-in power users):** `BridgerDroid-v3.8.1-full.apk` — adds Notification Mirroring, OTP Auto-Type, Auto-Clipboard (`READ_LOGS` / Overlay / Accessibility), Calls/SMS, and Termux hooks.
+     - **Standard APK (recommended):** `BridgerDroid-v3.8.2-standard.apk` — Play-Protect clean (zero SMS, Call, Notification Listener, or Accessibility permissions/code).
+     - **Full APK (opt-in power users):** `BridgerDroid-v3.8.2-full.apk` — adds Notification Mirroring, OTP Auto-Type, Auto-Clipboard (`READ_LOGS` / Overlay / Accessibility), Calls/SMS, and Termux hooks.
      - Import [`obtainium.json`](obtainium.json) into **[Obtainium](https://github.com/ImranR98/Obtainium)** for automatic APK updates straight from GitHub Releases!
    - Optional: `BridgerDroid-ChromeExt.zip` (load unpacked in `chrome://extensions`).
 2. **Install & Launch Both Apps:**

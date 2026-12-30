@@ -364,9 +364,19 @@ impl GalleryModule {
                 }
             })
             .collect();
+        let missing_thumbs: Vec<String> = items
+            .iter()
+            .filter(|it| it.thumb_data_url.is_none())
+            .take(8)
+            .map(|it| it.media_id.clone())
+            .collect();
         g.items = items;
         self.diag
             .info("Gallery", format!("Loaded {} gallery item(s) ({} total)", g.items.len(), g.total_count));
+        drop(g);
+        if !missing_thumbs.is_empty() {
+            let _ = self.request_thumbs(missing_thumbs, 256);
+        }
     }
 
     fn handle_thumb_response(&self, res: v1::GalleryThumbResponse) {

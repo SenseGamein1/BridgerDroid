@@ -979,6 +979,70 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
                 }
             }
         }
+        item(key = "appearance") {
+            val themeState by ThemePrefs.state.collectAsState()
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Appearance & Theme", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Match your Windows PC look — choose light, dark, pure AMOLED black, and accent color.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "system" to "Auto",
+                            "light" to "Light",
+                            "dark" to "Dark",
+                            "amoled" to "AMOLED"
+                        ).forEach { (key, label) ->
+                            val selected = themeState.themeMode == key
+                            androidx.compose.material3.FilterChip(
+                                selected = selected,
+                                onClick = { ThemePrefs.setThemeMode(context, key) },
+                                label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Text("Accent Color", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val dynamicSwatch = MaterialTheme.colorScheme.primary
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val accents = listOf(
+                            Triple("dynamic", "Wallpaper", dynamicSwatch),
+                            Triple("indigo", "Indigo", androidx.compose.ui.graphics.Color(0xFF4F5DE8)),
+                            Triple("emerald", "Emerald", androidx.compose.ui.graphics.Color(0xFF059669)),
+                            Triple("rose", "Rose", androidx.compose.ui.graphics.Color(0xFFE11D48)),
+                            Triple("amber", "Amber", androidx.compose.ui.graphics.Color(0xFFD97706)),
+                            Triple("ocean", "Ocean", androidx.compose.ui.graphics.Color(0xFF0284C7))
+                        )
+                        items(accents.size) { idx ->
+                            val (presetKey, label, swatch) = accents[idx]
+                            val selected = themeState.accentPreset == presetKey
+                            androidx.compose.material3.FilterChip(
+                                selected = selected,
+                                onClick = { ThemePrefs.setAccentPreset(context, presetKey) },
+                                leadingIcon = {
+                                    androidx.compose.foundation.layout.Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .background(swatch, androidx.compose.foundation.shape.CircleShape)
+                                    )
+                                },
+                                label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
         item(key = "updates") {
             Card(
                 modifier = Modifier.fillMaxWidth(),

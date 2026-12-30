@@ -1251,16 +1251,44 @@ fn multi_control_adb_input(
     text: Option<String>,
     keycode: Option<u32>,
 ) -> Result<(), String> {
-    state.adb.inject_input(
-        None,
-        &kind,
-        x.unwrap_or(0),
-        y.unwrap_or(0),
-        x2.unwrap_or(0),
-        y2.unwrap_or(0),
-        text.as_deref().unwrap_or(""),
-        keycode.unwrap_or(0),
-    )
+    let xi = x.unwrap_or(0);
+    let yi = y.unwrap_or(0);
+    let x2i = x2.unwrap_or(0);
+    let y2i = y2.unwrap_or(0);
+    let txt = text.unwrap_or_default();
+    let kc = keycode.unwrap_or(0);
+
+    match state.adb.inject_input(None, &kind, xi, yi, x2i, y2i, &txt, kc) {
+        Ok(()) => Ok(()),
+        Err(adb_err) => {
+            // Wireless LAN fallback: route tap/swipe/global keys over the encrypted TLS session
+            // to Android's opt-in Full-edition AccessibilityService when ADB isn't attached.
+            if !state.session.snapshot().connected {
+                return Err(format!("Phone not connected (ADB: {adb_err})"));
+            }
+            if kind == "text" {
+                // Fallback to clipboard copy hints isn't ideal for live keystrokes; surface clear ADB hint.
+                return Err("Typing text requires USB or Wireless ADB debugging. Tap, swipe, and Back/Home/Recents work wirelessly with Accessibility.".to_string());
+            }
+            let payload = serde_json::json!({
+                "kind": kind,
+                "x": xi,
+                "y": yi,
+                "x2": x2i,
+                "y2": y2i,
+                "text": txt,
+                "keycode": kc,
+            })
+            .to_string();
+            state.session.send_payload_blocking(
+                crate::proto::v1::envelope::Payload::LinkNotice(crate::proto::v1::LinkNotice {
+                    kind: "remote_input".to_string(),
+                    title: String::new(),
+                    body: payload,
+                }),
+            ).map_err(|e| format!("ADB unavailable ({adb_err}); wireless send failed: {e}"))
+        }
+    }
 }
 
 #[tauri::command]

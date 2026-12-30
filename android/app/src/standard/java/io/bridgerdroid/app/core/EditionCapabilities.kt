@@ -35,6 +35,16 @@ object EditionCapabilities {
 
     fun openAccessibilitySettingsIntent(): Intent? = null
 
+    fun injectRemoteInput(
+        kind: String,
+        x: Float,
+        y: Float,
+        x2: Float,
+        y2: Float,
+        text: String,
+        keycode: Int
+    ): Boolean = false
+
     fun smsPermissionNames(): Array<String> = emptyArray()
 
     fun hasReadLogsPermission(context: Context): Boolean = false

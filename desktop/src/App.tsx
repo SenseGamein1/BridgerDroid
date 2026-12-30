@@ -18,6 +18,7 @@ import {
   Layers,
   Laptop,
   LayoutGrid,
+  Link2,
   Lock,
   Mail,
   Minus,
@@ -25,9 +26,11 @@ import {
   MonitorSmartphone,
   Moon,
   Palette,
+  Pause,
   Pencil,
   PhoneCall,
   Pin,
+  Play,
   QrCode,
   RefreshCw,
   RotateCcw,
@@ -37,6 +40,8 @@ import {
   Share2,
   Shield,
   ShieldAlert,
+  SkipBack,
+  SkipForward,
   Sliders,
   Smartphone,
   Sparkles,
@@ -161,6 +166,11 @@ export default function App() {
   const [dragHover, setDragHover] = useState(false);
   const [dragCount, setDragCount] = useState(0);
   const [queuedDropPaths, setQueuedDropPaths] = useState<string[]>([]);
+  const [pingLabel, setPingLabel] = useState<string | null>(null);
+  const [urlBeamOpen, setUrlBeamOpen] = useState(false);
+  const [urlBeamDraft, setUrlBeamDraft] = useState("");
+  const [txFlash, setTxFlash] = useState(false);
+  const lastActivitySig = useRef<string>("");
   const seenTransferIds = useRef<Set<string>>(new Set());
   const autoUpdateRan = useRef(false);
   const connectedRef = useRef(false);
@@ -255,6 +265,18 @@ export default function App() {
         : dash.settings.accent_seed;
     applyMaterialYouTheme(seed, mode);
   }, [dash?.platform, dash?.settings.theme, dash?.settings.accent_seed, dash?.settings.wallpaper_accent_sync, dash?.system_accent_hex, comms?.telemetry?.wallpaper_seed_hex]);
+
+  // Subtle one-shot activity flash strictly when real packets/counts change (0% idle animation!)
+  useEffect(() => {
+    const sig = `${dash?.connection.connected ? 1 : 0}:${dash?.connection.rtt_ms ?? ""}:${clipHistory.length}:${comms?.notifications.length ?? 0}:${recentSentTransfers.length}`;
+    if (lastActivitySig.current && lastActivitySig.current !== sig && dash?.connection.connected) {
+      setTxFlash(true);
+      const t = window.setTimeout(() => setTxFlash(false), 280);
+      lastActivitySig.current = sig;
+      return () => window.clearTimeout(t);
+    }
+    lastActivitySig.current = sig;
+  }, [dash?.connection.connected, dash?.connection.rtt_ms, clipHistory.length, comms?.notifications.length, recentSentTransfers.length]);
 
   useEffect(() => {
     if (!dash || autoUpdateRan.current || !dash.settings.auto_update_check) return;
@@ -654,7 +676,7 @@ export default function App() {
           <BridgerDroidLogo size={20} />
           <span>BridgerDroid</span>
           <span className="m3-muted m3-num" style={{ fontWeight: 400, fontSize: 11 }}>
-            v{dash?.app_version || "3.8.1"}
+            v{dash?.app_version || "3.8.2"}
           </span>
         </div>
         <div className="m3-titlebar-controls">
@@ -766,7 +788,7 @@ export default function App() {
               </span>
             )}
             <button
-              className={`m3-assist-chip ${connected ? (isUsb ? "connected" : "connected-lan") : ""}`}
+              className={`m3-assist-chip ${connected ? (isUsb ? "connected" : "connected-lan") : ""} ${txFlash ? "tx-flash" : ""}`}
               onClick={() => setTab("home")}
             >
               <span className="m3-status-dot" />
@@ -978,7 +1000,7 @@ export default function App() {
                         </div>
                       </div>
                     </div>
-                    <div className="m3-chips" style={{ flexWrap: "nowrap", flexShrink: 0 }}>
+                    <div className="m3-chips" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
                       {connected ? (
                         <>
                           <button
@@ -1004,6 +1026,29 @@ export default function App() {
                             }
                           >
                             <VideoOff size={14} /> {meetingOn ? "Meeting ON" : "Meeting"}
+                          </button>
+                          <button
+                            className="m3-btn tonal"
+                            title="Send live Ping and measure round-trip latency"
+                            onClick={() =>
+                              invoke<number>("test_connection_ping")
+                                .then((ms) => {
+                                  const txt = `Pong · ${ms} ms`;
+                                  setPingLabel(txt);
+                                  notify("info", `Ping reply in ${ms} ms`);
+                                  window.setTimeout(() => setPingLabel((cur) => (cur === txt ? null : cur)), 3500);
+                                })
+                                .catch((e) => notify("warn", String(e)))
+                            }
+                          >
+                            {pingLabel || "Ping"}
+                          </button>
+                          <button
+                            className={`m3-btn ${urlBeamOpen ? "" : "tonal"}`}
+                            title="Beam a URL straight to your phone browser"
+                            onClick={() => setUrlBeamOpen((v) => !v)}
+                          >
+                            <Link2 size={14} /> Beam URL
                           </button>
                           <button className="m3-btn tonal" onClick={() => invoke("find_phone", { ringStart: true, ringerMode: null })}>
                             Ring
@@ -1063,6 +1108,90 @@ export default function App() {
                         <strong className="m3-num" style={{ fontSize: 20 }}>
                           {dash?.ram_mb.toFixed(0) ?? "—"} MB
                         </strong>
+                      </div>
+                    </div>
+                  )}
+
+                  {connected && urlBeamOpen && (
+                    <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                      <input
+                        autoFocus
+                        className="m3-select"
+                        style={{ flex: 1, background: "rgba(0,0,0,0.22)", color: "inherit", borderColor: "rgba(255,255,255,0.18)" }}
+                        value={urlBeamDraft}
+                        onChange={(e) => setUrlBeamDraft(e.target.value)}
+                        placeholder="https://example.com — open immediately on phone"
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && urlBeamDraft.trim()) {
+                            const raw = urlBeamDraft.trim();
+                            const finalUrl = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+                            invoke("send_url_to_phone", { url: finalUrl })
+                              .then(() => {
+                                notify("info", `Beamed ${finalUrl} to phone`);
+                                setUrlBeamDraft("");
+                                setUrlBeamOpen(false);
+                              })
+                              .catch((err) => notify("warn", String(err)));
+                          } else if (e.key === "Escape") {
+                            setUrlBeamOpen(false);
+                          }
+                        }}
+                      />
+                      <button
+                        className="m3-btn"
+                        onClick={() => {
+                          const raw = urlBeamDraft.trim();
+                          if (!raw) return;
+                          const finalUrl = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+                          invoke("send_url_to_phone", { url: finalUrl })
+                            .then(() => {
+                              notify("info", `Beamed ${finalUrl} to phone`);
+                              setUrlBeamDraft("");
+                              setUrlBeamOpen(false);
+                            })
+                            .catch((err) => notify("warn", String(err)));
+                        }}
+                      >
+                        <Send size={13} /> Open
+                      </button>
+                    </div>
+                  )}
+
+                  {connected && comms?.pc_media?.title && (
+                    <div className="m3-now-playing-bar">
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {comms.pc_media.title}
+                        </div>
+                        <div style={{ fontSize: 11, opacity: 0.78, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {[comms.pc_media.artist, comms.pc_media.source_app].filter(Boolean).join(" · ") || "Now Playing on PC"}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                        <button
+                          className="m3-win-btn"
+                          style={{ width: 28, height: 28, color: "inherit" }}
+                          title="Previous track"
+                          onClick={() => invoke("control_pc_media", { action: "prev" }).then(refreshCore).catch(() => {})}
+                        >
+                          <SkipBack size={14} />
+                        </button>
+                        <button
+                          className="m3-win-btn"
+                          style={{ width: 30, height: 30, color: "inherit", background: "rgba(255,255,255,0.14)" }}
+                          title={comms.pc_media.is_playing ? "Pause" : "Play"}
+                          onClick={() => invoke("control_pc_media", { action: "play_pause" }).then(refreshCore).catch(() => {})}
+                        >
+                          {comms.pc_media.is_playing ? <Pause size={14} /> : <Play size={14} />}
+                        </button>
+                        <button
+                          className="m3-win-btn"
+                          style={{ width: 28, height: 28, color: "inherit" }}
+                          title="Next track"
+                          onClick={() => invoke("control_pc_media", { action: "next" }).then(refreshCore).catch(() => {})}
+                        >
+                          <SkipForward size={14} />
+                        </button>
                       </div>
                     </div>
                   )}
@@ -1930,8 +2059,13 @@ export default function App() {
 
                   <div className="m3-card">
                     <h2 className="m3-title">Updates, Privacy &amp; Credits</h2>
-                    <div style={{ display: "inline-flex", alignItems: "center", width: "fit-content", padding: "3px 10px", borderRadius: 999, background: "var(--md-surface-high)", border: "1px solid var(--md-outline-variant)", fontSize: 11.5, fontWeight: 600, letterSpacing: "0.02em", marginBottom: 4 }}>
-                      Made in India
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                      <div style={{ display: "inline-flex", alignItems: "center", width: "fit-content", padding: "3px 10px", borderRadius: 999, background: "var(--md-surface-high)", border: "1px solid var(--md-outline-variant)", fontSize: 11.5, fontWeight: 600, letterSpacing: "0.02em" }}>
+                        Made in India
+                      </div>
+                      <span className="m3-mini-tag accent m3-num" style={{ fontSize: 11.5 }}>
+                        v{dash.app_version || "3.8.2"}
+                      </span>
                     </div>
                     <div className="m3-muted" style={{ fontSize: 12.5, lineHeight: 1.5 }}>
                       Built by <strong>Shreyansh Mishra</strong> · MIT Open Source · Zero IP Tracking ·{" "}

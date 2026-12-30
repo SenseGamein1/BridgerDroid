@@ -148,9 +148,28 @@ class MainActivity : ComponentActivity() {
             Context.BIND_AUTO_CREATE
         )
 
+        ThemePrefs.init(this)
         setContent {
             val initialTab = intent?.getStringExtra("open_tab")
-            BridgerDroidTheme {
+            val themeSettings by ThemePrefs.state.collectAsState()
+            val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+            val isDark = when (themeSettings.themeMode) {
+                "light" -> false
+                "dark", "amoled" -> true
+                else -> systemDark
+            }
+            androidx.compose.runtime.SideEffect {
+                val style = if (isDark) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            BridgerDroidTheme(
+                themeMode = themeSettings.themeMode,
+                accentPreset = themeSettings.accentPreset
+            ) {
                 BridgerDroidApp(service = serviceState, initialIntentTab = initialTab)
             }
         }

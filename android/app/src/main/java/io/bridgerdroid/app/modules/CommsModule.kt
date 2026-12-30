@@ -106,6 +106,24 @@ class CommsModule(
                             _pcCpuRam.value = t.pcCpuPct to t.pcRamPct
                         }
                     }
+                    env.hasLinkNotice() && env.linkNotice.kind == "remote_input" -> {
+                        runCatching {
+                            val obj = org.json.JSONObject(env.linkNotice.body.ifBlank { "{}" })
+                            val kind = obj.optString("kind", "")
+                            val x = obj.optDouble("x", 0.0).toFloat()
+                            val y = obj.optDouble("y", 0.0).toFloat()
+                            val x2 = obj.optDouble("x2", 0.0).toFloat()
+                            val y2 = obj.optDouble("y2", 0.0).toFloat()
+                            val text = obj.optString("text", "")
+                            val keycode = obj.optInt("keycode", 0)
+                            val ok = EditionCapabilities.injectRemoteInput(kind, x, y, x2, y2, text, keycode)
+                            if (!ok) {
+                                DiagnosticsLog.warn("Mirror", "Wireless input '$kind' ignored (enable Accessibility service in Full edition or connect USB ADB)")
+                            }
+                        }.onFailure { err ->
+                            DiagnosticsLog.warn("Mirror", "Invalid remote_input payload: ${err.message}")
+                        }
+                    }
                 }
             }
         }

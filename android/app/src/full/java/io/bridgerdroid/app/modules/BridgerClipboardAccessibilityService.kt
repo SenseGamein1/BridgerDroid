@@ -2,8 +2,11 @@ package io.bridgerdroid.app.modules
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Path
+import android.os.Build
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import io.bridgerdroid.app.core.DiagnosticsLog
@@ -57,6 +60,35 @@ class BridgerClipboardAccessibilityService : AccessibilityService() {
             lastTriggerMs = now
             onCopyHint?.invoke(isClickHint)
         }
+    }
+
+    fun injectTap(x: Float, y: Float): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        val path = Path().apply { moveTo(x.coerceAtLeast(1f), y.coerceAtLeast(1f)) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    fun injectSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 220L): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        val path = Path().apply {
+            moveTo(x1.coerceAtLeast(1f), y1.coerceAtLeast(1f))
+            lineTo(x2.coerceAtLeast(1f), y2.coerceAtLeast(1f))
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(60L, 800L)))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    fun injectGlobalKey(keycode: Int): Boolean = when (keycode) {
+        4 -> performGlobalAction(GLOBAL_ACTION_BACK)
+        3 -> performGlobalAction(GLOBAL_ACTION_HOME)
+        187 -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+        26 -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) else false
+        else -> false
     }
 
     override fun onInterrupt() {}

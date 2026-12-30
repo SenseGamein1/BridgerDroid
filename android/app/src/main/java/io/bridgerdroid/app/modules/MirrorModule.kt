@@ -88,7 +88,7 @@ class MirrorModule(
                         val params = MirrorParams(
                             maxDimension = c.maxDimension.coerceIn(360, 1080),
                             maxFps = c.maxFps.coerceIn(15, 60),
-                            bitrateBps = c.bitrateBps.coerceIn(800_000, 10_000_000),
+                            bitrateBps = c.bitrateBps.coerceIn(800_000, 14_000_000),
                             screenOff = c.screenOff,
                             forwardAudio = c.forwardAudio
                         )
@@ -158,7 +158,8 @@ class MirrorModule(
             setInteger(MediaFormat.KEY_BIT_RATE, p.bitrateBps)
             setInteger(MediaFormat.KEY_FRAME_RATE, p.maxFps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-            setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+            setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             }
@@ -167,6 +168,19 @@ class MirrorModule(
         val enc = runCatching {
             MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
                 configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
+        }.recoverCatching {
+            // Fallback to VBR if hardware encoder rejects CBR or Baseline+LowLatency combination
+            val vbrFmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, p.bitrateBps)
+                setInteger(MediaFormat.KEY_FRAME_RATE, p.maxFps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
+            }
+            MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+                configure(vbrFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             }
         }.recoverCatching {
             val safeFmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {

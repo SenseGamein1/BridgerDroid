@@ -43,6 +43,7 @@ export function PipWindow() {
   const [jpegSrc, setJpegSrc] = useState<string | null>(null);
   const [hasDecoded, setHasDecoded] = useState(false);
   const [streamInfo, setStreamInfo] = useState("");
+  const [inputErr, setInputErr] = useState<string | null>(null);
   const [kbdOpen, setKbdOpen] = useState(false);
   const [kbdText, setKbdText] = useState("");
   const [phoneSize, setPhoneSize] = useState<[number, number]>([1080, 2400]);
@@ -343,6 +344,16 @@ export function PipWindow() {
     if (pt) pointerDownRef.current = { x: pt[0], y: pt[1], t: Date.now() };
   };
 
+  const sendPipInput = (payload: Record<string, unknown>) => {
+    setInputErr(null);
+    return invoke("multi_control_adb_input", payload).catch((e) => {
+      const msg = String(e).slice(0, 96);
+      setInputErr(msg);
+      window.setTimeout(() => setInputErr((cur) => (cur === msg ? null : cur)), 4500);
+      throw e;
+    });
+  };
+
   const handlePointerUp = (e: React.PointerEvent) => {
     if (mode !== "mirror" || !pointerDownRef.current) return;
     const start = pointerDownRef.current;
@@ -351,9 +362,9 @@ export function PipWindow() {
     if (!end) return;
     const dist = Math.hypot(end[0] - start.x, end[1] - start.y);
     if (dist < 28) {
-      invoke("multi_control_adb_input", { kind: "tap", x: start.x, y: start.y }).catch(() => {});
+      sendPipInput({ kind: "tap", x: start.x, y: start.y }).catch(() => {});
     } else {
-      invoke("multi_control_adb_input", {
+      sendPipInput({
         kind: "swipe",
         x: start.x,
         y: start.y,
@@ -368,19 +379,19 @@ export function PipWindow() {
     const midX = Math.round(phoneSize[0] / 2);
     const yStart = Math.round(phoneSize[1] * (e.deltaY > 0 ? 0.7 : 0.3));
     const yEnd = Math.round(phoneSize[1] * (e.deltaY > 0 ? 0.3 : 0.7));
-    invoke("multi_control_adb_input", { kind: "swipe", x: midX, y: yStart, x2: midX, y2: yEnd }).catch(() => {});
+    sendPipInput({ kind: "swipe", x: midX, y: yStart, x2: midX, y2: yEnd }).catch(() => {});
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (mode !== "mirror" || kbdOpen) return;
     if (e.key === "Enter") {
-      invoke("multi_control_adb_input", { kind: "keyevent", keycode: 66 }).catch(() => {});
+      sendPipInput({ kind: "keyevent", keycode: 66 }).catch(() => {});
     } else if (e.key === "Backspace") {
-      invoke("multi_control_adb_input", { kind: "keyevent", keycode: 67 }).catch(() => {});
+      sendPipInput({ kind: "keyevent", keycode: 67 }).catch(() => {});
     } else if (e.key === "Escape") {
-      invoke("multi_control_adb_input", { kind: "keyevent", keycode: 4 }).catch(() => {});
+      sendPipInput({ kind: "keyevent", keycode: 4 }).catch(() => {});
     } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      invoke("multi_control_adb_input", { kind: "text", text: e.key }).catch(() => {});
+      sendPipInput({ kind: "text", text: e.key }).catch(() => {});
     }
   };
 
@@ -440,6 +451,28 @@ export function PipWindow() {
         )}
       </div>
 
+      {/* Quick Error Banner for Missing ADB / Accessibility */}
+      {inputErr && mode === "mirror" && (
+        <div
+          style={{
+            position: "absolute",
+            left: 8,
+            right: 8,
+            bottom: kbdOpen ? 88 : 48,
+            background: "rgba(127, 29, 29, 0.92)",
+            color: "#fecaca",
+            fontSize: 11,
+            padding: "5px 8px",
+            borderRadius: 8,
+            textAlign: "center",
+            pointerEvents: "none",
+            zIndex: 30,
+          }}
+        >
+          {inputErr}
+        </div>
+      )}
+
       {/* Quick Keyboard Input Bar */}
       {kbdOpen && mode === "mirror" && (
         <div className="m3-pip-kbd">
@@ -450,7 +483,7 @@ export function PipWindow() {
             placeholder="Type & press Enter…"
             onKeyDown={(e) => {
               if (e.key === "Enter" && kbdText) {
-                invoke("multi_control_adb_input", { kind: "text", text: kbdText })
+                sendPipInput({ kind: "text", text: kbdText })
                   .then(() => setKbdText(""))
                   .catch(() => {});
               } else if (e.key === "Escape") {
@@ -461,7 +494,7 @@ export function PipWindow() {
           <button
             onClick={() => {
               if (!kbdText) return;
-              invoke("multi_control_adb_input", { kind: "text", text: kbdText })
+              sendPipInput({ kind: "text", text: kbdText })
                 .then(() => setKbdText(""))
                 .catch(() => {});
             }}
@@ -474,13 +507,13 @@ export function PipWindow() {
       {/* Bottom Hover Control Pill */}
       {mode === "mirror" && (
         <div className="m3-pip-controls">
-          <button title="Back" onClick={() => invoke("multi_control_adb_input", { kind: "keyevent", keycode: 4 })}>
+          <button title="Back" onClick={() => sendPipInput({ kind: "keyevent", keycode: 4 }).catch(() => {})}>
             <ArrowLeft size={14} />
           </button>
-          <button title="Home" onClick={() => invoke("multi_control_adb_input", { kind: "keyevent", keycode: 3 })}>
+          <button title="Home" onClick={() => sendPipInput({ kind: "keyevent", keycode: 3 }).catch(() => {})}>
             <Circle size={12} />
           </button>
-          <button title="Recents" onClick={() => invoke("multi_control_adb_input", { kind: "keyevent", keycode: 187 })}>
+          <button title="Recents" onClick={() => sendPipInput({ kind: "keyevent", keycode: 187 }).catch(() => {})}>
             <Layers size={13} />
           </button>
           <button
@@ -490,7 +523,7 @@ export function PipWindow() {
           >
             <Keyboard size={13} />
           </button>
-          <button title="Wake / Power" onClick={() => invoke("multi_control_adb_input", { kind: "keyevent", keycode: 26 })}>
+          <button title="Wake / Power" onClick={() => sendPipInput({ kind: "keyevent", keycode: 26 }).catch(() => {})}>
             <Power size={13} />
           </button>
           <button title="Close PiP" onClick={() => invoke("hide_pip_window")}>

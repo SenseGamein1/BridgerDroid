@@ -1,0 +1,5 @@
+- Virtual Camera UAC fix: writes COM registration directly to HKLM so Win11 FrameServer & Win10 DirectShow recognize BridgerDroid Camera reliably.
+- Screen Mirroring sharpness boost (defaults to 720p, higher CBR/VBR bitrate) plus interactive controls & wireless Accessibility fallback (Full edition).
+- Home Recent Captures now auto-load thumbnails without opening Gallery first.
+- Desktop Settings displays current version, plus Now Playing bar, live Ping button, and Beam URL on Home.
+- New Android Appearance & Theme settings: Auto / Light / Dark / AMOLED Black + Wallpaper & 5 accent presets.

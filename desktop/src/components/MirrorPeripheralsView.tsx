@@ -4,16 +4,20 @@ import { listen } from "@tauri-apps/api/event";
 import {
   AlertTriangle,
   AppWindow,
+  ArrowLeft,
   Camera,
   CheckCircle2,
+  Circle,
   Headphones,
   Keyboard,
+  Layers,
   Link2,
   Mic,
   MicOff,
   MonitorSmartphone,
   PictureInPicture2,
   Play,
+  Power,
   Send,
   Square,
 } from "lucide-react";
@@ -44,12 +48,20 @@ function H264OrJpegCanvas({
   frame,
   emptyLabel,
   mirrorX = false,
+  interactive = false,
+  phoneSize = [1080, 2400],
+  onInputError,
 }: {
   frame: StreamFrameDto | null;
   emptyLabel: string;
   mirrorX?: boolean;
+  interactive?: boolean;
+  phoneSize?: [number, number];
+  onInputError?: (msg: string) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const lastSeqRef = useRef<number>(0);
   const lastDimsRef = useRef<string>("");
@@ -249,6 +261,71 @@ function H264OrJpegCanvas({
     }
   }, [frame, mirrorX]);
 
+  const mapCoords = (clientX: number, clientY: number): [number, number] | null => {
+    const el = jpegSrc !== null ? imgRef.current : canvasRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const natW = el instanceof HTMLCanvasElement ? el.width || phoneSize[0] : el.naturalWidth || phoneSize[0];
+    const natH = el instanceof HTMLCanvasElement ? el.height || phoneSize[1] : el.naturalHeight || phoneSize[1];
+    const scale = Math.min(rect.width / natW, rect.height / natH);
+    const drawnW = natW * scale;
+    const drawnH = natH * scale;
+    const offX = (rect.width - drawnW) / 2;
+    const offY = (rect.height - drawnH) / 2;
+    const relX = (clientX - rect.left - offX) / drawnW;
+    const relY = (clientY - rect.top - offY) / drawnH;
+    if (relX < 0 || relX > 1 || relY < 0 || relY > 1) return null;
+    return [Math.round(relX * phoneSize[0]), Math.round(relY * phoneSize[1])];
+  };
+
+  const dispatchInput = (payload: Record<string, unknown>) => {
+    invoke("multi_control_adb_input", payload).catch((e) => {
+      onInputError?.(String(e));
+    });
+  };
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (!interactive || e.button !== 0) return;
+    const pt = mapCoords(e.clientX, e.clientY);
+    if (pt) pointerDownRef.current = { x: pt[0], y: pt[1] };
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    if (!interactive || !pointerDownRef.current) return;
+    const start = pointerDownRef.current;
+    pointerDownRef.current = null;
+    const end = mapCoords(e.clientX, e.clientY);
+    if (!end) return;
+    const dist = Math.hypot(end[0] - start.x, end[1] - start.y);
+    if (dist < 28) {
+      dispatchInput({ kind: "tap", x: start.x, y: start.y });
+    } else {
+      dispatchInput({ kind: "swipe", x: start.x, y: start.y, x2: end[0], y2: end[1] });
+    }
+  };
+
+  const handleWheel = (e: React.WheelEvent) => {
+    if (!interactive) return;
+    const midX = Math.round(phoneSize[0] / 2);
+    const yStart = Math.round(phoneSize[1] * (e.deltaY > 0 ? 0.7 : 0.3));
+    const yEnd = Math.round(phoneSize[1] * (e.deltaY > 0 ? 0.3 : 0.7));
+    dispatchInput({ kind: "swipe", x: midX, y: yStart, x2: midX, y2: yEnd });
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (!interactive) return;
+    if (e.key === "Enter") {
+      dispatchInput({ kind: "keyevent", keycode: 66 });
+    } else if (e.key === "Backspace") {
+      dispatchInput({ kind: "keyevent", keycode: 67 });
+    } else if (e.key === "Escape") {
+      dispatchInput({ kind: "keyevent", keycode: 4 });
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      dispatchInput({ kind: "text", text: e.key });
+    }
+  };
+
   if (!frame) {
     return (
       <div className="m3-stream-empty">
@@ -259,17 +336,29 @@ function H264OrJpegCanvas({
   }
 
   return (
-    <div className="m3-stream-frame">
+    <div
+      className="m3-stream-frame"
+      tabIndex={interactive ? 0 : undefined}
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
+      onWheel={handleWheel}
+      onKeyDown={handleKeyDown}
+      style={interactive ? { cursor: "pointer", outline: "none" } : undefined}
+      title={interactive ? "Click to tap · Drag to swipe · Scroll · Type keys" : undefined}
+    >
       {jpegSrc ? (
         <img
+          ref={imgRef}
           src={jpegSrc}
           alt="Live stream"
+          draggable={false}
           style={{
             width: "100%",
             maxHeight: 420,
             objectFit: "contain",
             borderRadius: 14,
             transform: mirrorX ? "scaleX(-1)" : undefined,
+            userSelect: "none",
           }}
         />
       ) : (
@@ -296,7 +385,11 @@ export function MirrorPeripheralsView({
 }) {
   const [subTab, setSubTab] = useState<SubTab>("mirror");
   const [snap, setSnap] = useState<PeripheralsSnapshotDto | null>(null);
-  const [mirrorPreset, setMirrorPreset] = useState<"light" | "balanced" | "crisp">("light");
+  const [mirrorPreset, setMirrorPreset] = useState<"light" | "balanced" | "crisp">("balanced");
+  const [phoneSize, setPhoneSize] = useState<[number, number]>([1080, 2400]);
+  const [mirrorInputErr, setMirrorInputErr] = useState<string | null>(null);
+  const [mirrorKbdOpen, setMirrorKbdOpen] = useState(false);
+  const [mirrorKbdText, setMirrorKbdText] = useState("");
   const [screenOff, setScreenOff] = useState(true);
   const [forwardAudio, setForwardAudio] = useState(true);
   const [launchPkg, setLaunchPkg] = useState("com.whatsapp");
@@ -339,6 +432,11 @@ export function MirrorPeripheralsView({
 
   useEffect(() => {
     load(true);
+    invoke<[number, number] | null>("get_phone_screen_size")
+      .then((sz) => {
+        if (sz && sz[0] > 100 && sz[1] > 100) setPhoneSize(sz);
+      })
+      .catch(() => {});
     const id = window.setInterval(() => load(false), 950);
     const unMirror = listen<StreamFrameDto>("bridgerdroid-mirror-frame", (ev) => {
       setLiveMirrorFrame(ev.payload);
@@ -408,10 +506,19 @@ export function MirrorPeripheralsView({
 
   const presetParams =
     mirrorPreset === "light"
-      ? { maxDimension: 540, maxFps: 30, bitrateBps: 2_000_000 }
+      ? { maxDimension: 540, maxFps: 30, bitrateBps: 3_500_000 }
       : mirrorPreset === "balanced"
-      ? { maxDimension: 720, maxFps: 60, bitrateBps: 4_000_000 }
-      : { maxDimension: 1080, maxFps: 60, bitrateBps: 8_000_000 };
+      ? { maxDimension: 720, maxFps: 60, bitrateBps: 6_000_000 }
+      : { maxDimension: 1080, maxFps: 60, bitrateBps: 12_000_000 };
+
+  const sendMirrorInput = (payload: Record<string, unknown>) => {
+    setMirrorInputErr(null);
+    invoke("multi_control_adb_input", payload).catch((e) => {
+      const msg = String(e);
+      setMirrorInputErr(msg);
+      window.setTimeout(() => setMirrorInputErr((cur) => (cur === msg ? null : cur)), 5500);
+    });
+  };
 
   const camDims = camRes === "480" ? [640, 480] : camRes === "1080" ? [1920, 1080] : [1280, 720];
   const headsetOn = Boolean(snap?.audio_relay.active && snap?.mic.active);
@@ -503,7 +610,82 @@ export function MirrorPeripheralsView({
             <H264OrJpegCanvas
               frame={snap?.mirroring_active ? (liveMirrorFrame ?? snap.latest_mirror_frame) : null}
               emptyLabel="Tap Start Mirroring, then accept Android's capture prompt on your phone."
+              interactive={Boolean(snap?.mirroring_active)}
+              phoneSize={phoneSize}
+              onInputError={(msg) => {
+                setMirrorInputErr(msg);
+                window.setTimeout(() => setMirrorInputErr((cur) => (cur === msg ? null : cur)), 5500);
+              }}
             />
+
+            {snap?.mirroring_active && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div className="m3-chips" style={{ flexWrap: "wrap", alignItems: "center" }}>
+                  <button className="m3-btn tonal" title="Back" onClick={() => sendMirrorInput({ kind: "keyevent", keycode: 4 })}>
+                    <ArrowLeft size={13} /> Back
+                  </button>
+                  <button className="m3-btn tonal" title="Home" onClick={() => sendMirrorInput({ kind: "keyevent", keycode: 3 })}>
+                    <Circle size={11} /> Home
+                  </button>
+                  <button className="m3-btn tonal" title="Recents" onClick={() => sendMirrorInput({ kind: "keyevent", keycode: 187 })}>
+                    <Layers size={13} /> Recents
+                  </button>
+                  <button
+                    className={`m3-btn ${mirrorKbdOpen ? "" : "tonal"}`}
+                    title="Type text on phone"
+                    onClick={() => setMirrorKbdOpen((v) => !v)}
+                  >
+                    <Keyboard size={13} /> Type
+                  </button>
+                  <button className="m3-btn tonal" title="Wake / Power" onClick={() => sendMirrorInput({ kind: "keyevent", keycode: 26 })}>
+                    <Power size={13} /> Power
+                  </button>
+                  <span className="m3-muted" style={{ fontSize: 11.5 }}>
+                    Click to tap · drag to swipe · scroll · focus preview to type
+                  </span>
+                </div>
+
+                {mirrorKbdOpen && (
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      autoFocus
+                      className="m3-select"
+                      style={{ flex: 1 }}
+                      value={mirrorKbdText}
+                      onChange={(e) => setMirrorKbdText(e.target.value)}
+                      placeholder="Type text & press Enter…"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && mirrorKbdText) {
+                          sendMirrorInput({ kind: "text", text: mirrorKbdText });
+                          setMirrorKbdText("");
+                        } else if (e.key === "Escape") {
+                          setMirrorKbdOpen(false);
+                        }
+                      }}
+                    />
+                    <button
+                      className="m3-btn"
+                      onClick={() => {
+                        if (!mirrorKbdText) return;
+                        sendMirrorInput({ kind: "text", text: mirrorKbdText });
+                        setMirrorKbdText("");
+                      }}
+                    >
+                      <Send size={13} /> Send
+                    </button>
+                  </div>
+                )}
+
+                {mirrorInputErr && (
+                  <div
+                    className="m3-mini-tag warn"
+                    style={{ padding: "6px 10px", fontSize: 11.5, display: "flex", alignItems: "center", gap: 6, width: "fit-content" }}
+                  >
+                    <AlertTriangle size={12} /> {mirrorInputErr}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="m3-card">

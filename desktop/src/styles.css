@@ -718,6 +718,26 @@ body,
   border-radius: 50%;
   background: currentColor;
   flex-shrink: 0;
+  transition: transform 180ms ease, filter 180ms ease;
+}
+
+.m3-assist-chip.tx-flash {
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 35%, transparent);
+}
+
+.m3-assist-chip.tx-flash .m3-status-dot {
+  transform: scale(1.38);
+}
+
+.m3-now-playing-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.18);
 }
 
 .m3-scroll {
