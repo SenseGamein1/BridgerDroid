@@ -1,0 +1,4 @@
+BridgerDroid v3.8.1 (Hotfix):
+- Fixed a critical Windows 11 desktop freeze ("Not Responding" on launch and reconnect) caused by WinRT SMTC media queries deadlocking the Win32 STA UI thread.
+- Moved update checks and comms snapshots off the UI thread, cached PC media state off-thread, wrapped WinRT OCR & SMTC calls in bounded MTA worker threads, and dispatched taskbar progress updates safely on the window UI thread.
+- Android parity release with v3.8.0 (in-app SHA-256 verified APK updater, 1080p Virtual Camera fix).

@@ -1423,8 +1423,18 @@ fn submit_feedback_to_hub(
 }
 
 #[tauri::command]
-fn check_for_updates(state: State<'_, AppState>, force: Option<bool>) -> UpdateCheckResult {
-    check_for_updates_impl(&state, force.unwrap_or(false))
+async fn check_for_updates(
+    app: AppHandle,
+    force: Option<bool>,
+) -> Result<UpdateCheckResult, String> {
+    let f = force.unwrap_or(false);
+    // Run curl.exe strictly off the UI thread so slow/offline networks never freeze BridgerDroid
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app.state::<AppState>();
+        check_for_updates_impl(&st, f)
+    })
+    .await
+    .map_err(|e| format!("update check join: {e}"))
 }
 
 fn check_for_updates_impl(state: &AppState, force: bool) -> UpdateCheckResult {
@@ -1882,8 +1892,11 @@ fn send_url_to_phone(state: State<'_, AppState>, url: String) -> Result<(), Stri
 
 // --- Phase 4: ALL Notifications, Calls, SMS, Media, Telemetry & Find ---
 #[tauri::command]
-fn get_comms_snapshot(state: State<'_, AppState>) -> CommsSnapshotDto {
-    state.notifications.snapshot()
+async fn get_comms_snapshot(state: State<'_, AppState>) -> Result<CommsSnapshotDto, String> {
+    let notifs = Arc::clone(&state.notifications);
+    tauri::async_runtime::spawn_blocking(move || notifs.snapshot())
+        .await
+        .map_err(|e| format!("comms snapshot join: {e}"))
 }
 
 #[tauri::command]
@@ -3068,7 +3081,10 @@ pub fn run() {
                                     let next_tb = (hwnd.0 as isize, done, total);
                                     if next_tb != last_tb_state {
                                         last_tb_state = next_tb;
-                                        link_platform.set_taskbar_progress(next_tb.0, next_tb.1, next_tb.2);
+                                        let plat_tb = Arc::clone(&link_platform);
+                                        let _ = app_link_handle.run_on_main_thread(move || {
+                                            plat_tb.set_taskbar_progress(next_tb.0, next_tb.1, next_tb.2);
+                                        });
                                     }
                                 }
                             }

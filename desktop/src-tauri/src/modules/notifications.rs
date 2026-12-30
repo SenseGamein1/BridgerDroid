@@ -252,6 +252,7 @@ struct NotifInner {
     whisper_seq: u64,
     whisper_pill: Option<WhisperPillDto>,
     auto_privacy_app: Option<String>,
+    pc_media: crate::platform::MediaSnapshot,
 }
 
 pub struct NotificationsModule {
@@ -313,6 +314,7 @@ impl NotificationsModule {
                 whisper_seq: 1,
                 whisper_pill: None,
                 auto_privacy_app: None,
+                pc_media: crate::platform::MediaSnapshot::default(),
             })),
         })
     }
@@ -332,7 +334,7 @@ impl NotificationsModule {
             active_call: g.active_call.clone(),
             sms_messages: g.sms_messages.clone(),
             telemetry: g.telemetry.clone(),
-            pc_media: self.platform.get_media_state(),
+            pc_media: g.pc_media.clone(),
             whisper_pill: g.whisper_pill.clone(),
             auto_privacy_app: g.auto_privacy_app.clone(),
         }
@@ -689,17 +691,27 @@ impl NotificationsModule {
             }
         });
 
-        // Push PC SMTC MediaState + PC CPU/RAM telemetry every 4s while connected (calm CPU!)
+        // Push PC SMTC MediaState + PC CPU/RAM telemetry off the UI/STA thread every 4s
         let me_poll = Arc::clone(&self);
         tokio::spawn(async move {
             let mut last_title = String::new();
             let mut last_playing = false;
+            let mut first = true;
             loop {
-                tokio::time::sleep(Duration::from_millis(4000)).await;
+                if !first {
+                    tokio::time::sleep(Duration::from_millis(4000)).await;
+                }
+                first = false;
+                let plat_media = Arc::clone(&me_poll.platform);
+                let media = tokio::task::spawn_blocking(move || plat_media.get_media_state())
+                    .await
+                    .unwrap_or_default();
+                {
+                    me_poll.inner.lock().expect("notif lock").pc_media = media.clone();
+                }
                 if !me_poll.session.snapshot().connected {
                     continue;
                 }
-                let media = me_poll.platform.get_media_state();
                 if media.title != last_title || media.is_playing != last_playing {
                     last_title = media.title.clone();
                     last_playing = media.is_playing;

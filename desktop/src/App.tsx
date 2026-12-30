@@ -654,7 +654,7 @@ export default function App() {
           <BridgerDroidLogo size={20} />
           <span>BridgerDroid</span>
           <span className="m3-muted m3-num" style={{ fontWeight: 400, fontSize: 11 }}>
-            v{dash?.app_version || "3.8.0"}
+            v{dash?.app_version || "3.8.1"}
           </span>
         </div>
         <div className="m3-titlebar-controls">

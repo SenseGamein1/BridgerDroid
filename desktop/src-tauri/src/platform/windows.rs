@@ -1429,68 +1429,100 @@ impl PlatformBackend for WindowsBackend {
     }
 
     fn get_media_state(&self) -> MediaSnapshot {
-        use windows::Media::Control::{
-            GlobalSystemMediaTransportControlsSessionManager,
-            GlobalSystemMediaTransportControlsSessionPlaybackStatus,
-        };
-
-        let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
-            return MediaSnapshot::default();
-        };
-        let Ok(mgr) = op.get() else {
-            return MediaSnapshot::default();
-        };
-        let Ok(session) = mgr.GetCurrentSession() else {
-            return MediaSnapshot::default();
-        };
-        let is_playing = session
-            .GetPlaybackInfo()
-            .and_then(|p| p.PlaybackStatus())
-            .map(|s| s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-            .unwrap_or(false);
-        let source_app = session
-            .SourceAppUserModelId()
-            .map(|s| s.to_string_lossy())
-            .unwrap_or_default();
-        let (title, artist, album) = session
-            .TryGetMediaPropertiesAsync()
-            .and_then(|p| p.get())
-            .map(|props| {
-                (
-                    props.Title().map(|s| s.to_string_lossy()).unwrap_or_default(),
-                    props.Artist().map(|s| s.to_string_lossy()).unwrap_or_default(),
-                    props.AlbumTitle().map(|s| s.to_string_lossy()).unwrap_or_default(),
-                )
-            })
-            .unwrap_or_default();
-        MediaSnapshot {
-            is_playing,
-            title,
-            artist,
-            album,
-            source_app,
-        }
+        // NEVER wait on WinRT IAsyncOperation::get() from an STA UI thread — that causes a
+        // permanent NtWaitForSingleObject deadlock (Windows SMTC Event ID 1002 Hang).
+        // Always execute SMTC queries on an MTA worker thread with a bounded wait.
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            use windows::Media::Control::{
+                GlobalSystemMediaTransportControlsSessionManager,
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+            };
+            use windows::Win32::System::Com::{
+                CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED,
+            };
+            let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            let snap = (|| {
+                let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
+                    return MediaSnapshot::default();
+                };
+                let Ok(mgr) = op.get() else {
+                    return MediaSnapshot::default();
+                };
+                let Ok(session) = mgr.GetCurrentSession() else {
+                    return MediaSnapshot::default();
+                };
+                let is_playing = session
+                    .GetPlaybackInfo()
+                    .and_then(|p| p.PlaybackStatus())
+                    .map(|s| s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+                    .unwrap_or(false);
+                let source_app = session
+                    .SourceAppUserModelId()
+                    .map(|s| s.to_string_lossy())
+                    .unwrap_or_default();
+                let (title, artist, album) = session
+                    .TryGetMediaPropertiesAsync()
+                    .and_then(|p| p.get())
+                    .map(|props| {
+                        (
+                            props.Title().map(|s| s.to_string_lossy()).unwrap_or_default(),
+                            props.Artist().map(|s| s.to_string_lossy()).unwrap_or_default(),
+                            props.AlbumTitle().map(|s| s.to_string_lossy()).unwrap_or_default(),
+                        )
+                    })
+                    .unwrap_or_default();
+                MediaSnapshot {
+                    is_playing,
+                    title,
+                    artist,
+                    album,
+                    source_app,
+                }
+            })();
+            if hr.is_ok() {
+                unsafe { CoUninitialize() };
+            }
+            let _ = tx.send(snap);
+        });
+        rx.recv_timeout(std::time::Duration::from_millis(1200))
+            .unwrap_or_default()
     }
 
     fn control_media(&self, action: &str) -> Result<(), String> {
-        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
-
-        let mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-            .map_err(|e| format!("SMTC RequestAsync: {e}"))?
-            .get()
-            .map_err(|e| format!("SMTC get: {e}"))?;
-        let session = mgr
-            .GetCurrentSession()
-            .map_err(|_| "No active media session".to_string())?;
-        let _ = match action {
-            "play" => session.TryPlayAsync().and_then(|o| o.get()),
-            "pause" => session.TryPauseAsync().and_then(|o| o.get()),
-            "next" => session.TrySkipNextAsync().and_then(|o| o.get()),
-            "prev" => session.TrySkipPreviousAsync().and_then(|o| o.get()),
-            "stop" => session.TryStopAsync().and_then(|o| o.get()),
-            _ => session.TryTogglePlayPauseAsync().and_then(|o| o.get()),
-        };
-        Ok(())
+        let act = action.to_string();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+            use windows::Win32::System::Com::{
+                CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED,
+            };
+            let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            let res = (|| {
+                let mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+                    .map_err(|e| format!("SMTC RequestAsync: {e}"))?
+                    .get()
+                    .map_err(|e| format!("SMTC get: {e}"))?;
+                let session = mgr
+                    .GetCurrentSession()
+                    .map_err(|_| "No active media session".to_string())?;
+                let _ = match act.as_str() {
+                    "play" => session.TryPlayAsync().and_then(|o| o.get()),
+                    "pause" => session.TryPauseAsync().and_then(|o| o.get()),
+                    "next" => session.TrySkipNextAsync().and_then(|o| o.get()),
+                    "prev" => session.TrySkipPreviousAsync().and_then(|o| o.get()),
+                    "stop" => session.TryStopAsync().and_then(|o| o.get()),
+                    _ => session.TryTogglePlayPauseAsync().and_then(|o| o.get()),
+                };
+                Ok(())
+            })();
+            if hr.is_ok() {
+                unsafe { CoUninitialize() };
+            }
+            let _ = tx.send(res);
+        });
+        rx.recv_timeout(std::time::Duration::from_millis(2000))
+            .unwrap_or_else(|_| Err("Media control timed out".to_string()))
     }
 
     fn system_cpu_ram_pct(&self) -> (f32, f32) {
@@ -2786,37 +2818,52 @@ fn find_matching_running_process(names: &[String]) -> Option<String> {
 }
 
 fn run_winrt_ocr(path: &str) -> Result<String, String> {
-    use windows::Graphics::Imaging::BitmapDecoder;
-    use windows::Media::Ocr::OcrEngine;
-    use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+    let path_owned = path.to_string();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        use windows::Graphics::Imaging::BitmapDecoder;
+        use windows::Media::Ocr::OcrEngine;
+        use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED,
+        };
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let out = (|| -> Result<String, String> {
+            let bytes = std::fs::read(&path_owned).map_err(|e| format!("read image for OCR: {e}"))?;
+            let engine = OcrEngine::TryCreateFromUserProfileLanguages()
+                .map_err(|e| format!("Windows OCR unavailable: {e}"))?;
+            let stream = InMemoryRandomAccessStream::new().map_err(|e| format!("stream: {e}"))?;
+            let writer = DataWriter::CreateDataWriter(&stream).map_err(|e| format!("writer: {e}"))?;
+            writer.WriteBytes(&bytes).map_err(|e| format!("write bytes: {e}"))?;
+            writer.StoreAsync().map_err(|e| format!("store: {e}"))?.get().map_err(|e| format!("store wait: {e}"))?;
+            writer.FlushAsync().map_err(|e| format!("flush: {e}"))?.get().map_err(|e| format!("flush wait: {e}"))?;
+            let _ = writer.DetachStream();
+            stream.Seek(0).map_err(|e| format!("seek: {e}"))?;
 
-    let bytes = std::fs::read(path).map_err(|e| format!("read image for OCR: {e}"))?;
-    let engine = OcrEngine::TryCreateFromUserProfileLanguages()
-        .map_err(|e| format!("Windows OCR unavailable: {e}"))?;
-    let stream = InMemoryRandomAccessStream::new().map_err(|e| format!("stream: {e}"))?;
-    let writer = DataWriter::CreateDataWriter(&stream).map_err(|e| format!("writer: {e}"))?;
-    writer.WriteBytes(&bytes).map_err(|e| format!("write bytes: {e}"))?;
-    writer.StoreAsync().map_err(|e| format!("store: {e}"))?.get().map_err(|e| format!("store wait: {e}"))?;
-    writer.FlushAsync().map_err(|e| format!("flush: {e}"))?.get().map_err(|e| format!("flush wait: {e}"))?;
-    let _ = writer.DetachStream();
-    stream.Seek(0).map_err(|e| format!("seek: {e}"))?;
-
-    let decoder = BitmapDecoder::CreateAsync(&stream)
-        .map_err(|e| format!("decoder: {e}"))?
-        .get()
-        .map_err(|e| format!("decoder wait: {e}"))?;
-    let bitmap = decoder
-        .GetSoftwareBitmapAsync()
-        .map_err(|e| format!("bitmap: {e}"))?
-        .get()
-        .map_err(|e| format!("bitmap wait: {e}"))?;
-    let res = engine
-        .RecognizeAsync(&bitmap)
-        .map_err(|e| format!("ocr: {e}"))?
-        .get()
-        .map_err(|e| format!("ocr wait: {e}"))?;
-    let text = res.Text().map_err(|e| format!("ocr text: {e}"))?.to_string_lossy();
-    Ok(text)
+            let decoder = BitmapDecoder::CreateAsync(&stream)
+                .map_err(|e| format!("decoder: {e}"))?
+                .get()
+                .map_err(|e| format!("decoder wait: {e}"))?;
+            let bitmap = decoder
+                .GetSoftwareBitmapAsync()
+                .map_err(|e| format!("bitmap: {e}"))?
+                .get()
+                .map_err(|e| format!("bitmap wait: {e}"))?;
+            let res = engine
+                .RecognizeAsync(&bitmap)
+                .map_err(|e| format!("ocr: {e}"))?
+                .get()
+                .map_err(|e| format!("ocr wait: {e}"))?;
+            let text = res.Text().map_err(|e| format!("ocr text: {e}"))?.to_string_lossy();
+            Ok(text)
+        })();
+        if hr.is_ok() {
+            unsafe { CoUninitialize() };
+        }
+        let _ = tx.send(out);
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap_or_else(|_| Err("Windows OCR timed out".to_string()))
 }
 
 fn open_or_create_vcam_shm() -> Option<usize> {
