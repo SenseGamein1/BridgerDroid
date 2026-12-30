@@ -1546,8 +1546,8 @@ export default function App() {
                           </div>
                           <div className="m3-row" style={{ padding: "3px 0" }}>
                             <span style={{ fontSize: 12.5 }}>Windows Virtual Camera</span>
-                            <span className={`m3-mini-tag ${periph?.vcam.session_active ? "ok" : periph?.vcam.dll_built ? "accent" : "warn"}`}>
-                              {periph?.vcam.session_active ? "LIVE" : periph?.vcam.dll_built ? "Ready" : "Missing"}
+                            <span className={`m3-mini-tag ${periph?.vcam.session_active ? "ok" : periph?.vcam.dll_registered ? "accent" : "warn"}`}>
+                              {periph?.vcam.session_active ? "LIVE" : periph?.vcam.dll_registered ? "Ready" : periph?.vcam.dll_built ? "Unregistered" : "Missing"}
                             </span>
                           </div>
                           <div className="m3-row" style={{ padding: "3px 0" }}>

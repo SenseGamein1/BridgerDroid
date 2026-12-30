@@ -460,7 +460,7 @@ function H264OrJpegCanvas({
           draggable={false}
           style={{
             width: "100%",
-            maxHeight: 420,
+            maxHeight: "68vh",
             objectFit: "contain",
             borderRadius: 14,
             transform: mirrorX ? "scaleX(-1)" : undefined,
@@ -470,7 +470,7 @@ function H264OrJpegCanvas({
       ) : (
         <canvas
           ref={canvasRef}
-          style={{ width: "100%", maxHeight: 420, objectFit: "contain", borderRadius: 14, background: "#000" }}
+          style={{ width: "100%", maxHeight: "68vh", objectFit: "contain", borderRadius: 14, background: "#000" }}
         />
       )}
       {(hudVisible || unsupported) && (
@@ -1139,7 +1139,7 @@ export function MirrorPeripheralsView({
           <div className="m3-chips" style={{ flexWrap: "wrap" }}>
             <M3ToggleChip checked={camTorch} onChange={setCamTorch} label="Torch" />
             <M3ToggleChip checked={camMirror} onChange={setCamMirror} label="Mirror Flip" />
-            {snap?.vcam.dll_built && !snap?.vcam.dll_registered && (
+            {snap?.vcam.dll_built && (
               <button
                 className="m3-btn outlined"
                 onClick={() =>
@@ -1148,11 +1148,13 @@ export function MirrorPeripheralsView({
                     .catch((e) => notify("warn", String(e)))
                 }
               >
-                Register Virtual Camera
+                {snap?.vcam.dll_registered ? "Re-register Virtual Camera" : "Register Virtual Camera"}
               </button>
             )}
             <button
               className={`m3-btn ${snap?.webcam_active ? "danger" : ""}`}
+              disabled={!snap?.webcam_active && (!snap?.vcam.dll_built || !snap?.vcam.dll_registered)}
+              title={!snap?.webcam_active && !snap?.vcam.dll_built ? "Virtual camera DLL missing" : !snap?.webcam_active && !snap?.vcam.dll_registered ? "Click Register Virtual Camera first" : undefined}
               onClick={() =>
                 invoke("control_virtual_camera", {
                   start: !snap?.webcam_active,

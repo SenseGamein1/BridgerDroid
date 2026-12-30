@@ -113,6 +113,36 @@ class MirrorModule(
         val intent = Intent(context, MirrorConsentActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = android.app.NotificationChannel(
+                    "bridgerdroid_mirror_prompt",
+                    "Screen Mirroring Requests",
+                    android.app.NotificationManager.IMPORTANCE_HIGH
+                )
+                nm.createNotificationChannel(ch)
+            }
+            val pi = android.app.PendingIntent.getActivity(
+                context,
+                1004,
+                intent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = androidx.core.app.NotificationCompat.Builder(context, "bridgerdroid_mirror_prompt")
+                .setSmallIcon(io.bridgerdroid.app.R.drawable.ic_stat_bridge)
+                .setContentTitle("Screen mirroring requested")
+                .setContentText("Tap to approve sharing your screen with PC")
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                .setCategory(androidx.core.app.NotificationCompat.CATEGORY_CALL)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .setFullScreenIntent(pi, true)
+                .build()
+            nm.notify(1004, notif)
+        }.onFailure { err ->
+            DiagnosticsLog.warn("Mirror", "Mirror prompt notification failed: ${err.message}")
+        }
         runCatching { context.startActivity(intent) }
             .onFailure { err ->
                 _lastError.value = "Could not open screen capture prompt: ${err.message}"
