@@ -1,7 +1,7 @@
 # BridgerDroid — System Architecture (`ARCHITECTURE.md`)
 
-> **Status:** Production Architecture Specification (`v3.0.0`)  
-> **Primary Tier (Tier 1):** Windows 11 (`x64` / `arm64`) + Android (`minSdk 26`, `targetSdk 35`, optimized for Samsung One UI)  
+> **Status:** Production Architecture Specification (`v3.8.2`)  
+> **Primary Tier (Tier 1):** Windows 10/11 (`x64`), Linux (`x64`) + Android (`minSdk 26`, `targetSdk 35`, optimized for Samsung One UI)  
 > **Cross-Platform Tier (Tier 2):** Zero-Install LAN Web ShareDrop (iOS/iPadOS/macOS/Linux), Shared Rust/Tauri macOS Backend (`platform/macos.rs`), Community SwiftUI `/ios` Companion Scaffold
 
 ---
@@ -164,7 +164,7 @@ Android 10+ blocks background `ClipboardManager` reads unless the app has window
 - **Virtual PC Camera (`MFCreateVirtualCamera`):**
   - Android `Camera2` / `CameraX` (`YCbCr_420_888` or Surface input) → `MediaCodec` hardware H.264 stream (Front/Rear/Ultrawide lens switch, torch, AF lock, exposure, rotation, mirror, 480p/720p/1080p @ 30/60fps).
   - Desktop decodes H.264 to NV12 frames into a named shared-memory ring buffer (`Local\BridgerDroidVCamFrame`).
-  - `windows-vcam` (`BridgerDroid_vcam.dll`, pure Rust COM `IMFMediaSource` + `IMFMediaStream`) is registered per-user (`HKCU\Software\Classes\CLSID\{...}`) and activated via Windows 11 `MFCreateVirtualCamera(MFVirtualCameraType_SoftwareCameraSource, MFVirtualCameraLifetime_Session, MFVirtualCameraAccess_CurrentUser, ...)` — zero unsigned kernel drivers, instantly visible in Zoom, Meet, Discord, Chrome, OBS!
+  - `windows-vcam` (`bridgerdroid_vcam.dll`, MSVC C++ COM `IMFMediaSource` + DirectShow capture filter) is registered machine-wide (`HKLM\SOFTWARE\Classes\CLSID\{...}`) via elevated `regsvr32` and activated via Windows 11 `MFCreateVirtualCamera` (or DirectShow on Windows 10) — zero unsigned kernel drivers, instantly visible in Zoom, Meet, Discord, Chrome, OBS!
   - On USB plug with Android 14+, BridgerDroid also detects if the device exposes native USB UVC Webcam mode and surfaces a quick hint.
 - **Virtual PC Microphone:**
   - Android `AudioRecord` (48 kHz mono PCM) → Opus frames (20 ms) → Desktop decodes + runs `nnnoiseless` (pure-Rust RNNoise noise suppression) + gain/mute → renders via WASAPI (`cpal`) into a Windows Virtual Audio Input Endpoint (auto-detects installed virtual audio cable/driver; Permission & Health Center provides a 1-click guided installer/check for the lightweight virtual audio driver).

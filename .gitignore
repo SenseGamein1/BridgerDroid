@@ -1,5 +1,9 @@
 # Local AI architect/builder handoff files
 .ai/
+HANDOVER.md
+
+# Private website deployment code (kept locally, not published in app repo)
+telemetry-worker/
 
 # Secrets, Signing Keys & Local Config (NEVER COMMIT)
 *.jks

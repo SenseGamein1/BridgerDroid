@@ -9,7 +9,7 @@ All pairing keys (`ECDSA P-256` TLS 1.3), clipboard history, gallery thumbnails,
 When **"Automatic Update Check & Anonymous Daily Count"** is ON (you can inspect the exact URL or turn it OFF anytime in Settings → OFF sends **0 bytes**):
 - Once per calendar day, the app calls `BridgerBase`:
   ```
-  GET /v1/check?platform=win11&v=3.4.0&ping=1&first=0
+  GET /v1/check?platform=win11&v=3.8.2&ping=1&first=0
   ```
 - **What we NEVER collect, hash, or store:** IP addresses, device serials, hardware IDs, MAC addresses, usernames, email addresses, cookies, or location.
 - **What we store (aggregate numbers only):** `daily_stats(date, platform, version, active_count, new_installs)`.

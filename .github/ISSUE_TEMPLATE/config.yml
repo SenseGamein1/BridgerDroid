@@ -2,4 +2,4 @@ blank_issues_enabled: false
 contact_links:
   - name: BridgerBase Community Hub & Chat
     url: https://bridgerbase.sensegamein.workers.dev
-    about: Ask setup questions, share .bdeck presets, submit crash reports, or check the community roadmap.
+    about: Ask setup questions, share .bdeck presets, or submit crash reports.
