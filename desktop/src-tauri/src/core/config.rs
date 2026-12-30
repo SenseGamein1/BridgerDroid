@@ -27,7 +27,7 @@ pub struct AppSettings {
     pub auto_lock_delay_sec: u32,
     pub multi_control_enabled: bool,
     pub multi_control_edge_handoff: bool,
-    pub multi_control_edge_side: String, // "left" | "right" | "bottom"
+    pub multi_control_edge_side: String, // "left" | "right" | "top" | "bottom"
     pub mic_noise_suppress: bool,
     pub mic_route_target: String, // "auto" | "virtual_cable" | "speakers" | custom substring
     pub pc_audio_relay_enabled: bool,
@@ -257,7 +257,7 @@ pub fn migrate_settings(mut settings: AppSettings) -> AppSettings {
         if !matches!(settings.theme.as_str(), "system" | "light" | "dark" | "amoled") {
             settings.theme = "system".to_string();
         }
-        if !matches!(settings.multi_control_edge_side.as_str(), "left" | "right" | "bottom") {
+        if !matches!(settings.multi_control_edge_side.as_str(), "left" | "right" | "top" | "bottom") {
             settings.multi_control_edge_side = "right".to_string();
         }
         if settings.listen_port < 1024 {
@@ -303,13 +303,15 @@ mod tests {
 
     #[test]
     fn migrates_legacy_schema_and_recovers_from_bak() {
-        let legacy_json = r#"{"schema_version":0,"theme":"invalid","listen_port":80,"multi_control_edge_side":"top"}"#;
+        let legacy_json = r#"{"schema_version":0,"theme":"invalid","listen_port":80,"multi_control_edge_side":"diagonal"}"#;
         let parsed: AppSettings = serde_json::from_str(legacy_json).expect("parse legacy");
         let migrated = migrate_settings(parsed);
         assert_eq!(migrated.schema_version, CURRENT_SCHEMA_VERSION);
         assert_eq!(migrated.theme, "system");
         assert_eq!(migrated.listen_port, 53317);
         assert_eq!(migrated.multi_control_edge_side, "right");
+        let top_parsed: AppSettings = serde_json::from_str(r#"{"schema_version":0,"multi_control_edge_side":"top"}"#).expect("parse top");
+        assert_eq!(migrate_settings(top_parsed).multi_control_edge_side, "top");
         assert!(migrated.modules.contains_key("clipboard"));
     }
 }

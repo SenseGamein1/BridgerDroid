@@ -10,7 +10,7 @@ use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
-use core::adb::{AdbDevice, AdbManager};
+use core::adb::{AdbDevice, AdbManager, WirelessAdbService};
 use core::config::{load_settings_from, save_settings_to, settings_path, AppSettings};
 use core::diagnostics::{DiagnosticsStore, LogEntry};
 use core::discovery::{DiscoveredPeer, DiscoveryManager};
@@ -27,6 +27,32 @@ use platform::{FirewallStatus, PlatformBackend};
 
 
 
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PeerCapabilitiesDto {
+    pub edition: String,
+    pub accessibility_enabled: bool,
+    pub notif_listener_enabled: bool,
+    pub overlay_enabled: bool,
+    pub read_logs_granted: bool,
+    pub sms_granted: bool,
+    pub sdk_int: u32,
+}
+
+impl Default for PeerCapabilitiesDto {
+    fn default() -> Self {
+        Self {
+            edition: "unknown".to_string(),
+            accessibility_enabled: false,
+            notif_listener_enabled: false,
+            overlay_enabled: false,
+            read_logs_granted: false,
+            sms_granted: false,
+            sdk_int: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct DashboardSnapshot {
     pub device_name: String,
@@ -42,6 +68,8 @@ pub struct DashboardSnapshot {
     pub trusted_peers: Vec<TrustedPeer>,
     pub discovered_peers: Vec<DiscoveredPeer>,
     pub adb_devices: Vec<AdbDevice>,
+    pub adb_attached: bool,
+    pub peer_capabilities: Option<PeerCapabilitiesDto>,
     pub firewall: FirewallStatus,
     pub latest_otp: Option<OtpAlertState>,
     pub download_dir: String,
@@ -84,6 +112,7 @@ pub struct AppState {
     pub multi_control_active: Arc<std::sync::atomic::AtomicBool>,
     pub game_mode_active: Arc<std::sync::atomic::AtomicBool>,
     pub auto_lock_deadline: Arc<Mutex<Option<std::time::Instant>>>,
+    pub peer_capabilities: Arc<Mutex<Option<PeerCapabilitiesDto>>>,
 }
 
 #[tauri::command]
@@ -95,12 +124,19 @@ fn get_dashboard_snapshot(state: State<'_, AppState>) -> DashboardSnapshot {
         .expect("autolock lock")
         .map(|dl| dl.saturating_duration_since(std::time::Instant::now()).as_secs() as u32);
     let mut connection = state.session.snapshot();
+    let adb_devices = state.adb.devices_snapshot();
+    let adb_attached = adb_devices.iter().any(|d| d.state == "device");
     if connection.connected
         && connection.transport == "USB ADB"
         && state.adb.active_devices_are_wireless_only()
     {
         connection.transport = "ADB Wi-Fi".to_string();
     }
+    let peer_capabilities = if connection.connected {
+        state.peer_capabilities.lock().expect("peer caps lock").clone()
+    } else {
+        None
+    };
     DashboardSnapshot {
         device_name: state.identity.device_name.clone(),
         device_id: state.identity.device_id.clone(),
@@ -114,7 +150,9 @@ fn get_dashboard_snapshot(state: State<'_, AppState>) -> DashboardSnapshot {
         connection,
         trusted_peers: state.identity.list_peers(),
         discovered_peers: state.discovery.list_discovered(),
-        adb_devices: state.adb.devices_snapshot(),
+        adb_devices,
+        adb_attached,
+        peer_capabilities,
         firewall: state.cached_firewall.lock().expect("firewall lock").clone(),
         latest_otp: state.clipboard.latest_otp(),
         download_dir: state.transfer.download_dir().to_string_lossy().to_string(),
@@ -193,6 +231,38 @@ fn boost_android_permissions(
     serial: Option<String>,
 ) -> Result<Vec<String>, String> {
     state.adb.boost_permissions(serial.as_deref())
+}
+
+#[tauri::command]
+async fn discover_wireless_adb(state: State<'_, AppState>) -> Result<Vec<WirelessAdbService>, String> {
+    let adb = Arc::clone(&state.adb);
+    tauri::async_runtime::spawn_blocking(move || adb.discover_wireless_adb())
+        .await
+        .map_err(|e| format!("wireless adb discovery join error: {e}"))?
+}
+
+#[tauri::command]
+async fn pair_wireless_adb(
+    state: State<'_, AppState>,
+    host_port: String,
+    pairing_code: String,
+) -> Result<String, String> {
+    let adb = Arc::clone(&state.adb);
+    tauri::async_runtime::spawn_blocking(move || adb.pair_wireless_adb(&host_port, &pairing_code))
+        .await
+        .map_err(|e| format!("wireless adb pair join error: {e}"))?
+}
+
+#[tauri::command]
+async fn connect_wireless_adb(
+    state: State<'_, AppState>,
+    host_port: String,
+) -> Result<String, String> {
+    let adb = Arc::clone(&state.adb);
+    let port = state.settings.lock().expect("settings lock").listen_port;
+    tauri::async_runtime::spawn_blocking(move || adb.connect_wireless_adb(&host_port, port))
+        .await
+        .map_err(|e| format!("wireless adb connect join error: {e}"))?
 }
 
 #[tauri::command]
@@ -1131,7 +1201,7 @@ fn launch_phone_app_window(
 }
 
 #[tauri::command]
-fn toggle_multi_control(state: State<'_, AppState>, enabled: Option<bool>) -> bool {
+fn toggle_multi_control(app: AppHandle, state: State<'_, AppState>, enabled: Option<bool>) -> bool {
     let next = match enabled {
         Some(v) => {
             state
@@ -1146,6 +1216,12 @@ fn toggle_multi_control(state: State<'_, AppState>, enabled: Option<bool>) -> bo
     if !next {
         state.platform.release_stuck_modifiers();
     }
+    let side = state
+        .settings
+        .lock()
+        .map(|s| s.multi_control_edge_side.clone())
+        .unwrap_or_else(|_| "right".to_string());
+    let _ = app.emit("bridgerdroid-edge-active", serde_json::json!({ "active": next, "side": side }));
     state.diag.info(
         "MultiControl",
         if next {
@@ -2623,6 +2699,7 @@ pub fn run() {
     let multi_control_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let game_mode_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let auto_lock_deadline = Arc::new(Mutex::new(None));
+    let peer_capabilities = Arc::new(Mutex::new(None));
 
     let state = AppState {
         platform: Arc::clone(&platform),
@@ -2643,6 +2720,7 @@ pub fn run() {
         multi_control_active: Arc::clone(&multi_control_active),
         game_mode_active: Arc::clone(&game_mode_active),
         auto_lock_deadline: Arc::clone(&auto_lock_deadline),
+        peer_capabilities: Arc::clone(&peer_capabilities),
     };
 
     tauri::Builder::default()
@@ -2905,20 +2983,30 @@ pub fn run() {
                 Arc::clone(&notifications).start();
                 dock.set_app_handle(app_link_handle.clone());
                 Arc::clone(&dock).start();
-                // Listen for incoming ScratchpadSync payloads from phone
+                // Listen for incoming ScratchpadSync and peer_capabilities LinkNotice payloads from phone
                 let mut sp_rx = session.subscribe_inbound();
                 let sp_handle = app_link_handle.clone();
+                let sp_peer_caps = Arc::clone(&peer_capabilities);
                 tokio::spawn(async move {
                     while let Ok(env) = sp_rx.recv().await {
-                        if let Some(proto::v1::envelope::Payload::ScratchpadSync(msg)) = env.payload {
-                            let mut cur = load_scratchpad_disk();
-                            if msg.updated_unix_ms >= cur.updated_unix_ms {
-                                cur.content = msg.content;
-                                cur.revision = msg.revision;
-                                cur.updated_unix_ms = msg.updated_unix_ms;
-                                save_scratchpad_disk(&cur);
-                                let _ = sp_handle.emit("bridgerdroid-scratchpad", &cur);
+                        match env.payload {
+                            Some(proto::v1::envelope::Payload::ScratchpadSync(msg)) => {
+                                let mut cur = load_scratchpad_disk();
+                                if msg.updated_unix_ms >= cur.updated_unix_ms {
+                                    cur.content = msg.content;
+                                    cur.revision = msg.revision;
+                                    cur.updated_unix_ms = msg.updated_unix_ms;
+                                    save_scratchpad_disk(&cur);
+                                    let _ = sp_handle.emit("bridgerdroid-scratchpad", &cur);
+                                }
                             }
+                            Some(proto::v1::envelope::Payload::LinkNotice(notice)) if notice.kind == "peer_capabilities" => {
+                                if let Ok(caps) = serde_json::from_str::<PeerCapabilitiesDto>(&notice.body) {
+                                    *sp_peer_caps.lock().expect("peer caps lock") = Some(caps.clone());
+                                    let _ = sp_handle.emit("bridgerdroid-peer-capabilities", &caps);
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 });
@@ -2979,6 +3067,7 @@ pub fn run() {
                                     );
                                 }
                             } else {
+                                *peer_capabilities.lock().expect("peer caps lock") = None;
                                 let _ = app_link_handle.emit("bridgerdroid-link", &ev);
                                 if alerts_on && !debounced {
                                     last_conn_toast_at = Some(now_inst);
@@ -3161,6 +3250,7 @@ pub fn run() {
                                 let (vx, vy, vw, vh) = link_platform.virtual_screen_bounds();
                                 let at_edge = match edge_side.as_str() {
                                     "left" => cx <= vx + 1,
+                                    "top" => cy <= vy + 1,
                                     "bottom" => cy >= vy + vh - 2,
                                     _ => cx >= vx + vw - 2,
                                 };
@@ -3168,6 +3258,10 @@ pub fn run() {
                                     edge_dwell_ticks += 1;
                                     if edge_dwell_ticks == 2 && !link_mc_active.load(std::sync::atomic::Ordering::Relaxed) {
                                         link_mc_active.store(true, std::sync::atomic::Ordering::Relaxed);
+                                        let _ = app_link_handle.emit(
+                                            "bridgerdroid-edge-active",
+                                            serde_json::json!({ "active": true, "side": edge_side }),
+                                        );
                                         maybe_system_toast(
                                             &link_notifications,
                                             link_platform.as_ref(),
@@ -3310,6 +3404,9 @@ pub fn run() {
             reject_transfer,
             set_sharedrop_require_approval,
             multi_control_adb_input,
+            discover_wireless_adb,
+            pair_wireless_adb,
+            connect_wireless_adb,
             cancel_auto_lock,
             check_for_updates,
             get_update_check_preview_url,

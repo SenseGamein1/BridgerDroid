@@ -24,6 +24,13 @@ pub struct AdbDevice {
     pub is_wireless: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct WirelessAdbService {
+    pub name: String,
+    pub kind: String, // "pairing" | "connect"
+    pub endpoint: String,
+}
+
 pub fn is_wireless_serial(serial: &str) -> bool {
     serial.contains(':') || serial.contains("_adb-tls-connect")
 }
@@ -305,6 +312,100 @@ impl AdbManager {
         }
     }
 
+    pub fn discover_wireless_adb(&self) -> Result<Vec<WirelessAdbService>, String> {
+        let adb = self
+            .adb_path
+            .as_ref()
+            .ok_or_else(|| "adb binary not found on PC; install Android platform-tools".to_string())?;
+        let mut cmd = Command::new(adb);
+        cmd.args(["mdns", "services"]);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd.output().map_err(|e| format!("adb mdns services failed: {e}"))?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if stderr.is_empty() {
+                "adb mdns discovery unavailable on this ADB version".to_string()
+            } else {
+                stderr
+            });
+        }
+        Ok(parse_adb_mdns_services(&stdout))
+    }
+
+    pub fn pair_wireless_adb(&self, host_port: &str, pairing_code: &str) -> Result<String, String> {
+        let adb = self
+            .adb_path
+            .as_ref()
+            .ok_or_else(|| "adb binary not found on PC; install Android platform-tools".to_string())?;
+        let ep = host_port.trim();
+        let code: String = pairing_code.chars().filter(|c| c.is_ascii_digit()).collect();
+        if !ep.contains(':') || ep.contains(char::is_whitespace) {
+            return Err("Enter a valid IP:Port from Android Wireless Debugging (e.g. 192.168.1.42:37123)".to_string());
+        }
+        if code.len() != 6 {
+            return Err("Enter the 6-digit Wi-Fi pairing code shown on your phone".to_string());
+        }
+        let mut cmd = Command::new(adb);
+        cmd.args(["pair", ep, &code]);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd.output().map_err(|e| format!("adb pair failed: {e}"))?;
+        let combined = format!(
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout).trim(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )
+        .trim()
+        .to_string();
+        if out.status.success() && combined.to_lowercase().contains("successfully paired") {
+            self.diag.info("ADB", format!("Wireless ADB paired with {ep}"));
+            Ok(combined)
+        } else {
+            Err(if combined.is_empty() {
+                format!("Failed to pair with {ep}")
+            } else {
+                combined
+            })
+        }
+    }
+
+    pub fn connect_wireless_adb(&self, host_port: &str, listen_port: u16) -> Result<String, String> {
+        let adb = self
+            .adb_path
+            .as_ref()
+            .ok_or_else(|| "adb binary not found on PC; install Android platform-tools".to_string())?;
+        let ep = host_port.trim();
+        if !ep.contains(':') || ep.contains(char::is_whitespace) {
+            return Err("Enter a valid IP:Port from the Wireless Debugging screen (e.g. 192.168.1.42:41234)".to_string());
+        }
+        let mut cmd = Command::new(adb);
+        cmd.args(["connect", ep]);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd.output().map_err(|e| format!("adb connect failed: {e}"))?;
+        let combined = format!(
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout).trim(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )
+        .trim()
+        .to_string();
+        let low = combined.to_lowercase();
+        if out.status.success() && (low.contains("connected to") || low.contains("already connected")) {
+            self.diag.info("ADB", format!("Wireless ADB connected to {ep}"));
+            let _ = self.probe_and_setup_tunnels(listen_port);
+            Ok(combined)
+        } else {
+            Err(if combined.is_empty() {
+                format!("Failed to connect to {ep}")
+            } else {
+                combined
+            })
+        }
+    }
+
     pub fn probe_and_setup_tunnels(&self, port: u16) -> Vec<AdbDevice> {
         let Some(adb) = &self.adb_path else {
             return Vec::new();
@@ -581,6 +682,39 @@ pub fn parse_adb_devices_l(text: &str) -> Vec<AdbDevice> {
         .collect()
 }
 
+pub fn parse_adb_mdns_services(text: &str) -> Vec<WirelessAdbService> {
+    text.lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with("List of discovered") {
+                return None;
+            }
+            let parts: Vec<&str> = trimmed.split_whitespace().collect();
+            if parts.len() < 3 {
+                return None;
+            }
+            let name = parts[0].to_string();
+            let svc = parts[1];
+            let endpoint = parts[2].to_string();
+            let kind = if svc.contains("_adb-tls-pairing") {
+                "pairing"
+            } else if svc.contains("_adb-tls-connect") {
+                "connect"
+            } else {
+                return None;
+            };
+            if !endpoint.contains(':') {
+                return None;
+            }
+            Some(WirelessAdbService {
+                name,
+                kind: kind.to_string(),
+                endpoint,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -593,5 +727,16 @@ mod tests {
         assert_eq!(list[0].serial, "TEST_SERIAL_001");
         assert_eq!(list[0].state, "device");
         assert_eq!(list[0].model.as_deref(), Some("SM_E426B"));
+    }
+
+    #[test]
+    fn parses_mdns_wireless_adb_services() {
+        let sample = "List of discovered mdns services\nadb-R9ZR90Q3WPD-rrWTtW\t_adb-tls-connect._tcp\t192.168.1.42:40123\nstudio-pair-123\t_adb-tls-pairing._tcp\t192.168.1.42:37891\nignored\t_adb._tcp\t192.168.1.42:5555\n";
+        let list = parse_adb_mdns_services(sample);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].kind, "connect");
+        assert_eq!(list[0].endpoint, "192.168.1.42:40123");
+        assert_eq!(list[1].kind, "pairing");
+        assert_eq!(list[1].endpoint, "192.168.1.42:37891");
     }
 }

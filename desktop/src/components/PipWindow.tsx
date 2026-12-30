@@ -60,6 +60,7 @@ export function PipWindow() {
   const lastInfoRef = useRef<string>("");
   const lastSeq = useRef(0);
   const hasDecodedRef = useRef(false);
+  const lastDecodedAtRef = useRef(Date.now());
   const waitingForKeyRef = useRef(true);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const lastWheelRef = useRef(0);
@@ -72,6 +73,7 @@ export function PipWindow() {
       if (isImageB64(incoming.nal_b64)) {
         setHasDecoded(true);
         hasDecodedRef.current = true;
+        lastDecodedAtRef.current = Date.now();
         setJpegSrc(`data:${imageMimeFromB64(incoming.nal_b64)};base64,${incoming.nal_b64}`);
         const nextInfo = `${incoming.width || "?"}×${incoming.height || "?"} · Live`;
         if (lastInfoRef.current !== nextInfo) {
@@ -150,6 +152,7 @@ export function PipWindow() {
                     if (c.height !== vf.displayHeight) c.height = vf.displayHeight;
                     c.getContext("2d")?.drawImage(vf, 0, 0);
                   }
+                  lastDecodedAtRef.current = Date.now();
                   if (!hasDecodedRef.current) {
                     hasDecodedRef.current = true;
                     setHasDecoded(true);
@@ -299,12 +302,11 @@ export function PipWindow() {
       }
     });
 
-    // Retry IDR keyframe until first frame actually paints inside PiP, and periodically recover if stalled
-    let lastDecodedAt = Date.now();
+    // Retry IDR keyframe until first frame paints, or recover only when stream is genuinely stalled (>4s)
     const retryId = window.setInterval(() => {
-      if (mode === "mirror" && (!hasDecodedRef.current || Date.now() - lastDecodedAt > 4000)) {
+      if (mode === "mirror" && (!hasDecodedRef.current || Date.now() - lastDecodedAtRef.current > 4000)) {
         invoke("request_mirror_idr").catch(() => {});
-        lastDecodedAt = Date.now();
+        lastDecodedAtRef.current = Date.now();
       }
     }, 1000);
 

@@ -227,6 +227,7 @@ class BridgeForegroundService : Service() {
                     if (st.connected) {
                         flushOfflineQueue()
                         requestNotifListenerRebind()
+                        reportCapabilitiesNow()
                     }
                     // Fire single Connected / Disconnected alert when enabled
                     if (_connectionAlertsEnabled.value && (prev != null || st.connected)) {
@@ -313,6 +314,27 @@ class BridgeForegroundService : Service() {
 
     private fun requestNotifListenerRebind() {
         EditionCapabilities.requestNotificationListenerRebind(this)
+    }
+
+    fun reportCapabilitiesNow() {
+        if (!session.state.value.connected) return
+        val body = org.json.JSONObject().apply {
+            put("edition", if (io.bridgerdroid.app.BuildConfig.IS_FULL_EDITION) "full" else "standard")
+            put("accessibility_enabled", EditionCapabilities.isAccessibilityEnabled(this@BridgeForegroundService))
+            put("notif_listener_enabled", EditionCapabilities.isNotificationListenerEnabled(this@BridgeForegroundService))
+            put("overlay_enabled", EditionCapabilities.canDrawOverlays(this@BridgeForegroundService))
+            put("read_logs_granted", EditionCapabilities.hasReadLogsPermission(this@BridgeForegroundService))
+            put("sms_granted", EditionCapabilities.hasSmsPermission(this@BridgeForegroundService))
+            put("sdk_int", Build.VERSION.SDK_INT)
+        }.toString()
+        session.sendEnvelope(serviceScope) {
+            setLinkNotice(
+                io.bridgerdroid.app.proto.LinkNotice.newBuilder()
+                    .setKind("peer_capabilities")
+                    .setTitle("Android Capabilities")
+                    .setBody(body)
+            )
+        }
     }
 
     private fun registerNetworkWake() {

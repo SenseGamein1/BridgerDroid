@@ -1,0 +1,6 @@
+v3.9.0 Seamless Control & Ergonomics:
+- Wireless ADB Auto-Pair Wizard (Android 11+ mDNS scan, pair & connect from Desktop)
+- Edition & permission capability awareness (zero silent failures between Standard & Full editions)
+- Live Stream Telemetry HUD (resolution, FPS, codec, transport & RTT) + ? shortcut cheat sheet
+- Multi-monitor 4-edge Multi Control picker (Left/Right/Top/Bottom) with active-edge glow
+- Fixed PiP 4s IDR keyframe stutter loop, MediaCodec encoder fallback leak, and VCam HKLM registration

@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { CheckCircle2, ChevronDown, ChevronUp, QrCode, Shield, Sparkles, Usb, Wifi, X } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronUp, QrCode, RefreshCw, Shield, Sparkles, Usb, Wifi, X } from "lucide-react";
 import { M3Switch } from "./BridgerPrimitives";
-import type { AppSettings, PairingPayloadInfo } from "../types";
+import type { AppSettings, PairingPayloadInfo, WirelessAdbService } from "../types";
 
 const MODULE_OPTIONS = [
   ["clipboard", "Clipboard & OTP", "Zero-button copy sync & Ctrl+Shift+V OTP auto-type"],
@@ -87,8 +87,36 @@ export function SetupWizard({
   const [step, setStep] = useState(0);
   const [pairing, setPairing] = useState<PairingPayloadInfo | null>(null);
   const [showUsbGuide, setShowUsbGuide] = useState(false);
+  const [showWirelessAdb, setShowWirelessAdb] = useState(false);
+  const [mdnsServices, setMdnsServices] = useState<WirelessAdbService[]>([]);
+  const [mdnsScanning, setMdnsScanning] = useState(false);
+  const [pairEndpoint, setPairEndpoint] = useState("");
+  const [pairCode, setPairCode] = useState("");
+  const [connectEndpoint, setConnectEndpoint] = useState("");
+  const [wirelessBusy, setWirelessBusy] = useState(false);
+  const [wirelessStatus, setWirelessStatus] = useState<string | null>(null);
   const [pingResult, setPingResult] = useState<string | null>(null);
   const [boostMsg, setBoostMsg] = useState<string | null>(null);
+
+  const scanWirelessAdb = () => {
+    setMdnsScanning(true);
+    setWirelessStatus(null);
+    invoke<WirelessAdbService[]>("discover_wireless_adb")
+      .then((list) => {
+        setMdnsServices(list);
+        const pairHit = list.find((s) => s.kind === "pairing");
+        const connHit = list.find((s) => s.kind === "connect");
+        if (pairHit && !pairEndpoint) setPairEndpoint(pairHit.endpoint);
+        if (connHit && !connectEndpoint) setConnectEndpoint(connHit.endpoint);
+        setWirelessStatus(
+          list.length > 0
+            ? `Found ${list.length} Wireless Debugging endpoint(s) on LAN`
+            : "No mDNS endpoints advertised yet — open Developer options → Wireless debugging on your phone."
+        );
+      })
+      .catch((e) => setWirelessStatus(String(e)))
+      .finally(() => setMdnsScanning(false));
+  };
 
   const toggleMod = (key: string) => {
     const next = { ...settings.modules, [key]: !(settings.modules[key] ?? true) };
@@ -182,6 +210,114 @@ export function SetupWizard({
               {showUsbGuide ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
             </button>
             {showUsbGuide && <UsbDebuggingVisualGuide />}
+
+            <button
+              className="m3-btn outlined"
+              style={{ justifyContent: "space-between", width: "100%" }}
+              onClick={() => setShowWirelessAdb((v) => !v)}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                <Wifi size={14} /> Cable-free Wireless ADB (Android 11+ Pairing Wizard)
+              </span>
+              {showWirelessAdb ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+            </button>
+            {showWirelessAdb && (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 12,
+                  background: "var(--md-surface-high)",
+                  border: "1px solid var(--outline-subtle)",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <div style={{ fontSize: 12, fontWeight: 600 }}>
+                    Developer options → Wireless debugging → Pair device with pairing code
+                  </div>
+                  <button className="m3-btn tonal" style={{ padding: "5px 10px", fontSize: 11.5 }} disabled={mdnsScanning} onClick={scanWirelessAdb}>
+                    <RefreshCw size={12} /> {mdnsScanning ? "Scanning…" : "Scan LAN (mDNS)"}
+                  </button>
+                </div>
+                {mdnsServices.length > 0 && (
+                  <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                    {mdnsServices.map((svc) => (
+                      <button
+                        key={`${svc.kind}_${svc.endpoint}`}
+                        className="m3-mini-tag accent"
+                        style={{ cursor: "pointer" }}
+                        onClick={() => {
+                          if (svc.kind === "pairing") setPairEndpoint(svc.endpoint);
+                          else setConnectEndpoint(svc.endpoint);
+                        }}
+                      >
+                        {svc.kind === "pairing" ? "Pair" : "Connect"} · {svc.endpoint}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="m3-fields-row" style={{ gap: 8 }}>
+                  <div className="m3-field" style={{ flex: 2 }}>
+                    <label>IP:Pairing Port</label>
+                    <input value={pairEndpoint} onChange={(e) => setPairEndpoint(e.target.value)} placeholder="192.168.1.42:37123" />
+                  </div>
+                  <div className="m3-field" style={{ flex: 1 }}>
+                    <label>6-Digit Code</label>
+                    <input value={pairCode} onChange={(e) => setPairCode(e.target.value)} placeholder="482910" maxLength={6} />
+                  </div>
+                  <button
+                    className="m3-btn"
+                    style={{ alignSelf: "flex-end" }}
+                    disabled={wirelessBusy || !pairEndpoint.trim() || pairCode.trim().length < 6}
+                    onClick={() => {
+                      setWirelessBusy(true);
+                      setWirelessStatus(null);
+                      invoke<string>("pair_wireless_adb", { hostPort: pairEndpoint.trim(), pairingCode: pairCode.trim() })
+                        .then((msg) => {
+                          setWirelessStatus(msg);
+                          notify("info", "Wireless ADB paired! Now connect using the Wireless Debugging IP:Port.");
+                          scanWirelessAdb();
+                        })
+                        .catch((e) => setWirelessStatus(String(e)))
+                        .finally(() => setWirelessBusy(false));
+                    }}
+                  >
+                    Pair
+                  </button>
+                </div>
+                <div className="m3-fields-row" style={{ gap: 8 }}>
+                  <div className="m3-field" style={{ flex: 1 }}>
+                    <label>IP:Connect Port (shown on main Wireless debugging screen)</label>
+                    <input value={connectEndpoint} onChange={(e) => setConnectEndpoint(e.target.value)} placeholder="192.168.1.42:41234" />
+                  </div>
+                  <button
+                    className="m3-btn tonal"
+                    style={{ alignSelf: "flex-end" }}
+                    disabled={wirelessBusy || !connectEndpoint.trim()}
+                    onClick={() => {
+                      setWirelessBusy(true);
+                      setWirelessStatus(null);
+                      invoke<string>("connect_wireless_adb", { hostPort: connectEndpoint.trim() })
+                        .then((msg) => {
+                          setWirelessStatus(msg);
+                          notify("info", "Wireless ADB connected & reverse tunnel active!");
+                        })
+                        .catch((e) => setWirelessStatus(String(e)))
+                        .finally(() => setWirelessBusy(false));
+                    }}
+                  >
+                    Connect
+                  </button>
+                </div>
+                {wirelessStatus && (
+                  <div className="m3-muted m3-mono" style={{ fontSize: 11.5, wordBreak: "break-word" }}>
+                    {wirelessStatus}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

@@ -33,6 +33,23 @@ export interface AdbDevice {
   state: string;
   model: string | null;
   reverse_active: boolean;
+  is_wireless?: boolean;
+}
+
+export interface WirelessAdbService {
+  name: string;
+  kind: "pairing" | "connect" | string;
+  endpoint: string;
+}
+
+export interface PeerCapabilitiesDto {
+  edition: "standard" | "full" | string;
+  accessibility_enabled: boolean;
+  notif_listener_enabled: boolean;
+  overlay_enabled: boolean;
+  read_logs_granted: boolean;
+  sms_granted: boolean;
+  sdk_int: number;
 }
 
 export interface FirewallStatus {
@@ -151,6 +168,8 @@ export interface DashboardSnapshot {
   trusted_peers: TrustedPeer[];
   discovered_peers: DiscoveredPeer[];
   adb_devices: AdbDevice[];
+  adb_attached: boolean;
+  peer_capabilities: PeerCapabilitiesDto | null;
   firewall: FirewallStatus;
   latest_otp: OtpAlertState | null;
   download_dir: string;

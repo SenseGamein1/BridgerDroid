@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
+  Activity,
   AlertTriangle,
   AppWindow,
   ArrowLeft,
@@ -24,7 +25,7 @@ import {
 import { M3Segmented } from "./BridgerPrimitives";
 import { M3Select, M3ToggleChip } from "./M3Controls";
 import { extractValidAvcCodec, pickSupportedAvcConfig } from "../utils/h264";
-import type { PcScreenStatus, PeripheralsSnapshotDto, StreamFrameDto } from "../types";
+import type { PcScreenStatus, PeerCapabilitiesDto, PeripheralsSnapshotDto, StreamFrameDto } from "../types";
 
 type NotifyFn = (kind: "info" | "warn" | "err", text: string) => void;
 type SubTab = "mirror" | "camera" | "audio";
@@ -50,6 +51,10 @@ function H264OrJpegCanvas({
   mirrorX = false,
   interactive = false,
   phoneSize = [1080, 2400],
+  transport,
+  rttMs,
+  hudVisible = true,
+  onToggleHud,
   onInputError,
 }: {
   frame: StreamFrameDto | null;
@@ -57,6 +62,10 @@ function H264OrJpegCanvas({
   mirrorX?: boolean;
   interactive?: boolean;
   phoneSize?: [number, number];
+  transport?: string;
+  rttMs?: number | null;
+  hudVisible?: boolean;
+  onToggleHud?: () => void;
   onInputError?: (msg: string) => void;
 }) {
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
@@ -74,8 +83,25 @@ function H264OrJpegCanvas({
   const pendingKeyRef = useRef<{ bytes: Uint8Array; ptsUs: number } | null>(null);
   const waitingKeyRef = useRef<boolean>(true);
   const [jpegSrc, setJpegSrc] = useState<string | null>(null);
-  const [stats, setStats] = useState<string>("");
+  const [streamRes, setStreamRes] = useState<string>("");
+  const [streamCodec, setStreamCodec] = useState<string>("");
+  const [fps, setFps] = useState<number>(0);
   const [unsupported, setUnsupported] = useState<string | null>(null);
+  const fpsTimestampsRef = useRef<number[]>([]);
+  const lastFpsPublishRef = useRef<number>(0);
+
+  const recordRenderedFrame = (w: number, h: number, codec: string) => {
+    const now = performance.now();
+    const arr = fpsTimestampsRef.current;
+    arr.push(now);
+    while (arr.length > 0 && now - arr[0] > 1000) arr.shift();
+    if (now - lastFpsPublishRef.current >= 400) {
+      lastFpsPublishRef.current = now;
+      setFps(arr.length);
+      if (w > 0 && h > 0) setStreamRes(`${w}×${h}`);
+      setStreamCodec(codec);
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -93,8 +119,11 @@ function H264OrJpegCanvas({
     if (!frame || !frame.nal_b64) {
       lastSeqRef.current = 0;
       configRef.current = null;
+      fpsTimestampsRef.current = [];
       setJpegSrc(null);
-      setStats("");
+      setStreamRes("");
+      setStreamCodec("");
+      setFps(0);
       setUnsupported(null);
       if (decoderRef.current) {
         try {
@@ -129,7 +158,7 @@ function H264OrJpegCanvas({
     if (isJpeg(bytes)) {
       setUnsupported(null);
       setJpegSrc(`data:image/jpeg;base64,${frame.nal_b64}`);
-      setStats(`${frame.width || "?"}×${frame.height || "?"} · JPEG`);
+      recordRenderedFrame(frame.width || 0, frame.height || 0, "JPEG");
       return;
     }
 
@@ -189,7 +218,7 @@ function H264OrJpegCanvas({
                     ctx.restore();
                   }
                 }
-                setStats(`${vf.displayWidth}×${vf.displayHeight} · H.264`);
+                recordRenderedFrame(vf.displayWidth, vf.displayHeight, "H.264");
                 vf.close();
               },
               error: (e) => {
@@ -444,9 +473,37 @@ function H264OrJpegCanvas({
           style={{ width: "100%", maxHeight: 420, objectFit: "contain", borderRadius: 14, background: "#000" }}
         />
       )}
-      <div className="m3-stream-meta m3-num">
-        {unsupported ? unsupported : stats || `Frame #${frame.seq}`}
-      </div>
+      {(hudVisible || unsupported) && (
+        <div className="m3-stream-meta m3-num">
+          {unsupported ? (
+            unsupported
+          ) : (
+            [
+              streamRes || (frame.width && frame.height ? `${frame.width}×${frame.height}` : `#${frame.seq}`),
+              fps > 0 ? `${fps} fps` : null,
+              streamCodec || (jpegSrc ? "JPEG" : "H.264"),
+              transport || null,
+              rttMs != null ? `${rttMs} ms` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          )}
+        </div>
+      )}
+      {onToggleHud && (
+        <button
+          type="button"
+          className="m3-stream-hud-toggle"
+          title={hudVisible ? "Hide telemetry HUD" : "Show telemetry HUD"}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleHud();
+          }}
+        >
+          <Activity size={11} /> {hudVisible ? "HUD" : "HUD Off"}
+        </button>
+      )}
     </div>
   );
 }
@@ -455,12 +512,23 @@ export function MirrorPeripheralsView({
   notify,
   multiControlActive,
   onToggleMultiControl,
+  transport,
+  rttMs,
+  peerCaps,
+  adbAttached,
+  onOpenSetup,
 }: {
   notify: NotifyFn;
   multiControlActive: boolean;
   onToggleMultiControl: () => void;
+  transport?: string;
+  rttMs?: number | null;
+  peerCaps?: PeerCapabilitiesDto | null;
+  adbAttached?: boolean;
+  onOpenSetup?: () => void;
 }) {
   const [subTab, setSubTab] = useState<SubTab>("mirror");
+  const [showHud, setShowHud] = useState(true);
   const [snap, setSnap] = useState<PeripheralsSnapshotDto | null>(null);
   const [mirrorPreset, setMirrorPreset] = useState<"light" | "balanced" | "crisp">("balanced");
   const [phoneSize, setPhoneSize] = useState<[number, number]>([1080, 2400]);
@@ -697,11 +765,31 @@ export function MirrorPeripheralsView({
               </button>
             </div>
 
+            {snap?.mirroring_active && !adbAttached && peerCaps && !peerCaps.accessibility_enabled && (
+              <div className="m3-banner warn" style={{ justifyContent: "space-between", gap: 10, flexWrap: "wrap", fontSize: 12 }}>
+                <span>
+                  <AlertTriangle size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />
+                  {peerCaps.edition === "standard"
+                    ? "Phone is on Standard Edition with no ADB connected — view-only mirroring active. Connect USB or Wireless ADB to tap & type."
+                    : "Wireless touch/keyboard control needs either ADB (USB/Wireless) or Android Accessibility enabled in BridgerDroid's Health tab."}
+                </span>
+                {onOpenSetup && (
+                  <button className="m3-btn tonal" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={onOpenSetup}>
+                    Pair Wireless ADB
+                  </button>
+                )}
+              </div>
+            )}
+
             <H264OrJpegCanvas
               frame={snap?.mirroring_active ? (liveMirrorFrame ?? snap.latest_mirror_frame) : null}
               emptyLabel="Tap Start Mirroring, then accept Android's capture prompt on your phone."
               interactive={Boolean(snap?.mirroring_active)}
               phoneSize={phoneSize}
+              transport={transport}
+              rttMs={rttMs}
+              hudVisible={showHud}
+              onToggleHud={() => setShowHud((v) => !v)}
               onInputError={showMirrorErr}
             />
 
@@ -1097,6 +1185,10 @@ export function MirrorPeripheralsView({
             frame={snap?.webcam_active ? (liveCamFrame ?? snap.latest_camera_frame) : null}
             emptyLabel="Start Virtual Camera to preview live video before joining Zoom, Discord, or Meet."
             mirrorX={camMirror}
+            transport={transport}
+            rttMs={rttMs}
+            hudVisible={showHud}
+            onToggleHud={() => setShowHud((v) => !v)}
           />
         </div>
       )}
@@ -1134,101 +1226,6 @@ export function MirrorPeripheralsView({
                 {headsetOn ? "Stop Headset Mode" : "Start Headset Mode"}
               </button>
             </div>
-          </div>
-
-          <div className="m3-card">
-            <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
-              <div>
-                <h2 className="m3-title">
-                  <MonitorSmartphone size={17} /> PC Second Screen
-                </h2>
-                <span className="m3-muted" style={{ fontSize: 12 }}>
-                  Zero-driver live stream of your Windows screen to any phone, tablet, or iPad browser over LAN/USB with touch-to-click.
-                </span>
-              </div>
-              <span className={`m3-mini-tag ${pcScreen?.running ? "ok" : ""}`}>
-                {pcScreen?.running ? `LIVE · ${pcScreen.active_viewers} viewer(s)` : "Off"}
-              </span>
-            </div>
-            <div className="m3-chips" style={{ flexWrap: "wrap", alignItems: "center" }}>
-              <M3Segmented
-                value={pcScreenRes}
-                onChange={setPcScreenRes}
-                options={[
-                  { value: 960, label: "540p" },
-                  { value: 1280, label: "720p" },
-                  { value: 1600, label: "900p" },
-                ]}
-              />
-              <M3Segmented
-                value={pcScreenFps}
-                onChange={setPcScreenFps}
-                options={[
-                  { value: 10, label: "10 fps" },
-                  { value: 15, label: "15 fps" },
-                  { value: 20, label: "20 fps" },
-                ]}
-              />
-              <M3ToggleChip checked={pcScreenTouch} onChange={setPcScreenTouch} label="Touch Click" />
-              <button
-                className={`m3-btn ${pcScreen?.running ? "danger" : ""}`}
-                onClick={() =>
-                  (pcScreen?.running
-                    ? invoke("stop_pc_screen")
-                    : invoke<PcScreenStatus>("start_pc_screen", {
-                        maxWidth: pcScreenRes,
-                        fps: pcScreenFps,
-                        quality: 72,
-                        allowTouchInput: pcScreenTouch,
-                        beamToPhone: false,
-                      }))
-                    .then(() => {
-                      load(false);
-                      notify("info", pcScreen?.running ? "Stopped PC Second Screen" : "PC Second Screen live — scan QR or beam to phone!");
-                    })
-                    .catch((e) => notify("warn", String(e)))
-                }
-              >
-                {pcScreen?.running ? <Square size={13} /> : <Play size={13} />}
-                {pcScreen?.running ? " Stop Stream" : " Start PC Screen"}
-              </button>
-              <button
-                className="m3-btn tonal"
-                onClick={() =>
-                  invoke<PcScreenStatus>("start_pc_screen", {
-                    maxWidth: pcScreenRes,
-                    fps: pcScreenFps,
-                    quality: 72,
-                    allowTouchInput: pcScreenTouch,
-                    beamToPhone: true,
-                  })
-                    .then((st) => {
-                      setPcScreen(st);
-                      notify("info", "Beamed PC Second Screen link straight to your phone!");
-                    })
-                    .catch((e) => notify("warn", String(e)))
-                }
-              >
-                <Send size={13} /> Beam to Phone
-              </button>
-            </div>
-            {pcScreen?.running && pcScreen.qr_svg && (
-              <div className="m3-qr-layout">
-                <div className="m3-qr-frame" style={{ width: 172, height: 172, padding: 12 }} dangerouslySetInnerHTML={{ __html: pcScreen.qr_svg }} />
-                <div style={{ flex: 1, minWidth: 180 }}>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>Open on Phone / Tablet / iPad</div>
-                  <div className="m3-mono m3-muted" style={{ wordBreak: "break-all", fontSize: 11.5, marginTop: 4 }}>{pcScreen.url}</div>
-                  {pcScreen.usb_url && (
-                    <div className="m3-mono m3-muted" style={{ wordBreak: "break-all", fontSize: 11, marginTop: 4 }}>
-                      USB tunnel: {pcScreen.usb_url}
-                    </div>
-                  )}
-                  <div className="m3-muted m3-num" style={{ fontSize: 11.5, marginTop: 6 }}>
-                    Frames served: {pcScreen.frames_served}
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
 
           <div className="m3-bento">

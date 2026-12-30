@@ -1271,11 +1271,108 @@ body,
   position: absolute;
   bottom: 8px;
   right: 10px;
-  background: rgba(6, 8, 13, 0.8);
+  background: rgba(6, 8, 13, 0.82);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   color: #e2e8f0;
   font-size: 11px;
-  padding: 3px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
+  pointer-events: none;
+}
+.m3-stream-hud-toggle {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(6, 8, 13, 0.72);
+  backdrop-filter: blur(8px);
+  color: #e2e8f0;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.m3-stream-hud-toggle:hover {
+  background: rgba(30, 41, 59, 0.9);
+}
+
+.m3-edge-indicator {
+  position: fixed;
+  z-index: 880;
+  background: color-mix(in srgb, var(--md-primary) 55%, transparent);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: opacity 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+  opacity: 0.45;
+}
+.m3-edge-indicator:hover,
+.m3-edge-indicator.active {
+  opacity: 1;
+  background: var(--md-primary);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--md-primary) 80%, transparent);
+}
+.m3-edge-indicator.edge-right {
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 5px;
+  height: 76px;
+}
+.m3-edge-indicator.edge-left {
+  left: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 5px;
+  height: 76px;
+}
+.m3-edge-indicator.edge-top {
+  top: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 84px;
+  height: 5px;
+}
+.m3-edge-indicator.edge-bottom {
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 84px;
+  height: 5px;
+}
+
+.m3-shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+}
+.m3-shortcut-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--md-surface-high);
+  border: 1px solid var(--outline-subtle);
+}
+.m3-shortcut-heading {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--md-primary);
+  margin-bottom: 2px;
+}
+.m3-shortcut-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
 }
 
 /* Upgraded Gallery */

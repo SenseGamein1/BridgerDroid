@@ -16,11 +16,17 @@ import {
   Wifi,
 } from "lucide-react";
 import { M3Segmented } from "./BridgerPrimitives";
-import type { CommsSnapshotDto } from "../types";
+import type { CommsSnapshotDto, PeerCapabilitiesDto } from "../types";
 
 type NotifyFn = (kind: "info" | "warn" | "err", text: string) => void;
 
-export function CallsSmsView({ notify }: { notify: NotifyFn }) {
+export function CallsSmsView({
+  notify,
+  peerCaps,
+}: {
+  notify: NotifyFn;
+  peerCaps?: PeerCapabilitiesDto | null;
+}) {
   const [comms, setComms] = useState<CommsSnapshotDto | null>(null);
   const [quickSms, setQuickSms] = useState("On my way — I'll call you back soon.");
   const [smsTo, setSmsTo] = useState("");
@@ -54,6 +60,27 @@ export function CallsSmsView({ notify }: { notify: NotifyFn }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {peerCaps?.edition === "standard" && (
+        <div className="m3-banner warn" style={{ justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+          <span>
+            Phone is running <strong>Standard Edition</strong> (Play-Protect clean). Find My Phone, Ringer, and Reverse Alerts work fully — install <strong>Full Edition</strong> for SMS &amp; Call controls.
+          </span>
+          <button
+            className="m3-btn tonal"
+            style={{ padding: "5px 11px", fontSize: 12 }}
+            onClick={() => invoke("open_external_url", { url: "https://github.com/SenseGamein1/BridgerDroid/releases/latest" })}
+          >
+            Get Full APK
+          </button>
+        </div>
+      )}
+      {peerCaps?.edition === "full" && !peerCaps.sms_granted && (
+        <div className="m3-banner warn">
+          <span>
+            SMS permission is not granted yet on Android — open <strong>BridgerDroid → More → Settings</strong> on your phone and allow <strong>Calls &amp; SMS</strong> to sync threads.
+          </span>
+        </div>
+      )}
       {call && (
         <div className="m3-otp-banner" style={{ borderLeft: "4px solid var(--md-primary)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>

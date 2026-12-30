@@ -15,7 +15,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { CommsSnapshotDto, NotificationPrefs, NotificationRecordDto } from "../types";
+import type { CommsSnapshotDto, NotificationPrefs, NotificationRecordDto, PeerCapabilitiesDto } from "../types";
 
 type NotifyFn = (kind: "info" | "warn" | "err", text: string) => void;
 
@@ -73,7 +73,15 @@ function fmtTime(ms: number): string {
   return `${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${rel}`;
 }
 
-export function NotificationsView({ notify }: { notify: NotifyFn }) {
+export function NotificationsView({
+  notify,
+  peerCaps,
+  adbAttached,
+}: {
+  notify: NotifyFn;
+  peerCaps?: PeerCapabilitiesDto | null;
+  adbAttached?: boolean;
+}) {
   const [comms, setComms] = useState<CommsSnapshotDto | null>(null);
   const [view, setView] = useState<"active" | "history">("active");
   const [filter, setFilter] = useState<"all" | "system" | "apps" | "ongoing" | "images" | "replies">("all");
@@ -174,6 +182,42 @@ export function NotificationsView({ notify }: { notify: NotifyFn }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      {peerCaps?.edition === "standard" && (
+        <div className="m3-banner warn" style={{ justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+          <span>
+            <Shield size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />
+            Phone is running <strong>Android Standard Edition</strong> (Play-Protect clean, no Notification Listener). Install the opt-in <strong>Full Edition APK</strong> for live Notification Mirroring &amp; OTP Auto-Type.
+          </span>
+          <button
+            className="m3-btn tonal"
+            style={{ padding: "5px 11px", fontSize: 12 }}
+            onClick={() => invoke("open_external_url", { url: "https://github.com/SenseGamein1/BridgerDroid/releases/latest" })}
+          >
+            <ExternalLink size={12} /> Get Full APK
+          </button>
+        </div>
+      )}
+      {peerCaps?.edition === "full" && !peerCaps.notif_listener_enabled && (
+        <div className="m3-banner warn" style={{ justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+          <span>
+            <Bell size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />
+            Notification access is off on your phone — enable <strong>BridgerDroid</strong> under Android Notification Access{adbAttached ? " or click Boost via ADB." : " in the app's Health tab."}
+          </span>
+          {adbAttached && (
+            <button
+              className="m3-btn tonal"
+              style={{ padding: "5px 11px", fontSize: 12 }}
+              onClick={() =>
+                invoke<string[]>("boost_android_permissions", { serial: null })
+                  .then(() => notify("info", "Granted Notification Access via ADB!"))
+                  .catch((e) => notify("warn", String(e)))
+              }
+            >
+              Boost via ADB
+            </button>
+          )}
+        </div>
+      )}
       {comms?.auto_privacy_app && (
         <div className="m3-banner warn">
           <span>

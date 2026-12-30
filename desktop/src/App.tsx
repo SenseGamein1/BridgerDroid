@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   Activity,
@@ -14,6 +15,7 @@ import {
   FolderOpen,
   Globe,
   HeartPulse,
+  HelpCircle,
   Image as ImageIcon,
   Layers,
   Laptop,
@@ -121,6 +123,8 @@ const TAB_META: Record<NavTab, { title: string; subtitle: string }> = {
 export default function App() {
   const [tab, setTab] = useState<NavTab>("home");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [edgeActive, setEdgeActive] = useState(false);
   const [dash, setDash] = useState<DashboardSnapshot | null>(null);
   const [comms, setComms] = useState<CommsSnapshotDto | null>(null);
   const [periph, setPeriph] = useState<PeripheralsSnapshotDto | null>(null);
@@ -237,17 +241,53 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [refreshCore, refreshExtra]);
 
-  // Global Ctrl+K Command Palette shortcut
+  // Global Ctrl+K Command Palette & ? Keyboard Shortcuts Modal
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        setShortcutsOpen(false);
         setPaletteOpen((v) => !v);
+        return;
+      }
+      if (e.key === "Escape" && shortcutsOpen) {
+        e.preventDefault();
+        setShortcutsOpen(false);
+        return;
+      }
+      if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          target?.isContentEditable ||
+          target?.closest(".m3-stream-frame, .m3-pip-root")
+        ) {
+          return;
+        }
+        e.preventDefault();
+        setPaletteOpen(false);
+        setShortcutsOpen((v) => !v);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [shortcutsOpen]);
+
+  useEffect(() => {
+    const unEdge = listen<{ active?: boolean }>("bridgerdroid-edge-active", (ev) => {
+      if (typeof ev.payload?.active === "boolean") setEdgeActive(ev.payload.active);
+    });
+    const unCaps = listen("bridgerdroid-peer-capabilities", () => {
+      refreshCore();
+    });
+    return () => {
+      unEdge.then((fn) => fn()).catch(() => {});
+      unCaps.then((fn) => fn()).catch(() => {});
+    };
+  }, [refreshCore]);
 
   // Material You theme + optional Phone Wallpaper Seed Sync + AMOLED Pure Black + Platform chrome
   useEffect(() => {
@@ -713,17 +753,25 @@ export default function App() {
           <BridgerDroidLogo size={20} />
           <span>BridgerDroid</span>
           <span className="m3-muted m3-num" style={{ fontWeight: 400, fontSize: 11 }}>
-            v{dash?.app_version || "3.8.2"}
+            v{dash?.app_version || "3.9.0"}
           </span>
         </div>
         <div className="m3-titlebar-controls">
           <button
             className="m3-assist-chip"
-            style={{ padding: "3px 10px", fontSize: 11.5, marginRight: 6 }}
+            style={{ padding: "3px 10px", fontSize: 11.5, marginRight: 4 }}
             onClick={() => setPaletteOpen(true)}
             title="Command Palette (Ctrl+K)"
           >
             <Search size={12} /> {t("common.search")} <span className="m3-kbd">Ctrl+K</span>
+          </button>
+          <button
+            className="m3-win-btn"
+            style={{ marginRight: 4 }}
+            onClick={() => setShortcutsOpen(true)}
+            title="Keyboard Shortcuts (?)"
+          >
+            <HelpCircle size={14} />
           </button>
           <button className="m3-win-btn" data-win-chrome="true" onClick={() => invoke("window_minimize")} title="Minimize">
             <Minus size={14} />
@@ -1671,8 +1719,19 @@ export default function App() {
               </>
             )}
 
-            {tab === "notifications" && <NotificationsView notify={notify} />}
-            {tab === "calls" && <CallsSmsView notify={notify} />}
+            {tab === "notifications" && (
+              <NotificationsView
+                notify={notify}
+                peerCaps={dash?.peer_capabilities}
+                adbAttached={dash?.adb_attached}
+              />
+            )}
+            {tab === "calls" && (
+              <CallsSmsView
+                notify={notify}
+                peerCaps={dash?.peer_capabilities}
+              />
+            )}
 
             {/* === TAB: CLIPBOARD & OTP === */}
             {tab === "clipboard" && (
@@ -1864,6 +1923,11 @@ export default function App() {
                 notify={notify}
                 multiControlActive={dash?.multi_control_active ?? false}
                 onToggleMultiControl={toggleMultiControl}
+                transport={connected ? transportLabel : undefined}
+                rttMs={rtt}
+                peerCaps={dash?.peer_capabilities}
+                adbAttached={dash?.adb_attached}
+                onOpenSetup={() => setWizardOpen(true)}
               />
             )}
 
@@ -2378,13 +2442,14 @@ export default function App() {
                       />
                     </div>
                     <div className="m3-field">
-                      <label>Edge-Slide Side</label>
+                      <label>Edge-Slide Side (Multi-Monitor)</label>
                       <M3Select
                         value={dash.settings.multi_control_edge_side}
                         onChange={(v) => saveSettings({ multi_control_edge_side: String(v) })}
                         options={[
                           { value: "right", label: "Right Edge" },
                           { value: "left", label: "Left Edge" },
+                          { value: "top", label: "Top Edge" },
                           { value: "bottom", label: "Bottom Edge" },
                         ]}
                       />
@@ -2425,6 +2490,15 @@ export default function App() {
         </div>
       )}
 
+      {/* Active Edge-Slide Multi Control Indicator */}
+      {dash?.settings.multi_control_edge_handoff && connected && (
+        <div
+          className={`m3-edge-indicator edge-${dash.settings.multi_control_edge_side || "right"} ${dash.multi_control_active || edgeActive ? "active" : ""}`}
+          title={`Edge-Slide Multi Control armed on ${dash.settings.multi_control_edge_side || "right"} edge (Ctrl+Alt+P to toggle)`}
+          onClick={toggleMultiControl}
+        />
+      )}
+
       {/* Global Drag & Drop Overlay */}
       {dragHover && (
         <div className="m3-drop-overlay">
@@ -2433,12 +2507,12 @@ export default function App() {
           </div>
           <div style={{ fontSize: 21, fontWeight: 700, letterSpacing: "-0.02em" }}>
             {connected
-              ? `Drop ${dragCount > 1 ? `${dragCount} files` : "file"} to send to ${friendlyDeviceName(dash?.connection.peer_name, dash?.settings.device_friendly_names, dash?.connection.peer_device_id)}`
+              ? `Drop ${dragCount > 1 ? `${dragCount} files` : "file"} to beam to ${friendlyDeviceName(dash?.connection.peer_name, dash?.settings.device_friendly_names, dash?.connection.peer_device_id)}`
               : `Drop ${dragCount > 1 ? `${dragCount} files` : "file"} to queue for phone`}
           </div>
           <div className="m3-muted" style={{ fontSize: 13.5 }}>
             {connected
-              ? "Direct encrypted LAN/USB transfer · 100% uncompressed"
+              ? `Direct encrypted LAN/USB handoff · 100% uncompressed${dash?.settings.multi_control_edge_handoff ? ` · ${dash.settings.multi_control_edge_side.toUpperCase()} edge armed` : ""}`
               : "Ready to send with 1 click once your phone reconnects"}
           </div>
         </div>
@@ -2823,6 +2897,46 @@ export default function App() {
       )}
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={paletteActions} />
+
+      {shortcutsOpen && (
+        <div className="m3-palette-backdrop" style={{ alignItems: "center", paddingTop: 0 }} onClick={() => setShortcutsOpen(false)}>
+          <div className="m3-card" style={{ width: "min(580px, 94vw)", maxHeight: "84vh", overflowY: "auto", gap: 14 }} onClick={(e) => e.stopPropagation()}>
+            <div className="m3-card-head">
+              <div>
+                <h2 className="m3-title"><HelpCircle size={17} /> Keyboard Shortcuts &amp; Gestures</h2>
+                <span className="m3-muted" style={{ fontSize: 12 }}>Quick controls across Desktop, Interactive Mirror, and Gallery</span>
+              </div>
+              <button className="m3-win-btn" onClick={() => setShortcutsOpen(false)} title="Close (Esc)">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="m3-shortcut-grid">
+              <div className="m3-shortcut-group">
+                <div className="m3-shortcut-heading">Global &amp; Navigation</div>
+                <div className="m3-shortcut-row"><span>Command Palette</span><span className="m3-kbd">Ctrl+K</span></div>
+                <div className="m3-shortcut-row"><span>Shortcuts Cheat Sheet</span><span className="m3-kbd">?</span></div>
+                <div className="m3-shortcut-row"><span>Toggle Multi Control</span><span className="m3-kbd">Ctrl+Alt+P</span></div>
+                <div className="m3-shortcut-row"><span>Auto-Type Latest OTP</span><span className="m3-kbd">Ctrl+Shift+V</span></div>
+              </div>
+              <div className="m3-shortcut-group">
+                <div className="m3-shortcut-heading">Interactive Mirror &amp; PiP</div>
+                <div className="m3-shortcut-row"><span>Tap / Hold Long-Press</span><span className="m3-kbd">Click / Hold</span></div>
+                <div className="m3-shortcut-row"><span>Android Back / Home</span><span className="m3-kbd">Right / Middle Click</span></div>
+                <div className="m3-shortcut-row"><span>Scroll / Pinch Zoom</span><span className="m3-kbd">Wheel / Ctrl+Wheel</span></div>
+                <div className="m3-shortcut-row"><span>Type / Backspace / Back</span><span className="m3-kbd">Keys / Esc</span></div>
+              </div>
+              <div className="m3-shortcut-group">
+                <div className="m3-shortcut-heading">Native Gallery</div>
+                <div className="m3-shortcut-row"><span>Next / Previous Photo</span><span className="m3-kbd">← / →</span></div>
+                <div className="m3-shortcut-row"><span>Quick-Look Lightbox</span><span className="m3-kbd">Space</span></div>
+                <div className="m3-shortcut-row"><span>Copy Uncompressed Original</span><span className="m3-kbd">Ctrl+C</span></div>
+                <div className="m3-shortcut-row"><span>Extract Text (Windows OCR)</span><span className="m3-kbd">O</span></div>
+                <div className="m3-shortcut-row"><span>Delete on Phone / Close</span><span className="m3-kbd">Del / Esc</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

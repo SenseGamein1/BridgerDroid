@@ -123,10 +123,11 @@ fun PermissionHealthScreen(
     var refreshTick by remember { mutableIntStateOf(0) }
 
     // Always re-evaluate permissions whenever the user returns from system settings or dialogs!
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, service) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 refreshTick++
+                service?.reportCapabilitiesNow()
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -144,6 +145,7 @@ fun PermissionHealthScreen(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { res ->
         refreshTick++
+        service?.reportCapabilitiesNow()
         onBanner("Granted ${res.values.count { it }}/${res.size} Calls/SMS permission(s).")
     }
 

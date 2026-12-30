@@ -2,6 +2,8 @@
 
 Governs development, verification, and release engineering across the BridgerDroid monorepo (`desktop/`, `android/`, `windows-vcam/`, `shared-proto/`, `browser-ext/`, `telemetry-worker/`, `ios/`, `installer/`).
 
+> **Community & AI-Assisted Contributions:** Community pull requests — including well-scoped AI-assisted PRs — are warmly welcome as long as they follow the invariants below, respect `CONTRIBUTING.md`, and pass all CI checks.
+
 ---
 
 ## 1. Local Toolchain & Hardware Baseline
@@ -25,18 +27,23 @@ Governs development, verification, and release engineering across the BridgerDro
    - Keep blocking COM/FrameServer/CoreAudio Tauri commands off the UI thread (`async` + `tauri::async_runtime::spawn_blocking`).
 4. **Strict Security & Privacy Hygiene:**
    - Never commit `.jks`, `.keystore`, `signing.properties`, `keystore.properties`, `local.properties`, TLS private keys (`*.pem`, `*.key`, `*.crt`), `.env*`, `.dev.vars*`, `.admin-note.txt`, `HANDOVER.md`, `.ai/`, or unredacted personal screenshots/logs.
+   - `telemetry-worker/` is intentionally untracked in git — never `git add telemetry-worker/`.
    - Shell/PowerShell Dock actions must enforce explicit command whitelisting and optional confirmation prompts.
    - Universal Web ShareDrop must bind to the LAN/requested interface with a per-session random access token and optional Desktop approval prompt.
    - Keep `Anonymous daily count` explicitly disclosed and user-toggleable per `PRIVACY.md` (zero PII, never hidden).
-5. **Android Lifecycle Discipline:**
+5. **Android Lifecycle & Play-Protect Flavor Discipline:**
    - `BridgeForegroundService` owns a lazy `ModuleManager`: disabled modules allocate zero threads, zero `ContentObserver`s, and zero `AudioRecord`/`Camera2`/`MediaCodec` instances.
    - Keep `MirrorForegroundService` isolated for Android 14+/15 FGS consent compliance.
    - Target `minSdk = 26`, `targetSdk = 35`, and verify R8/ProGuard release minification before declaring Android work complete.
-6. **Strict SemVer Versioning (see `VERSIONING.md`):**
-   - `PATCH` (`3.4.x`): Bug fixes, crash patches, tiny polish.
+   - **Strict Play-Protect Rule:** The `standard` flavor must **never** contain `READ_SMS`, `CALL_LOG`, `NotificationListenerService`, or `AccessibilityService` permissions or code. Those capabilities belong strictly to `full`.
+6. **Key Runtime Invariants:**
+   - `TransferComplete` must stay on `CHANNEL_BULK` so completion frames never overtake queued file-chunk payloads.
+   - Windows Virtual Camera registers in `HKLM` only (never `HKCU`).
+   - `telemetry-worker/` remains intentionally untracked in git.
+7. **Strict SemVer Versioning (see `VERSIONING.md`):**
+   - `PATCH` (`3.x.y`): Bug fixes, crash patches, tiny polish.
    - `MINOR` (`3.x.0`): New modules, UI overhauls, QoS/perf upgrades (backward-compatible wire protocol).
    - `MAJOR` (`4.0.0`): Reserved strictly for breaking wire-protocol redesigns or Tier-1 native macOS/iOS launches.
-
 
 ---
 
@@ -48,14 +55,14 @@ Governs development, verification, and release engineering across the BridgerDro
   - `cargo clippy --release --manifest-path desktop/src-tauri/Cargo.toml -- -D warnings`
   - `cargo test --release --manifest-path desktop/src-tauri/Cargo.toml`
   - `npm --prefix desktop run tauri build` (NSIS installer)
-- **Android:**
-  - `cd android; .\gradlew.bat lintDebug testDebugUnitTest lintVitalRelease assembleRelease --no-daemon`
+- **Android (Dual Flavors — `full` & `standard`):**
+  - `cd android; .\gradlew.bat testFullDebugUnitTest testStandardDebugUnitTest lintVitalFullRelease lintVitalStandardRelease assembleFullRelease assembleStandardRelease --no-daemon`
 - **Browser Extension / Telemetry Worker:**
   - `browser-ext/`: Manifest V3 check + zip packaging
-  - `telemetry-worker/`: `npm --prefix telemetry-worker test` / TypeScript check
+  - `telemetry-worker/`: `npm --prefix telemetry-worker run typecheck && npm --prefix telemetry-worker test`
 - **Live Device Verification (`SM-E426B`):**
   - `adb devices -l`
-  - `adb install -r android/app/build/outputs/apk/release/app-release.apk`
+  - `adb install -r android/app/build/outputs/apk/full/release/app-full-release.apk`
   - `adb logcat -s BridgerDroid:* AndroidRuntime:E`
 
 > *Historical Note:* The original pre-`v1.0.0` Phase 0–9 bootstrap roadmap has been archived to `%USERPROFILE%\.gemini\dc-memory\projects\bridgerdroid-archive.md`.
