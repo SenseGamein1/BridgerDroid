@@ -1,25 +1,47 @@
 name: Bug or Crash Report
-description: Report a crash, bug, or glitch on Windows 11 or Android.
+description: Report a crash, bug, or OEM quirk on Desktop or Android.
 labels: ["bug"]
 body:
   - type: input
     id: version
     attributes:
       label: BridgerDroid Version
-      placeholder: "e.g. 3.4.0"
+      placeholder: "e.g. 3.9.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Android Edition
+      options:
+        - Standard APK (Play-Protect Clean)
+        - Full APK (Notifications, OTP & Auto-Clipboard)
+        - Desktop Only / Not Applicable
+    validations:
+      required: true
+  - type: dropdown
+    id: desktop_os
+    attributes:
+      label: Desktop OS
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux (AppImage / .deb)
+        - macOS (Apple Silicon)
+        - Android Only
     validations:
       required: true
   - type: input
     id: devices
     attributes:
-      label: PC & Phone Models + OS Versions
-      placeholder: "e.g. Windows 11 24H2 + Galaxy F42 5G (Android 13)"
+      label: Phone Model & OS Versions
+      placeholder: "e.g. Galaxy F42 5G (Android 13) + Windows 11 24H2"
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
       label: Steps to Reproduce & Redacted Logs
-      placeholder: "Paste the output of Copy Redacted Report (Health) or Copy Crash Report (Android)"
+      placeholder: "Paste output from Copy Redacted Report (Health) or Android More -> Copy Report"
     validations:
       required: true

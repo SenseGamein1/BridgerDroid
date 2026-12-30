@@ -1,69 +1,52 @@
 <div align="center">
 
-<img src="docs/logo.svg" alt="BridgerDroid Logo" width="112" height="112" />
+<img src="docs/logo.svg" alt="BridgerDroid Logo" width="96" height="96" />
 
 <h1>BridgerDroid</h1>
 
-<p><strong>Zero-bloat, privacy-first Windows 10/11, Linux &amp; macOS ↔ Android continuity suite.</strong><br/>
-A flagship Material 3 open-source successor to Microsoft Phone Link — built with Tauri v2, Rust, and Kotlin/Jetpack Compose.</p>
+<p><strong>Zero-bloat, local-first Windows 10/11, Linux &amp; macOS &harr; Android continuity suite.</strong><br/>
+A flagship Material 3 open-source successor to Microsoft Phone Link &mdash; built with <strong>Tauri v2</strong>, <strong>Rust</strong>, and <strong>Kotlin / Jetpack Compose</strong>.</p>
 
+<!-- Status Pills (single-line links prevent GitHub blue underscore artifacts) -->
 <p>
-  <a href="https://github.com/SenseGamein1/BridgerDroid/releases/latest">
-    <img src="https://img.shields.io/github/v/release/SenseGamein1/BridgerDroid?style=flat-square&color=727CF5&label=Release" alt="Latest Release" />
-  </a>
-  <a href="https://bridgerbase.sensegamein.workers.dev">
-    <img src="https://img.shields.io/badge/BridgerBase-Community_Hub-727CF5?style=flat-square" alt="BridgerBase Community Hub" />
-  </a>
-  <a href="PRIVACY.md">
-    <img src="https://img.shields.io/badge/Privacy-Zero_IP_Tracking-16A34A?style=flat-square" alt="Zero IP Tracking" />
-  </a>
-  <img src="https://img.shields.io/badge/Tray_RAM-~14_MB_Private-16A34A?style=flat-square" alt="Low Idle RAM" />
-  <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/latest"><img src="https://img.shields.io/github/v/release/SenseGamein1/BridgerDroid?style=flat-square&color=6366F1&labelColor=18181B&label=Release" alt="Latest Release" /></a>&nbsp;
+<a href="https://bridgerbase.sensegamein.workers.dev"><img src="https://img.shields.io/badge/BridgerBase-Community_Hub-6366F1?style=flat-square&labelColor=18181B" alt="BridgerBase Community Hub" /></a>&nbsp;
+<a href="PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-100%25_Local-10B981?style=flat-square&labelColor=18181B" alt="100% Local" /></a>&nbsp;
+<img src="https://img.shields.io/badge/Idle_RAM-~14_MB-10B981?style=flat-square&labelColor=18181B" alt="~14 MB Idle RAM" />&nbsp;
+<a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square&labelColor=18181B" alt="MIT License" /></a>
 </p>
 
-<!-- Quick Download Buttons -->
+<!-- Primary 3-Button CTA Row -->
 <p>
-  <a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_x64-setup.exe">
-    <img src="https://img.shields.io/badge/Windows_10%2F11-Download_.exe-0078D4?style=for-the-badge&logo=windows11&logoColor=white" alt="Download for Windows" />
-  </a>
-  <a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_aarch64.dmg">
-    <img src="https://img.shields.io/badge/macOS_(Apple_Silicon)-Download_.dmg-111114?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS" />
-  </a>
-  <a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_amd64.AppImage">
-    <img src="https://img.shields.io/badge/Linux-AppImage-E95420?style=for-the-badge&logo=linux&logoColor=white" alt="Download Linux AppImage" />
-  </a>
-  <a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_amd64.deb">
-    <img src="https://img.shields.io/badge/Linux-.deb_Package-A81D33?style=for-the-badge&logo=debian&logoColor=white" alt="Download Linux deb" />
-  </a>
-</p>
-<p>
-  <a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-standard.apk">
-    <img src="https://img.shields.io/badge/Android_Standard-Play--Protect_Clean-16A34A?style=for-the-badge&logo=android&logoColor=white" alt="Download Android Standard APK" />
-  </a>
-  <a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-full.apk">
-    <img src="https://img.shields.io/badge/Android_Full-Opt--In_Power_APK-5B6EF5?style=for-the-badge&logo=android&logoColor=white" alt="Download Android Full APK" />
-  </a>
-  <a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-ChromeExt.zip">
-    <img src="https://img.shields.io/badge/Chrome_Extension-.zip-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Download Chrome Extension" />
-  </a>
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_x64-setup.exe"><img src="https://img.shields.io/badge/Windows_10%2F11-Download_.exe-4F46E5?style=for-the-badge&logo=windows11&logoColor=white&labelColor=18181B" alt="Download for Windows" /></a>&nbsp;&nbsp;
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-standard.apk"><img src="https://img.shields.io/badge/Android-Standard_APK-16A34A?style=for-the-badge&logo=android&logoColor=white&labelColor=18181B" alt="Download Android Standard APK" /></a>&nbsp;&nbsp;
+<a href="https://bridgerbase.sensegamein.workers.dev"><img src="https://img.shields.io/badge/Website-BridgerBase_Hub-27272A?style=for-the-badge&logo=cloudflare&logoColor=white&labelColor=18181B" alt="Open BridgerBase" /></a>
 </p>
 
-<p>
-  <sub>
-    <a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/SHA256SUMS.txt">SHA-256 Checksums</a> ·
-    <a href="obtainium.json">Obtainium Auto-Updates</a> ·
-    <a href="https://github.com/SenseGamein1/BridgerDroid/releases/latest">All Releases</a> ·
-    iPhone / iPad work instantly with zero install via built-in <strong>Web ShareDrop</strong>
-  </sub>
-</p>
+<p><sub>
+<strong>More downloads:</strong>&nbsp; 
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-full.apk">Android Full APK</a> &middot; 
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_amd64.AppImage">Linux AppImage</a> &middot; 
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_amd64.deb">Linux .deb</a> &middot; 
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_aarch64.dmg">macOS .dmg</a> &middot; 
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-ChromeExt.zip">Chrome Extension</a>
+</sub></p>
+
+<p><sub>
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/SHA256SUMS.txt">SHA-256 Checksums</a> &middot; 
+<a href="obtainium.json">Obtainium Auto-Updates</a> &middot; 
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/latest">All Releases</a> &middot; 
+iPhone / iPad work with zero install via built-in <strong>Web ShareDrop</strong>
+</sub></p>
 
 <p>
-  <a href="#screenshots">Screenshots</a> ·
-  <a href="#why-bridgerdroid">Why BridgerDroid?</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#quick-setup">Quick Setup</a> ·
-  <a href="#faq--troubleshooting">FAQ</a> ·
-  <a href="PRIVACY.md">Privacy</a>
+<a href="#screenshots">Screenshots</a> &middot; 
+<a href="#why-bridgerdroid">Why BridgerDroid?</a> &middot; 
+<a href="#features">Features</a> &middot; 
+<a href="#downloads--editions">Downloads</a> &middot; 
+<a href="#quick-setup">Quick Setup</a> &middot; 
+<a href="#faq--troubleshooting">FAQ</a> &middot; 
+<a href="PRIVACY.md">Privacy</a>
 </p>
 
 </div>
@@ -75,12 +58,12 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 ### Android (Material 3 · Live Connected · Immersive AMOLED Desk Stand)
 
 <p align="center">
-  <img src="docs/screenshots/android-home.png" width="16%" alt="Android Connected Home" />
-  <img src="docs/screenshots/android-dock.png" width="16%" alt="Android Custom PC Dock & Audio Mixer" />
-  <img src="docs/screenshots/android-trackpad.png" width="16%" alt="Android Pro Trackpad" />
-  <img src="docs/screenshots/android-sketch.png" width="16%" alt="Android Sketch & Signature Studio" />
-  <img src="docs/screenshots/android-features.png" width="16%" alt="Android Lazy Feature Modules" />
-  <img src="docs/screenshots/android-health.png" width="16%" alt="Android Appearance, Theme & Zero-PII Updates" />
+<img src="docs/screenshots/android-home.png" width="15.5%" alt="Android Connected Home" />&nbsp;
+<img src="docs/screenshots/android-dock.png" width="15.5%" alt="Android Custom PC Dock & Audio Mixer" />&nbsp;
+<img src="docs/screenshots/android-trackpad.png" width="15.5%" alt="Android Pro Trackpad" />&nbsp;
+<img src="docs/screenshots/android-sketch.png" width="15.5%" alt="Android Sketch & Signature Studio" />&nbsp;
+<img src="docs/screenshots/android-features.png" width="15.5%" alt="Android Lazy Feature Modules" />&nbsp;
+<img src="docs/screenshots/android-health.png" width="15.5%" alt="Android Appearance, Theme & Zero-PII Updates" />
 </p>
 
 <p align="center">

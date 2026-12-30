@@ -1,10 +1,23 @@
 name: Feature Request
-description: Suggest an improvement or new module for BridgerDroid.
+description: Suggest an improvement, integration, or new module for BridgerDroid.
 labels: ["enhancement"]
 body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Desktop App (Windows / Linux / macOS)
+        - Android App
+        - Mirroring / Camera / Audio
+        - Clipboard / Notifications / Files
+        - BridgerBase Hub / .bdeck
+    validations:
+      required: true
   - type: textarea
     id: summary
     attributes:
       label: What would you like BridgerDroid to do?
+      placeholder: "Describe the workflow, use case, and why it helps."
     validations:
       required: true
