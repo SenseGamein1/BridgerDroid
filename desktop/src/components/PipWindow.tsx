@@ -61,7 +61,10 @@ export function PipWindow() {
   const lastSeq = useRef(0);
   const hasDecodedRef = useRef(false);
   const waitingForKeyRef = useRef(true);
-  const pointerDownRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const lastWheelRef = useRef(0);
+  const errTimerRef = useRef<number | null>(null);
+  const pointerDownRef = useRef<{ x: number; y: number; t: number; pointerId: number } | null>(null);
 
   const feedFrame = useCallback(
     (incoming: StreamFrameDto) => {
@@ -319,14 +322,28 @@ export function PipWindow() {
     };
   }, [feedFrame, mode]);
 
+  const getActivePhoneDims = (): [number, number] => {
+    const el = mode === "cam" || jpegSrc !== null ? imgRef.current : canvasRef.current;
+    const natW = el instanceof HTMLCanvasElement ? el.width : el?.naturalWidth ?? 0;
+    const natH = el instanceof HTMLCanvasElement ? el.height : el?.naturalHeight ?? 0;
+    const [pw, ph] = phoneSize;
+    if (natW > 0 && natH > 0) {
+      const frameLandscape = natW > natH;
+      const phoneLandscape = pw > ph;
+      if (frameLandscape !== phoneLandscape) return [ph, pw];
+    }
+    return [pw, ph];
+  };
+
   const mapCoords = (clientX: number, clientY: number): [number, number] | null => {
     const el = mode === "cam" || jpegSrc !== null ? imgRef.current : canvasRef.current;
     if (!el) return null;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
+    const [activeW, activeH] = getActivePhoneDims();
     // Account for object-fit: contain letterboxing inside the canvas/img box
-    const natW = el instanceof HTMLCanvasElement ? el.width || phoneSize[0] : el.naturalWidth || phoneSize[0];
-    const natH = el instanceof HTMLCanvasElement ? el.height || phoneSize[1] : el.naturalHeight || phoneSize[1];
+    const natW = el instanceof HTMLCanvasElement ? el.width || activeW : el.naturalWidth || activeW;
+    const natH = el instanceof HTMLCanvasElement ? el.height || activeH : el.naturalHeight || activeH;
     const scale = Math.min(rect.width / natW, rect.height / natH);
     const drawnW = natW * scale;
     const drawnH = natH * scale;
@@ -335,34 +352,87 @@ export function PipWindow() {
     const relX = (clientX - rect.left - offX) / drawnW;
     const relY = (clientY - rect.top - offY) / drawnH;
     if (relX < 0 || relX > 1 || relY < 0 || relY > 1) return null;
-    return [Math.round(relX * phoneSize[0]), Math.round(relY * phoneSize[1])];
-  };
-
-  const handlePointerDown = (e: React.PointerEvent) => {
-    if (mode !== "mirror" || e.button !== 0) return;
-    const pt = mapCoords(e.clientX, e.clientY);
-    if (pt) pointerDownRef.current = { x: pt[0], y: pt[1], t: Date.now() };
+    return [Math.round(relX * activeW), Math.round(relY * activeH)];
   };
 
   const sendPipInput = (payload: Record<string, unknown>) => {
     setInputErr(null);
     return invoke("multi_control_adb_input", payload).catch((e) => {
-      const msg = String(e).slice(0, 96);
+      const msg = String(e);
       setInputErr(msg);
-      window.setTimeout(() => setInputErr((cur) => (cur === msg ? null : cur)), 4500);
+      if (errTimerRef.current !== null) window.clearTimeout(errTimerRef.current);
+      errTimerRef.current = window.setTimeout(() => {
+        setInputErr(null);
+        errTimerRef.current = null;
+      }, 5000);
       throw e;
     });
+  };
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (mode !== "mirror" || !el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const now = Date.now();
+      if (now - lastWheelRef.current < 220) return;
+      lastWheelRef.current = now;
+      const [activeW, activeH] = getActivePhoneDims();
+      if (e.ctrlKey) {
+        const pt = mapCoords(e.clientX, e.clientY) ?? [Math.round(activeW / 2), Math.round(activeH / 2)];
+        sendPipInput({ kind: "pinch", x: pt[0], y: pt[1], keycode: e.deltaY < 0 ? 1 : 0 }).catch(() => {});
+        return;
+      }
+      const midX = Math.round(activeW / 2);
+      const yStart = Math.round(activeH * (e.deltaY > 0 ? 0.7 : 0.3));
+      const yEnd = Math.round(activeH * (e.deltaY > 0 ? 0.3 : 0.7));
+      sendPipInput({ kind: "swipe", x: midX, y: yStart, x2: midX, y2: yEnd }).catch(() => {});
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [mode, phoneSize, jpegSrc]);
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (mode !== "mirror") return;
+    if (e.button === 1) {
+      e.preventDefault();
+      sendPipInput({ kind: "keyevent", keycode: 3 }).catch(() => {});
+      return;
+    }
+    if (e.button === 2) {
+      e.preventDefault();
+      sendPipInput({ kind: "keyevent", keycode: 4 }).catch(() => {});
+      return;
+    }
+    if (e.button !== 0) return;
+    const pt = mapCoords(e.clientX, e.clientY);
+    if (pt) {
+      pointerDownRef.current = { x: pt[0], y: pt[1], t: Date.now(), pointerId: e.pointerId };
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
     if (mode !== "mirror" || !pointerDownRef.current) return;
     const start = pointerDownRef.current;
     pointerDownRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(start.pointerId)) {
+        e.currentTarget.releasePointerCapture(start.pointerId);
+      }
+    } catch {
+      // ignore
+    }
     const end = mapCoords(e.clientX, e.clientY);
     if (!end) return;
     const dist = Math.hypot(end[0] - start.x, end[1] - start.y);
     if (dist < 28) {
-      sendPipInput({ kind: "tap", x: start.x, y: start.y }).catch(() => {});
+      const heldMs = Date.now() - start.t;
+      sendPipInput({ kind: heldMs >= 450 ? "long_press" : "tap", x: start.x, y: start.y }).catch(() => {});
     } else {
       sendPipInput({
         kind: "swipe",
@@ -374,22 +444,28 @@ export function PipWindow() {
     }
   };
 
-  const handleWheel = (e: React.WheelEvent) => {
-    if (mode !== "mirror") return;
-    const midX = Math.round(phoneSize[0] / 2);
-    const yStart = Math.round(phoneSize[1] * (e.deltaY > 0 ? 0.7 : 0.3));
-    const yEnd = Math.round(phoneSize[1] * (e.deltaY > 0 ? 0.3 : 0.7));
-    sendPipInput({ kind: "swipe", x: midX, y: yStart, x2: midX, y2: yEnd }).catch(() => {});
-  };
-
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (mode !== "mirror" || kbdOpen) return;
+    if (e.key === " " || e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+    }
     if (e.key === "Enter") {
+      e.preventDefault();
       sendPipInput({ kind: "keyevent", keycode: 66 }).catch(() => {});
     } else if (e.key === "Backspace") {
+      e.preventDefault();
       sendPipInput({ kind: "keyevent", keycode: 67 }).catch(() => {});
     } else if (e.key === "Escape") {
+      e.preventDefault();
       sendPipInput({ kind: "keyevent", keycode: 4 }).catch(() => {});
+    } else if (e.key === "ArrowUp") {
+      sendPipInput({ kind: "keyevent", keycode: 19 }).catch(() => {});
+    } else if (e.key === "ArrowDown") {
+      sendPipInput({ kind: "keyevent", keycode: 20 }).catch(() => {});
+    } else if (e.key === "ArrowLeft") {
+      sendPipInput({ kind: "keyevent", keycode: 21 }).catch(() => {});
+    } else if (e.key === "ArrowRight") {
+      sendPipInput({ kind: "keyevent", keycode: 22 }).catch(() => {});
     } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       sendPipInput({ kind: "text", text: e.key }).catch(() => {});
     }
@@ -415,11 +491,15 @@ export function PipWindow() {
 
       {/* Interactive Video Surface */}
       <div
+        ref={stageRef}
         className="m3-pip-stage"
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
-        onWheel={handleWheel}
-        title={mode === "mirror" ? "Click to tap · Drag to swipe · Scroll · Type keys" : "Live Camera Preview"}
+        onPointerCancel={() => {
+          pointerDownRef.current = null;
+        }}
+        onContextMenu={mode === "mirror" ? (e) => e.preventDefault() : undefined}
+        title={mode === "mirror" ? "Click tap · Hold long-press · Right-click Back · Middle-click Home · Scroll / Ctrl+Scroll pinch · Type keys" : "Live Camera Preview"}
       >
         {jpegSrc ? (
           <img
@@ -462,9 +542,11 @@ export function PipWindow() {
             background: "rgba(127, 29, 29, 0.92)",
             color: "#fecaca",
             fontSize: 11,
-            padding: "5px 8px",
+            lineHeight: 1.35,
+            padding: "6px 9px",
             borderRadius: 8,
             textAlign: "center",
+            wordBreak: "break-word",
             pointerEvents: "none",
             zIndex: 30,
           }}

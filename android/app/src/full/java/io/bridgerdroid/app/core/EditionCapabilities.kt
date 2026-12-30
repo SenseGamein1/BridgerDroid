@@ -120,7 +120,9 @@ object EditionCapabilities {
         val svc = BridgerClipboardAccessibilityService.instance ?: return false
         return when (kind) {
             "tap" -> svc.injectTap(x, y)
+            "long_press" -> svc.injectLongPress(x, y)
             "swipe" -> svc.injectSwipe(x, y, x2, y2)
+            "pinch" -> svc.injectPinch(x, y, zoomIn = keycode > 0)
             "keyevent" -> svc.injectGlobalKey(keycode)
             else -> false
         }

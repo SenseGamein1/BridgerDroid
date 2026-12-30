@@ -167,8 +167,11 @@ export default function App() {
   const [dragCount, setDragCount] = useState(0);
   const [queuedDropPaths, setQueuedDropPaths] = useState<string[]>([]);
   const [pingLabel, setPingLabel] = useState<string | null>(null);
+  const [pingBusy, setPingBusy] = useState(false);
+  const pingTimerRef = useRef<number | null>(null);
   const [urlBeamOpen, setUrlBeamOpen] = useState(false);
   const [urlBeamDraft, setUrlBeamDraft] = useState("");
+  const [urlBeamBusy, setUrlBeamBusy] = useState(false);
   const [txFlash, setTxFlash] = useState(false);
   const lastActivitySig = useRef<string>("");
   const seenTransferIds = useRef<Set<string>>(new Set());
@@ -266,9 +269,9 @@ export default function App() {
     applyMaterialYouTheme(seed, mode);
   }, [dash?.platform, dash?.settings.theme, dash?.settings.accent_seed, dash?.settings.wallpaper_accent_sync, dash?.system_accent_hex, comms?.telemetry?.wallpaper_seed_hex]);
 
-  // Subtle one-shot activity flash strictly when real packets/counts change (0% idle animation!)
+  // Subtle one-shot activity flash strictly when real transfers/clips/notifications change (0% idle jitter)
   useEffect(() => {
-    const sig = `${dash?.connection.connected ? 1 : 0}:${dash?.connection.rtt_ms ?? ""}:${clipHistory.length}:${comms?.notifications.length ?? 0}:${recentSentTransfers.length}`;
+    const sig = `${dash?.connection.connected ? 1 : 0}:${clipHistory.length}:${comms?.notifications.length ?? 0}:${recentSentTransfers.length}`;
     if (lastActivitySig.current && lastActivitySig.current !== sig && dash?.connection.connected) {
       setTxFlash(true);
       const t = window.setTimeout(() => setTxFlash(false), 280);
@@ -276,7 +279,41 @@ export default function App() {
       return () => window.clearTimeout(t);
     }
     lastActivitySig.current = sig;
-  }, [dash?.connection.connected, dash?.connection.rtt_ms, clipHistory.length, comms?.notifications.length, recentSentTransfers.length]);
+  }, [dash?.connection.connected, clipHistory.length, comms?.notifications.length, recentSentTransfers.length]);
+
+  const submitBeamUrl = useCallback(() => {
+    if (urlBeamBusy) return;
+    const raw = urlBeamDraft.trim();
+    if (!raw) return;
+    const candidate = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw) ? raw : `https://${raw}`;
+    let parsed: URL;
+    try {
+      parsed = new URL(candidate);
+    } catch {
+      notify("warn", "Enter a valid http:// or https:// URL");
+      return;
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      notify("warn", "Only http:// and https:// URLs can be beamed");
+      return;
+    }
+    const host = parsed.hostname;
+    const validHost = host === "localhost" || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(".");
+    if (!validHost) {
+      notify("warn", "Enter a valid domain or IP address");
+      return;
+    }
+    const finalUrl = parsed.toString();
+    setUrlBeamBusy(true);
+    invoke("send_url_to_phone", { url: finalUrl })
+      .then(() => {
+        notify("info", `Beamed ${finalUrl} to phone`);
+        setUrlBeamDraft("");
+        setUrlBeamOpen(false);
+      })
+      .catch((err) => notify("warn", String(err)))
+      .finally(() => setUrlBeamBusy(false));
+  }, [urlBeamBusy, urlBeamDraft, notify]);
 
   useEffect(() => {
     if (!dash || autoUpdateRan.current || !dash.settings.auto_update_check) return;
@@ -1028,20 +1065,29 @@ export default function App() {
                             <VideoOff size={14} /> {meetingOn ? "Meeting ON" : "Meeting"}
                           </button>
                           <button
-                            className="m3-btn tonal"
+                            className="m3-btn tonal m3-num"
+                            style={{ minWidth: 96, justifyContent: "center" }}
+                            disabled={pingBusy}
                             title="Send live Ping and measure round-trip latency"
-                            onClick={() =>
+                            onClick={() => {
+                              if (pingBusy) return;
+                              setPingBusy(true);
                               invoke<number>("test_connection_ping")
                                 .then((ms) => {
                                   const txt = `Pong · ${ms} ms`;
                                   setPingLabel(txt);
                                   notify("info", `Ping reply in ${ms} ms`);
-                                  window.setTimeout(() => setPingLabel((cur) => (cur === txt ? null : cur)), 3500);
+                                  if (pingTimerRef.current !== null) window.clearTimeout(pingTimerRef.current);
+                                  pingTimerRef.current = window.setTimeout(() => {
+                                    setPingLabel(null);
+                                    pingTimerRef.current = null;
+                                  }, 3500);
                                 })
                                 .catch((e) => notify("warn", String(e)))
-                            }
+                                .finally(() => setPingBusy(false));
+                            }}
                           >
-                            {pingLabel || "Ping"}
+                            {pingBusy ? "Pinging…" : pingLabel || "Ping"}
                           </button>
                           <button
                             className={`m3-btn ${urlBeamOpen ? "" : "tonal"}`}
@@ -1117,42 +1163,26 @@ export default function App() {
                       <input
                         autoFocus
                         className="m3-select"
-                        style={{ flex: 1, background: "rgba(0,0,0,0.22)", color: "inherit", borderColor: "rgba(255,255,255,0.18)" }}
+                        style={{
+                          flex: 1,
+                          background: "color-mix(in srgb, currentColor 10%, transparent)",
+                          color: "inherit",
+                          borderColor: "color-mix(in srgb, currentColor 22%, transparent)",
+                        }}
                         value={urlBeamDraft}
+                        disabled={urlBeamBusy}
                         onChange={(e) => setUrlBeamDraft(e.target.value)}
                         placeholder="https://example.com — open immediately on phone"
                         onKeyDown={(e) => {
-                          if (e.key === "Enter" && urlBeamDraft.trim()) {
-                            const raw = urlBeamDraft.trim();
-                            const finalUrl = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-                            invoke("send_url_to_phone", { url: finalUrl })
-                              .then(() => {
-                                notify("info", `Beamed ${finalUrl} to phone`);
-                                setUrlBeamDraft("");
-                                setUrlBeamOpen(false);
-                              })
-                              .catch((err) => notify("warn", String(err)));
+                          if (e.key === "Enter") {
+                            submitBeamUrl();
                           } else if (e.key === "Escape") {
                             setUrlBeamOpen(false);
                           }
                         }}
                       />
-                      <button
-                        className="m3-btn"
-                        onClick={() => {
-                          const raw = urlBeamDraft.trim();
-                          if (!raw) return;
-                          const finalUrl = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-                          invoke("send_url_to_phone", { url: finalUrl })
-                            .then(() => {
-                              notify("info", `Beamed ${finalUrl} to phone`);
-                              setUrlBeamDraft("");
-                              setUrlBeamOpen(false);
-                            })
-                            .catch((err) => notify("warn", String(err)));
-                        }}
-                      >
-                        <Send size={13} /> Open
+                      <button className="m3-btn" disabled={urlBeamBusy || !urlBeamDraft.trim()} onClick={submitBeamUrl}>
+                        <Send size={13} /> {urlBeamBusy ? "Opening…" : "Open"}
                       </button>
                     </div>
                   )}
@@ -1172,15 +1202,23 @@ export default function App() {
                           className="m3-win-btn"
                           style={{ width: 28, height: 28, color: "inherit" }}
                           title="Previous track"
-                          onClick={() => invoke("control_pc_media", { action: "prev" }).then(refreshCore).catch(() => {})}
+                          onClick={() =>
+                            invoke("control_pc_media", { action: "prev" })
+                              .then(() => window.setTimeout(refreshCore, 250))
+                              .catch(() => {})
+                          }
                         >
                           <SkipBack size={14} />
                         </button>
                         <button
                           className="m3-win-btn"
-                          style={{ width: 30, height: 30, color: "inherit", background: "rgba(255,255,255,0.14)" }}
+                          style={{ width: 30, height: 30, color: "inherit", background: "color-mix(in srgb, currentColor 16%, transparent)" }}
                           title={comms.pc_media.is_playing ? "Pause" : "Play"}
-                          onClick={() => invoke("control_pc_media", { action: "play_pause" }).then(refreshCore).catch(() => {})}
+                          onClick={() =>
+                            invoke("control_pc_media", { action: "play_pause" })
+                              .then(() => window.setTimeout(refreshCore, 250))
+                              .catch(() => {})
+                          }
                         >
                           {comms.pc_media.is_playing ? <Pause size={14} /> : <Play size={14} />}
                         </button>
@@ -1188,7 +1226,11 @@ export default function App() {
                           className="m3-win-btn"
                           style={{ width: 28, height: 28, color: "inherit" }}
                           title="Next track"
-                          onClick={() => invoke("control_pc_media", { action: "next" }).then(refreshCore).catch(() => {})}
+                          onClick={() =>
+                            invoke("control_pc_media", { action: "next" })
+                              .then(() => window.setTimeout(refreshCore, 250))
+                              .catch(() => {})
+                          }
                         >
                           <SkipForward size={14} />
                         </button>

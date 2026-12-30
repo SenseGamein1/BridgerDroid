@@ -62,23 +62,69 @@ class BridgerClipboardAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun clampX(v: Float): Float {
+        val maxW = resources.displayMetrics.widthPixels.coerceAtLeast(100).toFloat() - 1f
+        return v.coerceIn(1f, maxW)
+    }
+
+    private fun clampY(v: Float): Float {
+        val maxH = resources.displayMetrics.heightPixels.coerceAtLeast(100).toFloat() - 1f
+        return v.coerceIn(1f, maxH)
+    }
+
     fun injectTap(x: Float, y: Float): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
-        val path = Path().apply { moveTo(x.coerceAtLeast(1f), y.coerceAtLeast(1f)) }
+        if (!x.isFinite() || !y.isFinite()) return false
+        val path = Path().apply { moveTo(clampX(x), clampY(y)) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
             .build()
         return dispatchGesture(gesture, null, null)
     }
 
+    fun injectLongPress(x: Float, y: Float, durationMs: Long = 520L): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        if (!x.isFinite() || !y.isFinite()) return false
+        val cx = clampX(x)
+        val cy = clampY(y)
+        val path = Path().apply { moveTo(cx, cy) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(400L, 1200L)))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
     fun injectSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 220L): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        if (!x1.isFinite() || !y1.isFinite() || !x2.isFinite() || !y2.isFinite()) return false
         val path = Path().apply {
-            moveTo(x1.coerceAtLeast(1f), y1.coerceAtLeast(1f))
-            lineTo(x2.coerceAtLeast(1f), y2.coerceAtLeast(1f))
+            moveTo(clampX(x1), clampY(y1))
+            lineTo(clampX(x2), clampY(y2))
         }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(60L, 800L)))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    fun injectPinch(cx: Float, cy: Float, zoomIn: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        if (!cx.isFinite() || !cy.isFinite()) return false
+        val minSpan = 60f
+        val maxSpan = (minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels) * 0.22f).coerceIn(110f, 260f)
+        val startOff = if (zoomIn) minSpan else maxSpan
+        val endOff = if (zoomIn) maxSpan else minSpan
+        val p1 = Path().apply {
+            moveTo(clampX(cx - startOff), clampY(cy - startOff))
+            lineTo(clampX(cx - endOff), clampY(cy - endOff))
+        }
+        val p2 = Path().apply {
+            moveTo(clampX(cx + startOff), clampY(cy + startOff))
+            lineTo(clampX(cx + endOff), clampY(cy + endOff))
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(p1, 0L, 220L))
+            .addStroke(GestureDescription.StrokeDescription(p2, 0L, 220L))
             .build()
         return dispatchGesture(gesture, null, null)
     }

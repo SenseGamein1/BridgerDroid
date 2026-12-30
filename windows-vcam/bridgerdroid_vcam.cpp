@@ -1315,7 +1315,7 @@ private:
 
 static HRESULT SetRegStr(HKEY root, const wchar_t* subkey, const wchar_t* valueName, const wchar_t* data) {
     HKEY key = nullptr;
-    LSTATUS st = RegCreateKeyExW(root, subkey, 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nullptr, &key, nullptr);
+    LSTATUS st = RegCreateKeyExW(root, subkey, 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr);
     if (st != ERROR_SUCCESS) return HRESULT_FROM_WIN32(st);
     st = RegSetValueExW(key, valueName, 0, REG_SZ,
         reinterpret_cast<const BYTE*>(data),
@@ -1328,6 +1328,23 @@ static HRESULT DeleteRegTree(HKEY root, const wchar_t* subkey) {
     LSTATUS st = RegDeleteTreeW(root, subkey);
     if (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND) return S_OK;
     return HRESULT_FROM_WIN32(st);
+}
+
+static bool VerifyHklmInprocMatches(const wchar_t* clsidStr, const wchar_t* expectedPath) {
+    wchar_t inprocKey[224] = {};
+    StringCchPrintfW(inprocKey, 224, L"SOFTWARE\\Classes\\CLSID\\%s\\InprocServer32", clsidStr);
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, inprocKey, 0, KEY_READ | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) {
+        return false;
+    }
+    wchar_t stored[MAX_PATH] = {};
+    DWORD type = 0;
+    DWORD bytes = sizeof(stored);
+    LSTATUS st = RegQueryValueExW(key, nullptr, nullptr, &type, reinterpret_cast<LPBYTE>(stored), &bytes);
+    RegCloseKey(key);
+    if (st != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) return false;
+    stored[MAX_PATH - 1] = L'\0';
+    return _wcsicmp(stored, expectedPath) == 0;
 }
 
 static HRESULT RegisterClsidAtRoot(HKEY root, const wchar_t* prefix, const wchar_t* clsidStr, const wchar_t* dllPath) {
@@ -1344,13 +1361,13 @@ static HRESULT RegisterClsidAtRoot(HKEY root, const wchar_t* prefix, const wchar
 }
 
 static bool IsDShowFilterRegistered() {
-    // Check HKLM directly so HKCU never shadows machine-wide DirectShow visibility
+    // Check HKLM directly (64-bit view) so HKCU never shadows machine-wide DirectShow visibility
     HKEY key = nullptr;
     LSTATUS st = RegOpenKeyExW(
         HKEY_LOCAL_MACHINE,
         L"SOFTWARE\\Classes\\CLSID\\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\\Instance\\BridgerDroid Camera",
         0,
-        KEY_READ,
+        KEY_READ | KEY_WOW64_64KEY,
         &key
     );
     if (st == ERROR_SUCCESS) {
@@ -1361,7 +1378,7 @@ static bool IsDShowFilterRegistered() {
         HKEY_LOCAL_MACHINE,
         L"SOFTWARE\\Classes\\CLSID\\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\\Instance\\{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D56}",
         0,
-        KEY_READ,
+        KEY_READ | KEY_WOW64_64KEY,
         &key
     );
     if (st == ERROR_SUCCESS) {
@@ -1469,9 +1486,8 @@ STDAPI DllRegisterServer() {
         DeleteRegTree(HKEY_CURRENT_USER, userDsKey);
     } else if (hrSysMf == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED) ||
                hrSysDs == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED)) {
-        // Non-elevated fallback: write HKCU so caller knows elevation is still needed for HKLM.
-        RegisterClsidAtRoot(HKEY_CURRENT_USER, L"Software\\Classes\\", kClsidStr, path);
-        RegisterClsidAtRoot(HKEY_CURRENT_USER, L"Software\\Classes\\", kDShowClsidStr, path);
+        // Never pollute HKCU when non-elevated: HKCU keys shadow HKLM and break FrameServer.
+        // Return E_ACCESSDENIED so the caller triggers an elevated regsvr32 prompt.
         return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
     } else {
         return FAILED(hrSysMf) ? hrSysMf : hrSysDs;
@@ -1495,13 +1511,19 @@ STDAPI DllUnregisterServer() {
     StringCchPrintfW(k2, 192, L"Software\\Classes\\CLSID\\%s", kClsidStr);
     StringCchPrintfW(k3, 192, L"SOFTWARE\\Classes\\CLSID\\%s", kDShowClsidStr);
     StringCchPrintfW(k4, 192, L"Software\\Classes\\CLSID\\%s", kDShowClsidStr);
-    LSTATUS stSys = RegDeleteTreeW(HKEY_LOCAL_MACHINE, k1);
-    LSTATUS stUser = RegDeleteTreeW(HKEY_CURRENT_USER, k2);
-    RegDeleteTreeW(HKEY_LOCAL_MACHINE, k3);
-    RegDeleteTreeW(HKEY_CURRENT_USER, k4);
-    bool ok = (stSys == ERROR_SUCCESS || stSys == ERROR_FILE_NOT_FOUND || stSys == ERROR_ACCESS_DENIED)
-           && (stUser == ERROR_SUCCESS || stUser == ERROR_FILE_NOT_FOUND);
-    return ok ? S_OK : HRESULT_FROM_WIN32(stUser);
+    LSTATUS stSys1 = RegDeleteTreeW(HKEY_LOCAL_MACHINE, k1);
+    LSTATUS stUser1 = RegDeleteTreeW(HKEY_CURRENT_USER, k2);
+    LSTATUS stSys2 = RegDeleteTreeW(HKEY_LOCAL_MACHINE, k3);
+    LSTATUS stUser2 = RegDeleteTreeW(HKEY_CURRENT_USER, k4);
+    auto sysOk = [](LSTATUS s) {
+        return s == ERROR_SUCCESS || s == ERROR_FILE_NOT_FOUND || s == ERROR_ACCESS_DENIED;
+    };
+    auto userOk = [](LSTATUS s) {
+        return s == ERROR_SUCCESS || s == ERROR_FILE_NOT_FOUND;
+    };
+    if (sysOk(stSys1) && sysOk(stSys2) && userOk(stUser1) && userOk(stUser2)) return S_OK;
+    LSTATUS err = !userOk(stUser1) ? stUser1 : (!userOk(stUser2) ? stUser2 : (!sysOk(stSys1) ? stSys1 : stSys2));
+    return HRESULT_FROM_WIN32(err);
 }
 
 // Returns 1 for Windows 11 Media Foundation, 2 for Windows 10 DirectShow
@@ -1517,16 +1539,18 @@ extern "C" HRESULT __stdcall BridgerVCamStart() {
     }
 
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    // Do NOT call DllRegisterServer() unconditionally here — non-elevated sessions must NOT
-    // pollute HKCU with keys that shadow HKLM! Only register if HKLM CLSID is absent.
-    HKEY checkKey = nullptr;
-    const wchar_t* checkPath = IsWin11MfVirtualCamAvailable()
-        ? L"SOFTWARE\\Classes\\CLSID\\{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D55}\\InprocServer32"
-        : L"SOFTWARE\\Classes\\CLSID\\{B8F5D4E2-31A9-4C77-9D2B-4F8E6A1C0D56}\\InprocServer32";
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, checkPath, 0, KEY_READ, &checkKey) == ERROR_SUCCESS) {
-        RegCloseKey(checkKey);
-    } else {
-        DllRegisterServer();
+    // Verify HKLM CLSID exists AND points to this exact DLL path (handles updates/moved installs).
+    // Never write HKCU on non-elevated runs; propagate E_ACCESSDENIED so Desktop triggers UAC regsvr32.
+    wchar_t curDllPath[MAX_PATH] = {};
+    const wchar_t* activeClsid = IsWin11MfVirtualCamAvailable() ? kClsidStr : kDShowClsidStr;
+    bool regValid = GetModuleFileNameW(g_module, curDllPath, MAX_PATH) != 0
+        && VerifyHklmInprocMatches(activeClsid, curDllPath);
+    if (!regValid) {
+        HRESULT hrReg = DllRegisterServer();
+        if (FAILED(hrReg)) {
+            ReleaseSRWLockExclusive(&g_vcamLock);
+            return hrReg;
+        }
     }
 
     PFN_MFCreateVirtualCamera fnCreate = ResolveMFCreateVirtualCamera();

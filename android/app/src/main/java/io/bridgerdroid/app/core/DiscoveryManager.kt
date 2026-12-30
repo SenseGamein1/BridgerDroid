@@ -89,30 +89,50 @@ class DiscoveryManager(
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo?) {
                 if (serviceInfo == null) return
-                mgr.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(info: NsdServiceInfo?, errorCode: Int) {}
-                    override fun onServiceResolved(resolved: NsdServiceInfo?) {
-                        if (resolved == null) return
-                        val hostAddr = resolved.host?.hostAddress ?: return
-                        val attrs = resolved.attributes
-                        val devId = attrs["id"]?.decodeToString().orEmpty()
-                        if (devId.isBlank() || devId == ownDeviceId) return
-                        val name = attrs["name"]?.decodeToString() ?: resolved.serviceName
-                        val plat = attrs["platform"]?.decodeToString() ?: "windows"
-                        val fp = attrs["fp"]?.decodeToString().orEmpty()
-                        upsert(
-                            DiscoveredHost(
-                                deviceId = devId,
-                                deviceName = name,
-                                platform = plat,
-                                ip = hostAddr,
-                                port = resolved.port,
-                                spkiSha256 = fp,
-                                lastSeenMs = System.currentTimeMillis()
-                            )
+                fun handleResolved(resolved: NsdServiceInfo, hostAddr: String?) {
+                    val ip = hostAddr ?: return
+                    val attrs = resolved.attributes
+                    val devId = attrs["id"]?.decodeToString().orEmpty()
+                    if (devId.isBlank() || devId == ownDeviceId) return
+                    val name = attrs["name"]?.decodeToString() ?: resolved.serviceName
+                    val plat = attrs["platform"]?.decodeToString() ?: "windows"
+                    val fp = attrs["fp"]?.decodeToString().orEmpty()
+                    upsert(
+                        DiscoveredHost(
+                            deviceId = devId,
+                            deviceName = name,
+                            platform = plat,
+                            ip = ip,
+                            port = resolved.port,
+                            spkiSha256 = fp,
+                            lastSeenMs = System.currentTimeMillis()
                         )
+                    )
+                }
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val cb = object : NsdManager.ServiceInfoCallback {
+                        override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {}
+                        override fun onServiceUpdated(resolved: NsdServiceInfo) {
+                            val ip = resolved.hostAddresses.firstOrNull { it is java.net.Inet4Address }?.hostAddress
+                                ?: resolved.hostAddresses.firstOrNull()?.hostAddress
+                            handleResolved(resolved, ip)
+                            runCatching { mgr.unregisterServiceInfoCallback(this) }
+                        }
+                        override fun onServiceLost() {}
+                        override fun onServiceInfoCallbackUnregistered() {}
                     }
-                })
+                    runCatching { mgr.registerServiceInfoCallback(serviceInfo, java.util.concurrent.Executors.newSingleThreadExecutor(), cb) }
+                } else {
+                    @Suppress("DEPRECATION")
+                    mgr.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(info: NsdServiceInfo?, errorCode: Int) {}
+                        override fun onServiceResolved(resolved: NsdServiceInfo?) {
+                            if (resolved == null) return
+                            @Suppress("DEPRECATION")
+                            handleResolved(resolved, resolved.host?.hostAddress)
+                        }
+                    })
+                }
             }
         }
         discoveryListener = listener

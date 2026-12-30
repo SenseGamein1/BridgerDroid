@@ -66,6 +66,7 @@ struct GalleryInner {
     staged_files: HashMap<String, String>, // media_id -> local full-res path
     pending_drag_media_ids: HashMap<String, String>, // transfer_id -> media_id
     in_flight_fetches: HashMap<String, std::time::Instant>, // media_id -> fetch requested at
+    in_flight_thumbs: HashMap<String, std::time::Instant>, // media_id -> auto-thumb requested at
     last_action_msg: Option<String>,
 }
 
@@ -99,6 +100,7 @@ impl GalleryModule {
                 staged_files: HashMap::new(),
                 pending_drag_media_ids: HashMap::new(),
                 in_flight_fetches: HashMap::new(),
+                in_flight_thumbs: HashMap::new(),
                 last_action_msg: None,
             })),
         })
@@ -364,18 +366,32 @@ impl GalleryModule {
                 }
             })
             .collect();
-        let missing_thumbs: Vec<String> = items
-            .iter()
-            .filter(|it| it.thumb_data_url.is_none())
-            .take(8)
-            .map(|it| it.media_id.clone())
-            .collect();
+        let now = std::time::Instant::now();
+        g.in_flight_thumbs
+            .retain(|_, ts| now.duration_since(*ts) < std::time::Duration::from_secs(90));
+        let mut missing_thumbs: Vec<String> = Vec::new();
+        for it in &items {
+            if it.thumb_data_url.is_none() && !g.in_flight_thumbs.contains_key(&it.media_id) {
+                g.in_flight_thumbs.insert(it.media_id.clone(), now);
+                missing_thumbs.push(it.media_id.clone());
+                if missing_thumbs.len() >= 8 {
+                    break;
+                }
+            }
+        }
         g.items = items;
         self.diag
             .info("Gallery", format!("Loaded {} gallery item(s) ({} total)", g.items.len(), g.total_count));
         drop(g);
         if !missing_thumbs.is_empty() {
-            let _ = self.request_thumbs(missing_thumbs, 256);
+            if let Err(err) = self.request_thumbs(missing_thumbs.clone(), 256) {
+                let mut g = self.inner.lock().expect("gallery lock");
+                for id in &missing_thumbs {
+                    g.in_flight_thumbs.remove(id);
+                }
+                self.diag
+                    .warn("Gallery", format!("Auto-thumbnail request failed: {err}"));
+            }
         }
     }
 
@@ -392,6 +408,7 @@ impl GalleryModule {
             base64::engine::general_purpose::STANDARD.encode(&res.webp_bytes)
         );
         let mut g = self.inner.lock().expect("gallery lock");
+        g.in_flight_thumbs.remove(&res.media_id);
         g.thumbs_b64.insert(res.media_id.clone(), data_url.clone());
         g.lru_order.retain(|x| x != &res.media_id);
         g.lru_order.push_front(res.media_id.clone());

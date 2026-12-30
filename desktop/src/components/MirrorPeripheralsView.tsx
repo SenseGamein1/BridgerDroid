@@ -59,9 +59,11 @@ function H264OrJpegCanvas({
   phoneSize?: [number, number];
   onInputError?: (msg: string) => void;
 }) {
+  const frameBoxRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
+  const pointerDownRef = useRef<{ x: number; y: number; t: number; pointerId: number } | null>(null);
+  const lastWheelRef = useRef<number>(0);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const lastSeqRef = useRef<number>(0);
   const lastDimsRef = useRef<string>("");
@@ -261,13 +263,27 @@ function H264OrJpegCanvas({
     }
   }, [frame, mirrorX]);
 
+  const getActivePhoneDims = (): [number, number] => {
+    const el = jpegSrc !== null ? imgRef.current : canvasRef.current;
+    const natW = el instanceof HTMLCanvasElement ? el.width : el?.naturalWidth ?? 0;
+    const natH = el instanceof HTMLCanvasElement ? el.height : el?.naturalHeight ?? 0;
+    const [pw, ph] = phoneSize;
+    if (natW > 0 && natH > 0) {
+      const frameLandscape = natW > natH;
+      const phoneLandscape = pw > ph;
+      if (frameLandscape !== phoneLandscape) return [ph, pw];
+    }
+    return [pw, ph];
+  };
+
   const mapCoords = (clientX: number, clientY: number): [number, number] | null => {
     const el = jpegSrc !== null ? imgRef.current : canvasRef.current;
     if (!el) return null;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
-    const natW = el instanceof HTMLCanvasElement ? el.width || phoneSize[0] : el.naturalWidth || phoneSize[0];
-    const natH = el instanceof HTMLCanvasElement ? el.height || phoneSize[1] : el.naturalHeight || phoneSize[1];
+    const [activeW, activeH] = getActivePhoneDims();
+    const natW = el instanceof HTMLCanvasElement ? el.width || activeW : el.naturalWidth || activeW;
+    const natH = el instanceof HTMLCanvasElement ? el.height || activeH : el.naturalHeight || activeH;
     const scale = Math.min(rect.width / natW, rect.height / natH);
     const drawnW = natW * scale;
     const drawnH = natH * scale;
@@ -276,7 +292,7 @@ function H264OrJpegCanvas({
     const relX = (clientX - rect.left - offX) / drawnW;
     const relY = (clientY - rect.top - offY) / drawnH;
     if (relX < 0 || relX > 1 || relY < 0 || relY > 1) return null;
-    return [Math.round(relX * phoneSize[0]), Math.round(relY * phoneSize[1])];
+    return [Math.round(relX * activeW), Math.round(relY * activeH)];
   };
 
   const dispatchInput = (payload: Record<string, unknown>) => {
@@ -285,42 +301,101 @@ function H264OrJpegCanvas({
     });
   };
 
+  useEffect(() => {
+    const el = frameBoxRef.current;
+    if (!interactive || !el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const now = Date.now();
+      if (now - lastWheelRef.current < 220) return;
+      lastWheelRef.current = now;
+      const [activeW, activeH] = getActivePhoneDims();
+      if (e.ctrlKey) {
+        const pt = mapCoords(e.clientX, e.clientY) ?? [Math.round(activeW / 2), Math.round(activeH / 2)];
+        dispatchInput({ kind: "pinch", x: pt[0], y: pt[1], keycode: e.deltaY < 0 ? 1 : 0 });
+        return;
+      }
+      const midX = Math.round(activeW / 2);
+      const yStart = Math.round(activeH * (e.deltaY > 0 ? 0.7 : 0.3));
+      const yEnd = Math.round(activeH * (e.deltaY > 0 ? 0.3 : 0.7));
+      dispatchInput({ kind: "swipe", x: midX, y: yStart, x2: midX, y2: yEnd });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [interactive, phoneSize, jpegSrc]);
+
   const handlePointerDown = (e: React.PointerEvent) => {
-    if (!interactive || e.button !== 0) return;
+    if (!interactive) return;
+    if (e.button === 1) {
+      e.preventDefault();
+      dispatchInput({ kind: "keyevent", keycode: 3 });
+      return;
+    }
+    if (e.button === 2) {
+      e.preventDefault();
+      dispatchInput({ kind: "keyevent", keycode: 4 });
+      return;
+    }
+    if (e.button !== 0) return;
     const pt = mapCoords(e.clientX, e.clientY);
-    if (pt) pointerDownRef.current = { x: pt[0], y: pt[1] };
+    if (pt) {
+      pointerDownRef.current = { x: pt[0], y: pt[1], t: Date.now(), pointerId: e.pointerId };
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
     if (!interactive || !pointerDownRef.current) return;
     const start = pointerDownRef.current;
     pointerDownRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(start.pointerId)) {
+        e.currentTarget.releasePointerCapture(start.pointerId);
+      }
+    } catch {
+      // ignore
+    }
     const end = mapCoords(e.clientX, e.clientY);
     if (!end) return;
     const dist = Math.hypot(end[0] - start.x, end[1] - start.y);
     if (dist < 28) {
-      dispatchInput({ kind: "tap", x: start.x, y: start.y });
+      const heldMs = Date.now() - start.t;
+      dispatchInput({ kind: heldMs >= 450 ? "long_press" : "tap", x: start.x, y: start.y });
     } else {
       dispatchInput({ kind: "swipe", x: start.x, y: start.y, x2: end[0], y2: end[1] });
     }
   };
 
-  const handleWheel = (e: React.WheelEvent) => {
-    if (!interactive) return;
-    const midX = Math.round(phoneSize[0] / 2);
-    const yStart = Math.round(phoneSize[1] * (e.deltaY > 0 ? 0.7 : 0.3));
-    const yEnd = Math.round(phoneSize[1] * (e.deltaY > 0 ? 0.3 : 0.7));
-    dispatchInput({ kind: "swipe", x: midX, y: yStart, x2: midX, y2: yEnd });
+  const clearPointerState = () => {
+    pointerDownRef.current = null;
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (!interactive) return;
+    if (e.key === " " || e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+    }
     if (e.key === "Enter") {
+      e.preventDefault();
       dispatchInput({ kind: "keyevent", keycode: 66 });
     } else if (e.key === "Backspace") {
+      e.preventDefault();
       dispatchInput({ kind: "keyevent", keycode: 67 });
     } else if (e.key === "Escape") {
+      e.preventDefault();
       dispatchInput({ kind: "keyevent", keycode: 4 });
+    } else if (e.key === "ArrowUp") {
+      dispatchInput({ kind: "keyevent", keycode: 19 });
+    } else if (e.key === "ArrowDown") {
+      dispatchInput({ kind: "keyevent", keycode: 20 });
+    } else if (e.key === "ArrowLeft") {
+      dispatchInput({ kind: "keyevent", keycode: 21 });
+    } else if (e.key === "ArrowRight") {
+      dispatchInput({ kind: "keyevent", keycode: 22 });
     } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       dispatchInput({ kind: "text", text: e.key });
     }
@@ -337,14 +412,16 @@ function H264OrJpegCanvas({
 
   return (
     <div
+      ref={frameBoxRef}
       className="m3-stream-frame"
       tabIndex={interactive ? 0 : undefined}
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
-      onWheel={handleWheel}
+      onPointerCancel={clearPointerState}
+      onContextMenu={interactive ? (e) => e.preventDefault() : undefined}
       onKeyDown={handleKeyDown}
-      style={interactive ? { cursor: "pointer", outline: "none" } : undefined}
-      title={interactive ? "Click to tap · Drag to swipe · Scroll · Type keys" : undefined}
+      style={interactive ? { cursor: "pointer" } : undefined}
+      title={interactive ? "Click tap · Hold long-press · Right-click Back · Middle-click Home · Scroll / Ctrl+Scroll pinch · Focus to type" : undefined}
     >
       {jpegSrc ? (
         <img
@@ -498,7 +575,24 @@ export function MirrorPeripheralsView({
     return () => window.clearTimeout(timer);
   }, [snap?.webcam_active, camLens, camRes, camFps, camTorch, camMirror, camZoom, camFilter]);
 
+  const mirrorErrTimerRef = useRef<number | null>(null);
+  const showMirrorErr = (msg: string) => {
+    setMirrorInputErr(msg);
+    if (mirrorErrTimerRef.current !== null) window.clearTimeout(mirrorErrTimerRef.current);
+    mirrorErrTimerRef.current = window.setTimeout(() => {
+      setMirrorInputErr(null);
+      mirrorErrTimerRef.current = null;
+    }, 5500);
+  };
+
   useEffect(() => {
+    if (snap?.mirroring_active) {
+      invoke<[number, number] | null>("get_phone_screen_size")
+        .then((sz) => {
+          if (sz && sz[0] > 100 && sz[1] > 100) setPhoneSize(sz);
+        })
+        .catch(() => {});
+    }
     if (subTab === "mirror" && snap?.mirroring_active) {
       invoke("request_mirror_idr").catch(() => {});
     }
@@ -513,11 +607,7 @@ export function MirrorPeripheralsView({
 
   const sendMirrorInput = (payload: Record<string, unknown>) => {
     setMirrorInputErr(null);
-    invoke("multi_control_adb_input", payload).catch((e) => {
-      const msg = String(e);
-      setMirrorInputErr(msg);
-      window.setTimeout(() => setMirrorInputErr((cur) => (cur === msg ? null : cur)), 5500);
-    });
+    invoke("multi_control_adb_input", payload).catch((e) => showMirrorErr(String(e)));
   };
 
   const camDims = camRes === "480" ? [640, 480] : camRes === "1080" ? [1920, 1080] : [1280, 720];
@@ -612,19 +702,16 @@ export function MirrorPeripheralsView({
               emptyLabel="Tap Start Mirroring, then accept Android's capture prompt on your phone."
               interactive={Boolean(snap?.mirroring_active)}
               phoneSize={phoneSize}
-              onInputError={(msg) => {
-                setMirrorInputErr(msg);
-                window.setTimeout(() => setMirrorInputErr((cur) => (cur === msg ? null : cur)), 5500);
-              }}
+              onInputError={showMirrorErr}
             />
 
             {snap?.mirroring_active && (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 <div className="m3-chips" style={{ flexWrap: "wrap", alignItems: "center" }}>
-                  <button className="m3-btn tonal" title="Back" onClick={() => sendMirrorInput({ kind: "keyevent", keycode: 4 })}>
+                  <button className="m3-btn tonal" title="Back (or right-click preview)" onClick={() => sendMirrorInput({ kind: "keyevent", keycode: 4 })}>
                     <ArrowLeft size={13} /> Back
                   </button>
-                  <button className="m3-btn tonal" title="Home" onClick={() => sendMirrorInput({ kind: "keyevent", keycode: 3 })}>
+                  <button className="m3-btn tonal" title="Home (or middle-click preview)" onClick={() => sendMirrorInput({ kind: "keyevent", keycode: 3 })}>
                     <Circle size={11} /> Home
                   </button>
                   <button className="m3-btn tonal" title="Recents" onClick={() => sendMirrorInput({ kind: "keyevent", keycode: 187 })}>
@@ -637,11 +724,11 @@ export function MirrorPeripheralsView({
                   >
                     <Keyboard size={13} /> Type
                   </button>
-                  <button className="m3-btn tonal" title="Wake / Power" onClick={() => sendMirrorInput({ kind: "keyevent", keycode: 26 })}>
-                    <Power size={13} /> Power
+                  <button className="m3-btn tonal" title="Lock / Wake (Wake requires ADB; wireless locks screen)" onClick={() => sendMirrorInput({ kind: "keyevent", keycode: 26 })}>
+                    <Power size={13} /> Lock / Power
                   </button>
                   <span className="m3-muted" style={{ fontSize: 11.5 }}>
-                    Click to tap · drag to swipe · scroll · focus preview to type
+                    Click tap · Hold long-press · Right-click Back · Ctrl+Scroll pinch · Focus to type
                   </span>
                 </div>
 

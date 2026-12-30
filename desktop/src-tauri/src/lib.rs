@@ -1241,7 +1241,7 @@ fn set_sharedrop_require_approval(state: State<'_, AppState>, required: bool) {
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-fn multi_control_adb_input(
+async fn multi_control_adb_input(
     state: State<'_, AppState>,
     kind: String,
     x: Option<i32>,
@@ -1251,44 +1251,75 @@ fn multi_control_adb_input(
     text: Option<String>,
     keycode: Option<u32>,
 ) -> Result<(), String> {
+    let normalized_kind = match kind.as_str() {
+        "tap" | "long_press" | "swipe" | "pinch" | "key" | "keyevent" | "text" => kind,
+        other => return Err(format!("Unsupported remote input kind: {other}")),
+    };
     let xi = x.unwrap_or(0);
     let yi = y.unwrap_or(0);
     let x2i = x2.unwrap_or(0);
     let y2i = y2.unwrap_or(0);
     let txt = text.unwrap_or_default();
     let kc = keycode.unwrap_or(0);
+    let adb = Arc::clone(&state.adb);
+    let session = Arc::clone(&state.session);
+    let clipboard = Arc::clone(&state.clipboard);
 
-    match state.adb.inject_input(None, &kind, xi, yi, x2i, y2i, &txt, kc) {
-        Ok(()) => Ok(()),
-        Err(adb_err) => {
-            // Wireless LAN fallback: route tap/swipe/global keys over the encrypted TLS session
-            // to Android's opt-in Full-edition AccessibilityService when ADB isn't attached.
-            if !state.session.snapshot().connected {
-                return Err(format!("Phone not connected (ADB: {adb_err})"));
+    tokio::task::spawn_blocking(move || {
+        // Non-ASCII text via ADB: push to phone clipboard then inject KEYCODE_PASTE (279)
+        if normalized_kind == "text"
+            && !txt.is_empty()
+            && !txt.is_ascii()
+            && session.snapshot().connected
+        {
+            let _ = clipboard.push_text_to_phone(txt.clone(), false);
+            if adb.inject_input(None, "keyevent", 0, 0, 0, 0, "", 279).is_ok() {
+                return Ok(());
             }
-            if kind == "text" {
-                // Fallback to clipboard copy hints isn't ideal for live keystrokes; surface clear ADB hint.
-                return Err("Typing text requires USB or Wireless ADB debugging. Tap, swipe, and Back/Home/Recents work wirelessly with Accessibility.".to_string());
-            }
-            let payload = serde_json::json!({
-                "kind": kind,
-                "x": xi,
-                "y": yi,
-                "x2": x2i,
-                "y2": y2i,
-                "text": txt,
-                "keycode": kc,
-            })
-            .to_string();
-            state.session.send_payload_blocking(
-                crate::proto::v1::envelope::Payload::LinkNotice(crate::proto::v1::LinkNotice {
-                    kind: "remote_input".to_string(),
-                    title: String::new(),
-                    body: payload,
-                }),
-            ).map_err(|e| format!("ADB unavailable ({adb_err}); wireless send failed: {e}"))
         }
-    }
+
+        // Pinch gestures require Android Accessibility multi-stroke dispatch; route over session first
+        let try_adb = normalized_kind != "pinch";
+        let adb_res = if try_adb {
+            adb.inject_input(None, &normalized_kind, xi, yi, x2i, y2i, &txt, kc)
+        } else {
+            Err("Pinch uses Accessibility multi-touch".to_string())
+        };
+
+        match adb_res {
+            Ok(()) => Ok(()),
+            Err(adb_err) => {
+                if !session.snapshot().connected {
+                    return Err(format!("Phone not connected (ADB: {adb_err})"));
+                }
+                if normalized_kind == "text" {
+                    return Err("Typing text requires USB or Wireless ADB debugging. Tap, long-press, swipe, pinch, and Back/Home/Recents work wirelessly with Accessibility.".to_string());
+                }
+                let wire_kind = if normalized_kind == "key" { "keyevent" } else { normalized_kind.as_str() };
+                let payload = serde_json::json!({
+                    "kind": wire_kind,
+                    "x": xi,
+                    "y": yi,
+                    "x2": x2i,
+                    "y2": y2i,
+                    "text": txt,
+                    "keycode": kc,
+                })
+                .to_string();
+                session
+                    .send_payload_blocking(crate::proto::v1::envelope::Payload::LinkNotice(
+                        crate::proto::v1::LinkNotice {
+                            kind: "remote_input".to_string(),
+                            title: String::new(),
+                            body: payload,
+                        },
+                    ))
+                    .map_err(|e| format!("ADB unavailable ({adb_err}); wireless send failed: {e}"))
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("Remote input task failed: {e}"))?
 }
 
 #[tauri::command]

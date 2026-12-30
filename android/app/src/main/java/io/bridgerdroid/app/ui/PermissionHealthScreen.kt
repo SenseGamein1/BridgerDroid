@@ -993,36 +993,42 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
-                            "system" to "Auto",
-                            "light" to "Light",
-                            "dark" to "Dark",
-                            "amoled" to "AMOLED"
-                        ).forEach { (key, label) ->
-                            val selected = themeState.themeMode == key
-                            androidx.compose.material3.FilterChip(
-                                selected = selected,
+                    val modes = listOf(
+                        "system" to "Auto",
+                        "light" to "Light",
+                        "dark" to "Dark",
+                        "amoled" to "AMOLED"
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        modes.forEachIndexed { idx, (key, label) ->
+                            SegmentedButton(
+                                selected = themeState.themeMode == key,
                                 onClick = { ThemePrefs.setThemeMode(context, key) },
-                                label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.weight(1f)
+                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                                icon = {},
+                                label = { Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) }
                             )
                         }
                     }
                     Text("Accent Color", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val dynamicSwatch = MaterialTheme.colorScheme.primary
+                    val sysDark = androidx.compose.foundation.isSystemInDarkTheme()
+                    val dynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    val dynamicSwatch = if (dynamicSupported) {
+                        val dark = themeState.themeMode == "dark" || themeState.themeMode == "amoled" || (themeState.themeMode == "system" && sysDark)
+                        if (dark) androidx.compose.material3.dynamicDarkColorScheme(context).primary
+                        else androidx.compose.material3.dynamicLightColorScheme(context).primary
+                    } else {
+                        androidx.compose.ui.graphics.Color(0xFF4F5DE8)
+                    }
                     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val accents = listOf(
-                            Triple("dynamic", "Wallpaper", dynamicSwatch),
-                            Triple("indigo", "Indigo", androidx.compose.ui.graphics.Color(0xFF4F5DE8)),
-                            Triple("emerald", "Emerald", androidx.compose.ui.graphics.Color(0xFF059669)),
-                            Triple("rose", "Rose", androidx.compose.ui.graphics.Color(0xFFE11D48)),
-                            Triple("amber", "Amber", androidx.compose.ui.graphics.Color(0xFFD97706)),
-                            Triple("ocean", "Ocean", androidx.compose.ui.graphics.Color(0xFF0284C7))
-                        )
+                        val accents = buildList {
+                            if (dynamicSupported) add(Triple("dynamic", "Wallpaper", dynamicSwatch))
+                            add(Triple("indigo", "Indigo", androidx.compose.ui.graphics.Color(0xFF4F5DE8)))
+                            add(Triple("emerald", "Emerald", androidx.compose.ui.graphics.Color(0xFF059669)))
+                            add(Triple("rose", "Rose", androidx.compose.ui.graphics.Color(0xFFE11D48)))
+                            add(Triple("amber", "Amber", androidx.compose.ui.graphics.Color(0xFFD97706)))
+                            add(Triple("ocean", "Ocean", androidx.compose.ui.graphics.Color(0xFF0284C7)))
+                        }
                         items(accents.size) { idx ->
                             val (presetKey, label, swatch) = accents[idx]
                             val selected = themeState.accentPreset == presetKey

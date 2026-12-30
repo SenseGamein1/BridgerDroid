@@ -158,13 +158,18 @@ class MainActivity : ComponentActivity() {
                 "dark", "amoled" -> true
                 else -> systemDark
             }
-            androidx.compose.runtime.SideEffect {
-                val style = if (isDark) {
+            androidx.compose.runtime.LaunchedEffect(isDark) {
+                val statusStyle = if (isDark) {
                     SystemBarStyle.dark(AndroidColor.TRANSPARENT)
                 } else {
-                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.argb(0x66, 0x1B, 0x1B, 0x1B))
                 }
-                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                val navStyle = if (isDark) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.argb(0x80, 0x1B, 0x1B, 0x1B))
+                }
+                enableEdgeToEdge(statusBarStyle = statusStyle, navigationBarStyle = navStyle)
             }
             BridgerDroidTheme(
                 themeMode = themeSettings.themeMode,

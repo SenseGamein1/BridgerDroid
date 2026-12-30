@@ -67,6 +67,7 @@ class CommsModule(
     private var prevStreamType: Int = AudioManager.STREAM_ALARM
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var lastDisconnectedAtMs: Long = 0L
+    @Volatile private var lastRemoteInputWarnMs: Long = 0L
 
     private val _pcMedia = MutableStateFlow(PcMediaInfo())
     val pcMedia: StateFlow<PcMediaInfo> = _pcMedia.asStateFlow()
@@ -118,7 +119,11 @@ class CommsModule(
                             val keycode = obj.optInt("keycode", 0)
                             val ok = EditionCapabilities.injectRemoteInput(kind, x, y, x2, y2, text, keycode)
                             if (!ok) {
-                                DiagnosticsLog.warn("Mirror", "Wireless input '$kind' ignored (enable Accessibility service in Full edition or connect USB ADB)")
+                                val now = System.currentTimeMillis()
+                                if (now - lastRemoteInputWarnMs >= 10_000L) {
+                                    lastRemoteInputWarnMs = now
+                                    DiagnosticsLog.warn("Mirror", "Wireless input '$kind' ignored (enable Accessibility service in Full edition or connect USB ADB)")
+                                }
                             }
                         }.onFailure { err ->
                             DiagnosticsLog.warn("Mirror", "Invalid remote_input payload: ${err.message}")

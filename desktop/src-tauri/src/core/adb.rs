@@ -135,14 +135,28 @@ impl AdbManager {
         };
         let shell_line = match kind {
             "tap" => format!("input tap {x} {y}\n"),
+            "long_press" => format!("input swipe {x} {y} {x} {y} 520\n"),
             "swipe" => format!("input swipe {x} {y} {x2} {y2} 140\n"),
             "key" | "keyevent" => format!("input keyevent {keycode}\n"),
             "text" => {
-                let escaped: String = text
-                    .chars()
-                    .filter(|c| !matches!(c, '\'' | '"' | ';' | '&' | '|' | '`' | '$' | '\n' | '\r'))
-                    .collect::<String>()
-                    .replace(' ', "%s");
+                if text.is_empty() {
+                    return Ok(());
+                }
+                // ADB `input text` only handles printable ASCII reliably; escape shell metacharacters.
+                let mut escaped = String::with_capacity(text.len() * 2);
+                for c in text.chars() {
+                    if c == ' ' {
+                        escaped.push_str("%s");
+                    } else if c.is_ascii_graphic() {
+                        if matches!(c, '\\' | '\'' | '"' | ';' | '&' | '|' | '`' | '$' | '(' | ')' | '<' | '>' | '*' | '?' | '[' | ']' | '{' | '}' | '#' | '~' | '!') {
+                            escaped.push('\\');
+                        }
+                        escaped.push(c);
+                    }
+                }
+                if escaped.is_empty() {
+                    return Err("Non-ASCII text requires clipboard paste on phone".to_string());
+                }
                 format!("input text {escaped}\n")
             }
             _ => return Err(format!("Unsupported Multi Control action: {kind}")),

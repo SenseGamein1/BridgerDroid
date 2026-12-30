@@ -152,7 +152,12 @@ private fun presetLightColors(preset: String): ColorScheme {
         secondary = pri,
         background = Color(0xFFF4F6FB),
         surface = Color(0xFFFFFFFF),
-        surfaceVariant = Color(0xFFEBEEF7)
+        surfaceVariant = Color(0xFFEBEEF7),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF8FAFE),
+        surfaceContainer = Color(0xFFF1F4FA),
+        surfaceContainerHigh = Color(0xFFE9EEF7),
+        surfaceContainerHighest = Color(0xFFE1E7F3)
     )
 }
 
@@ -196,6 +201,7 @@ fun BridgerDroidTheme(
                 base.copy(
                     background = Color(0xFF000000),
                     surface = Color(0xFF000000),
+                    surfaceVariant = Color(0xFF141418),
                     surfaceContainerLowest = Color(0xFF000000),
                     surfaceContainerLow = Color(0xFF0B0B0F),
                     surfaceContainer = Color(0xFF121218),

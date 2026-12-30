@@ -165,10 +165,19 @@ class MirrorModule(
             }
         }
 
-        val enc = runCatching {
-            MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-                configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        fun createConfiguredEncoder(fmt: MediaFormat): MediaCodec {
+            val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            return try {
+                c.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                c
+            } catch (t: Throwable) {
+                runCatching { c.release() }
+                throw t
             }
+        }
+
+        val enc = runCatching {
+            createConfiguredEncoder(format)
         }.recoverCatching {
             // Fallback to VBR if hardware encoder rejects CBR or Baseline+LowLatency combination
             val vbrFmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {
@@ -179,9 +188,7 @@ class MirrorModule(
                 setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
                 setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
             }
-            MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-                configure(vbrFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            }
+            createConfiguredEncoder(vbrFmt)
         }.recoverCatching {
             val safeFmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -189,9 +196,7 @@ class MirrorModule(
                 setInteger(MediaFormat.KEY_FRAME_RATE, p.maxFps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             }
-            MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-                configure(safeFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            }
+            createConfiguredEncoder(safeFmt)
         }.getOrElse { err ->
             _lastError.value = "H.264 encoder failed: ${err.message}"
             DiagnosticsLog.warn("Mirror", _lastError.value ?: "")
