@@ -1,0 +1,7 @@
+BridgerDroid v3.8.0:
+- Added in-app direct APK downloader with SHA-256 verification and native installer launch (auto-selects Standard vs Full edition).
+- Fixed Virtual Camera 1080p cap on Android so 1080p streams cleanly instead of locking to 720p.
+- Fixed H.264 mirroring decode errors ("Unknown or ambiguous codec name") via strict SPS validation and WebCodecs capability probing.
+- Fixed Camera PiP and Tray Flyout IPC permissions on Windows 11.
+- Added global drag-and-drop file sending and queue mode across Desktop.
+- Upgraded Desktop Home to a customizable, reorderable dashboard with Quick File Drop Zone and PC Quick Actions.

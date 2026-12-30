@@ -1278,9 +1278,9 @@ async function loadDash(){
     w.appendChild(inp);
     return {w, inp};
   };
-  const cdFld = mkNum('Chat cooldown (min, 0 = instant)', s.chat_cooldown_min ?? 10, 0, 120);
-  const qsFld = mkNum('Quiet start IST (0-23, equal = off)', s.quiet_start_ist ?? 23, 0, 23);
-  const qeFld = mkNum('Quiet end IST (0-23, equal = off)', s.quiet_end_ist ?? 8, 0, 23);
+  const cdFld = mkNum('Chat cooldown (min, 0 = instant)', s.chat_cooldown_min ?? 0, 0, 120);
+  const qsFld = mkNum('Quiet start IST (0-23, equal = off)', s.quiet_start_ist ?? 0, 0, 23);
+  const qeFld = mkNum('Quiet end IST (0-23, equal = off)', s.quiet_end_ist ?? 0, 0, 23);
   qBox.appendChild(cdFld.w); qBox.appendChild(qsFld.w); qBox.appendChild(qeFld.w);
   ac.appendChild(qBox);
   const saveRow = el('div','chips'); saveRow.style.marginTop='10px';

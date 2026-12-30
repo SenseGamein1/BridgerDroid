@@ -105,7 +105,7 @@ async function persistReleaseCache(
 async function getLatestReleaseCached(env: Env, ctx: ExecutionContext): Promise<CachedRelease> {
   const repo = env.GITHUB_REPO || "SenseGamein1/BridgerDroid";
   const fallback: CachedRelease = {
-    ...buildReleaseFromTag(repo, "v3.7.0"),
+    ...buildReleaseFromTag(repo, "v3.8.0"),
     degraded: true,
   };
   // Bump cache key to latest-v2 so any stale v3.5.1 response is evicted immediately

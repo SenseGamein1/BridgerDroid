@@ -114,6 +114,7 @@ export interface AppSettings {
   sharedrop_require_approval: boolean;
   clipboard_max_image_mb: number;
   home_cards: Record<string, boolean>;
+  home_card_order?: string[];
   device_friendly_names: Record<string, string>;
   modules: Record<string, boolean>;
 }

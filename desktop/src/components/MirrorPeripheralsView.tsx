@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { M3Segmented } from "./BridgerPrimitives";
 import { M3Select, M3ToggleChip } from "./M3Controls";
+import { extractValidAvcCodec, pickSupportedAvcConfig } from "../utils/h264";
 import type { PcScreenStatus, PeripheralsSnapshotDto, StreamFrameDto } from "../types";
 
 type NotifyFn = (kind: "info" | "warn" | "err", text: string) => void;
@@ -36,21 +37,7 @@ function isJpeg(bytes: Uint8Array): boolean {
 }
 
 function codecFromSps(bytes: Uint8Array): string | null {
-  for (let i = 0; i + 7 < bytes.length; i++) {
-    const startLen =
-      bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1
-        ? 3
-        : bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 0 && bytes[i + 3] === 1
-        ? 4
-        : 0;
-    if (startLen > 0 && (bytes[i + startLen] & 0x1f) === 7) {
-      const p = bytes[i + startLen + 1].toString(16).padStart(2, "0");
-      const c = bytes[i + startLen + 2].toString(16).padStart(2, "0");
-      const l = bytes[i + startLen + 3].toString(16).padStart(2, "0");
-      return `avc1.${p}${c}${l}`.toUpperCase();
-    }
-  }
-  return null;
+  return extractValidAvcCodec(bytes);
 }
 
 function H264OrJpegCanvas({
@@ -67,7 +54,10 @@ function H264OrJpegCanvas({
   const lastSeqRef = useRef<number>(0);
   const lastDimsRef = useRef<string>("");
   const configRef = useRef<Uint8Array | null>(null);
-  const codecRef = useRef<string>("avc1.42E01F");
+  const codecRef = useRef<string>("avc1.42e01f");
+  const swFallbackRef = useRef<boolean>(false);
+  const probingRef = useRef<boolean>(false);
+  const pendingKeyRef = useRef<{ bytes: Uint8Array; ptsUs: number } | null>(null);
   const waitingKeyRef = useRef<boolean>(true);
   const [jpegSrc, setJpegSrc] = useState<string | null>(null);
   const [stats, setStats] = useState<string>("");
@@ -130,13 +120,15 @@ function H264OrJpegCanvas({
     }
 
     setJpegSrc(null);
-    const detected = codecFromSps(bytes);
-    if (detected && detected !== codecRef.current) {
-      codecRef.current = detected;
-      if (decoderRef.current) {
-        try { decoderRef.current.close(); } catch { /* ignore */ }
-        decoderRef.current = null;
-        waitingKeyRef.current = true;
+    if (frame.is_config || frame.is_keyframe) {
+      const detected = codecFromSps(bytes);
+      if (detected && detected !== codecRef.current) {
+        codecRef.current = detected;
+        if (decoderRef.current) {
+          try { decoderRef.current.close(); } catch { /* ignore */ }
+          decoderRef.current = null;
+          waitingKeyRef.current = true;
+        }
       }
     }
     if (frame.is_config) {
@@ -149,46 +141,87 @@ function H264OrJpegCanvas({
     }
 
     if (!decoderRef.current || decoderRef.current.state === "closed") {
-      try {
-        const dec = new VideoDecoder({
-          output: (vf) => {
-            const canvas = canvasRef.current;
-            if (canvas) {
-              if (canvas.width !== vf.displayWidth) canvas.width = vf.displayWidth;
-              if (canvas.height !== vf.displayHeight) canvas.height = vf.displayHeight;
-              const ctx = canvas.getContext("2d");
-              if (ctx) {
-                ctx.save();
-                if (mirrorX) {
-                  ctx.translate(canvas.width, 0);
-                  ctx.scale(-1, 1);
-                }
-                ctx.drawImage(vf, 0, 0);
-                ctx.restore();
-              }
-            }
-            setStats(`${vf.displayWidth}×${vf.displayHeight} · H.264`);
-            vf.close();
-          },
-          error: (e) => {
-            setUnsupported(`H.264 decode error: ${e.message}`);
-            try {
-              decoderRef.current?.close();
-            } catch {
-              // ignore
-            }
-            decoderRef.current = null;
-            waitingKeyRef.current = true;
-          },
-        });
-        dec.configure({ codec: codecRef.current, optimizeForLatency: true, hardwareAcceleration: "no-preference" });
-        decoderRef.current = dec;
-        waitingKeyRef.current = true;
-        setUnsupported(null);
-      } catch (e) {
-        setUnsupported(String(e));
-        return;
+      if (frame.is_keyframe) {
+        pendingKeyRef.current = { bytes, ptsUs: frame.pts_us || frame.seq * 33333 };
       }
+      if (probingRef.current) return;
+      probingRef.current = true;
+      const targetCodec = codecRef.current;
+      const preferSw = swFallbackRef.current;
+      pickSupportedAvcConfig(targetCodec, preferSw)
+        .then((cfg) => {
+          probingRef.current = false;
+          if (!canvasRef.current) return;
+          if (!cfg) {
+            setUnsupported("No supported H.264 decoder found in this WebView2 runtime.");
+            return;
+          }
+          if (decoderRef.current && decoderRef.current.state === "configured") return;
+          try {
+            const dec = new VideoDecoder({
+              output: (vf) => {
+                const canvas = canvasRef.current;
+                if (canvas) {
+                  if (canvas.width !== vf.displayWidth) canvas.width = vf.displayWidth;
+                  if (canvas.height !== vf.displayHeight) canvas.height = vf.displayHeight;
+                  const ctx = canvas.getContext("2d");
+                  if (ctx) {
+                    ctx.save();
+                    if (mirrorX) {
+                      ctx.translate(canvas.width, 0);
+                      ctx.scale(-1, 1);
+                    }
+                    ctx.drawImage(vf, 0, 0);
+                    ctx.restore();
+                  }
+                }
+                setStats(`${vf.displayWidth}×${vf.displayHeight} · H.264`);
+                vf.close();
+              },
+              error: (e) => {
+                setUnsupported(`H.264 decode error: ${e.message}`);
+                try {
+                  decoderRef.current?.close();
+                } catch {
+                  // ignore
+                }
+                decoderRef.current = null;
+                swFallbackRef.current = !swFallbackRef.current;
+                waitingKeyRef.current = true;
+                invoke("request_mirror_idr").catch(() => {});
+              },
+            });
+            dec.configure(cfg);
+            decoderRef.current = dec;
+            waitingKeyRef.current = true;
+            setUnsupported(null);
+            const pk = pendingKeyRef.current;
+            pendingKeyRef.current = null;
+            if (pk) {
+              let chunkData = pk.bytes;
+              if (configRef.current && !codecFromSps(pk.bytes)) {
+                chunkData = new Uint8Array(configRef.current.length + pk.bytes.length);
+                chunkData.set(configRef.current, 0);
+                chunkData.set(pk.bytes, configRef.current.length);
+              }
+              try {
+                dec.decode(new EncodedVideoChunk({ type: "key", timestamp: pk.ptsUs, data: chunkData }));
+                waitingKeyRef.current = false;
+              } catch {
+                waitingKeyRef.current = true;
+                invoke("request_mirror_idr").catch(() => {});
+              }
+            } else {
+              invoke("request_mirror_idr").catch(() => {});
+            }
+          } catch (e) {
+            setUnsupported(String(e));
+          }
+        })
+        .catch(() => {
+          probingRef.current = false;
+        });
+      return;
     }
 
     try {

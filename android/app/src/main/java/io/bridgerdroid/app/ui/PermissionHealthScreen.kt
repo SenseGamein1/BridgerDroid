@@ -852,6 +852,10 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
     var fbSending by remember { mutableStateOf(false) }
     var updateInfo by remember { mutableStateOf<AndroidUpdateInfo?>(null) }
     var checking by remember { mutableStateOf(false) }
+    var apkDownloading by remember { mutableStateOf(false) }
+    var apkProgress by remember { mutableStateOf(0f) }
+    var apkStatus by remember { mutableStateOf("") }
+    var downloadedApk by remember { mutableStateOf<java.io.File?>(null) }
 
     if (showFeedbackDialog) {
         androidx.compose.material3.AlertDialog(
@@ -1046,17 +1050,77 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            enabled = !checking,
-                            onClick = {
-                                checking = true
-                                scope.launch {
-                                    updateInfo = UpdateChecker.checkLatest(context, force = true)
-                                    checking = false
-                                }
+                    if (apkDownloading || apkStatus.isNotBlank()) {
+                        if (apkDownloading) {
+                            if (apkProgress > 0f) {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { apkProgress },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             }
-                        ) { Text(if (checking) "Checking..." else "Check for Updates") }
+                        }
+                        Text(
+                            apkStatus,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val avail = updateInfo?.takeIf { it.updateAvailable }
+                        if (avail != null) {
+                            Button(
+                                enabled = !apkDownloading,
+                                onClick = {
+                                    val ready = downloadedApk
+                                    if (ready != null && ready.exists()) {
+                                        apkStatus = runCatching { UpdateChecker.launchApkInstaller(context, ready) }
+                                            .getOrElse { "Installer error: ${it.message}" }
+                                        return@Button
+                                    }
+                                    apkDownloading = true
+                                    apkProgress = 0f
+                                    apkStatus = "Starting download..."
+                                    scope.launch {
+                                        val res = UpdateChecker.downloadAndVerifyApk(context, avail) { pct, msg ->
+                                            apkProgress = pct
+                                            apkStatus = msg
+                                        }
+                                        apkDownloading = false
+                                        res.fold(
+                                            onSuccess = { f ->
+                                                downloadedApk = f
+                                                apkProgress = 1f
+                                                apkStatus = runCatching { UpdateChecker.launchApkInstaller(context, f) }
+                                                    .getOrElse { "Tap Install Update (${it.message})" }
+                                            },
+                                            onFailure = { e -> apkStatus = "Failed: ${e.message}" }
+                                        )
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    when {
+                                        apkDownloading -> "Downloading..."
+                                        downloadedApk != null -> "Install Update"
+                                        else -> "Download v${avail.latestVersion}"
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                        } else {
+                            Button(
+                                enabled = !checking,
+                                onClick = {
+                                    checking = true
+                                    scope.launch {
+                                        updateInfo = UpdateChecker.checkLatest(context, force = true)
+                                        checking = false
+                                    }
+                                }
+                            ) { Text(if (checking) "Checking..." else "Check for Updates") }
+                        }
                         OutlinedButton(onClick = {
                             val url = updateInfo?.releaseUrl ?: "https://github.com/SenseGamein1/BridgerDroid/releases/latest"
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }

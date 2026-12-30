@@ -41,10 +41,10 @@ export async function getAlertSettings(db: D1Database): Promise<AlertSettings> {
     alert_feature: row?.alert_feature ?? feedbackFallback,
     alert_question: row?.alert_question ?? feedbackFallback,
     alert_feedback: feedbackFallback,
-    alert_chat: row?.alert_chat ?? 0,
-    chat_cooldown_min: row?.chat_cooldown_min ?? 10,
-    quiet_start_ist: row?.quiet_start_ist ?? 23,
-    quiet_end_ist: row?.quiet_end_ist ?? 8,
+    alert_chat: row?.alert_chat ?? 1,
+    chat_cooldown_min: row?.chat_cooldown_min ?? 0,
+    quiet_start_ist: row?.quiet_start_ist ?? 0,
+    quiet_end_ist: row?.quiet_end_ist ?? 0,
     last_chat_alert_at: row?.last_chat_alert_at ?? 0,
   };
 }
@@ -111,7 +111,7 @@ export async function dispatchOwnerAlert(
     tasks.push(
       (async () => {
         const baseUrl = (env.NTFY_URL || "https://ntfy.sh").replace(/\/+$/, "");
-        const priority = kind === "crash" ? "urgent" : kind === "chat" ? "low" : "default";
+        const priority = kind === "crash" ? "urgent" : "default";
         const tag =
           kind === "crash"
             ? "rotating_light"

@@ -65,11 +65,11 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 ### Desktop (Windows 11 · Unified Material 3 · Phone Wallpaper Dynamic Theme)
 
 <p align="center">
-  <img src="docs/demo.gif" width="92%" alt="BridgerDroid v3.7.0 Desktop Walkthrough" />
+  <img src="docs/demo.gif" width="92%" alt="BridgerDroid v3.8.0 Desktop Walkthrough" />
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/desktop-dock.png" width="92%" alt="BridgerDroid v3.7.0 Material 3 Desktop — PC Dock & Audio Mixer" />
+  <img src="docs/screenshots/desktop-dock.png" width="92%" alt="BridgerDroid v3.8.0 Material 3 Desktop — PC Dock & Audio Mixer" />
 </p>
 
 | Calls, SMS & Find My Phone | Segmented Mirror & Cam (PC Second Screen + PiP) |
@@ -84,7 +84,7 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 | :---: | :---: |
 | ![Desktop Settings](docs/screenshots/desktop-settings.png) | ![Web ShareDrop](docs/screenshots/desktop-sharedrop.png) |
 
-> *Screenshots captured live on Windows 11 + Samsung Galaxy F42 5G (`SM-E426B`) with personal content omitted. See [QA_AUDIT.md](QA_AUDIT.md) and [PRIVACY.md](PRIVACY.md) for verified v3.7.0 details.*
+> *Screenshots captured live on Windows 11 + Samsung Galaxy F42 5G (`SM-E426B`) with personal content omitted. See [QA_AUDIT.md](QA_AUDIT.md) and [PRIVACY.md](PRIVACY.md) for verified v3.8.0 details.*
 
 ---
 
@@ -114,7 +114,13 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 
 ## Features
 
-### Tier 1 — Native Windows 11, Linux & Android (`v3.7.0`, Live Hardware Verified)
+### Tier 1 — Native Windows 11, Linux & Android (`v3.8.0`, Live Hardware Verified)
+
+- **In-App APK Updater, Global Drag-and-Drop, Customizable Home & Codec/PiP Fixes (`v3.8.0`)**
+  - **In-App Direct APK Updater (Android):** Downloads the matching **Standard** or **Full** edition APK straight inside BridgerDroid with live progress, strict SHA-256 verification against `SHA256SUMS.txt`, and native installer launch (zero browser hops).
+  - **Global Drag-and-Drop + Queue Mode (Desktop):** Drop files anywhere onto BridgerDroid Windows to beam uncompressed originals straight to your phone (or queue for 1-click **Send All** when offline).
+  - **Customizable & Reorderable Home Dashboard:** Add, hide, and reorder 8 Home cards (**Quick File Drop Zone**, Ongoing Events, Recent Captures, Latest Clipboard, Audio Output, Notifications, Quick Controls, **PC Quick Actions**) with 1-click **Reset Default**.
+  - **H.264 Mirroring, Camera PiP & 1080p Fixes:** Eliminated `"Unknown or ambiguous codec name"` via strict SPS validation + WebCodecs `isConfigSupported()` probing, fixed Camera PiP & Tray Flyout IPC capabilities (`"pip"`, `"flyout"`), added live Camera-stop clearing inside PiP, and unlocked true **1080p** Android Virtual Camera output.
 
 - **PiP Fix, Two-Way Camera Sync, Clipboard Image Fix & Flagship Android UI (`v3.7.0`)**
   - Fixed Pop-Out PiP H.264 stalling (dynamic SPS codec detection, zero-re-render canvas painting, subscribe-before-snapshot order & software/hardware decode fallback).
@@ -170,20 +176,20 @@ A flagship Material 3 open-source successor to Microsoft Phone Link — built wi
 | :--- | :---: | :--- |
 | **macOS Desktop (`platform/macos.rs`)** | CI Checked / Preview | Shared Tauri/Rust core; automated macOS `.dmg` workflow in `.github/workflows/release.yml` |
 | **iOS Companion (`/ios` SwiftUI)** | Community Preview | SwiftUI protocol scaffold (requires Xcode); iPhone/iPad works day-1 via **Web ShareDrop** |
-| **Linux Desktop (`platform/linux.rs`)** | Packaged (`v3.7.0`) | Native `.AppImage` & `.deb` with PipeWire/PulseAudio, MPRIS, `xdotool`/`wtype`, `notify-send` & UFW support |
-| **Chrome Extension (`browser-ext/`)** | Packaged (`v3.7.0`) | Manifest V3 `.zip` with right-click send link/image/text to phone + timestamp-preserving tab handoff |
+| **Linux Desktop (`platform/linux.rs`)** | Packaged (`v3.8.0`) | Native `.AppImage` & `.deb` with PipeWire/PulseAudio, MPRIS, `xdotool`/`wtype`, `notify-send` & UFW support |
+| **Chrome Extension (`browser-ext/`)** | Packaged (`v3.8.0`) | Manifest V3 `.zip` with right-click send link/image/text to phone + timestamp-preserving tab handoff |
 
 ---
 
 ## 3-Step Setup
 
 1. **Download from [Releases](https://github.com/SenseGamein1/BridgerDroid/releases/latest):**
-   - Windows: `BridgerDroid_3.7.0_x64-setup.exe` (configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll`).
+   - Windows: `BridgerDroid_3.8.0_x64-setup.exe` (configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll`).
    - Linux: `.AppImage` or `.deb` package.
-   - `winget` manifest: `winget/manifests/s/SenseGamein1/BridgerDroid/3.7.0/`.
+   - `winget` manifest: `winget/manifests/s/SenseGamein1/BridgerDroid/3.8.0/`.
    - Android (signed, R8-minified, Android 8.0+ / API 26–35):
-     - **Standard APK (recommended):** `BridgerDroid-v3.7.0-standard.apk` — Play-Protect clean (zero SMS, Call, Notification Listener, or Accessibility permissions/code).
-     - **Full APK (opt-in power users):** `BridgerDroid-v3.7.0-full.apk` — adds Notification Mirroring, OTP Auto-Type, Auto-Clipboard (`READ_LOGS` / Overlay / Accessibility), Calls/SMS, and Termux hooks.
+     - **Standard APK (recommended):** `BridgerDroid-v3.8.0-standard.apk` — Play-Protect clean (zero SMS, Call, Notification Listener, or Accessibility permissions/code).
+     - **Full APK (opt-in power users):** `BridgerDroid-v3.8.0-full.apk` — adds Notification Mirroring, OTP Auto-Type, Auto-Clipboard (`READ_LOGS` / Overlay / Accessibility), Calls/SMS, and Termux hooks.
      - Import [`obtainium.json`](obtainium.json) into **[Obtainium](https://github.com/ImranR98/Obtainium)** for automatic APK updates straight from GitHub Releases!
    - Optional: `BridgerDroid-ChromeExt.zip` (load unpacked in `chrome://extensions`).
 2. **Install & Launch Both Apps:**
@@ -226,7 +232,7 @@ npm --prefix desktop run tauri build
 - `windows-vcam/` — MSVC COM `MFCreateVirtualCamera` DLL (`bridgerdroid_vcam.dll`) with zero-admin per-user `HKCU` registration.
 - `android/app/src/main/java/io/bridgerdroid/app/` — Kotlin + Jetpack Compose M3, `BridgeForegroundService` + Android 14+ `MirrorForegroundService`, `MirrorModule`, `CameraStreamModule`, `ClipboardModule` (3-tier), `OfflineQueue`, `BiometricApproval`, Home Widget & Quick Settings Tiles.
 - `installer/firewall-hooks.nsh` — NSIS Private-LAN firewall, Explorer context menu & clean uninstall hooks.
-- `browser-ext/` & `ios/` — Manifest V3 Chrome extension (`v3.7.0`) & community SwiftUI scaffold.
+- `browser-ext/` & `ios/` — Manifest V3 Chrome extension (`v3.8.0`) & community SwiftUI scaffold.
 - `telemetry-worker/` — **BridgerBase** Cloudflare Worker + D1 community hub, zero-PII daily check-in, and multi-channel owner alerts.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md), [PROTOCOL.md](PROTOCOL.md), and [QA_AUDIT.md](QA_AUDIT.md).

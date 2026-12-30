@@ -19,6 +19,8 @@ data class AndroidUpdateInfo(
     val latestVersion: String = "",
     val updateAvailable: Boolean = false,
     val releaseUrl: String = "https://github.com/SenseGamein1/BridgerDroid/releases/latest",
+    val apkUrl: String = "",
+    val checksumsUrl: String = "",
     val notes: String = "",
     val error: String? = null
 )
@@ -100,14 +102,144 @@ object UpdateChecker {
     private fun parseRelease(json: JSONObject, current: String): AndroidUpdateInfo {
         val tag = json.optString("tag_name", "").removePrefix("v")
         val html = json.optString("html_url", GITHUB_FALLBACK_URL)
-        val notes = json.optString("body", "").take(400)
+        val notes = json.optString("body", "").take(500)
+        // Pick the exact matching edition APK (Full vs Play-Protect-clean Standard)
+        var apkUrl = if (BuildConfig.IS_FULL_EDITION) {
+            json.optString("apk_url", "")
+        } else {
+            json.optString("apk_standard_url", "")
+        }
+        var checksumsUrl = json.optString("checksums_url", "")
+        val assets = json.optJSONArray("assets")
+        if (assets != null) {
+            val wantSuffix = if (BuildConfig.IS_FULL_EDITION) "-full.apk" else "-standard.apk"
+            for (i in 0 until assets.length()) {
+                val a = assets.optJSONObject(i) ?: continue
+                val name = a.optString("name", "")
+                val dl = a.optString("browser_download_url", "")
+                if (apkUrl.isBlank() && name.endsWith(wantSuffix)) apkUrl = dl
+                if (apkUrl.isBlank() && BuildConfig.IS_FULL_EDITION && name == "app-release.apk") apkUrl = dl
+                if (checksumsUrl.isBlank() && name.equals("SHA256SUMS.txt", ignoreCase = true)) checksumsUrl = dl
+            }
+        }
+        if (apkUrl.isBlank() && tag.isNotBlank()) {
+            val ed = if (BuildConfig.IS_FULL_EDITION) "full" else "standard"
+            apkUrl = "https://github.com/SenseGamein1/BridgerDroid/releases/download/v$tag/BridgerDroid-v$tag-$ed.apk"
+        }
+        if (checksumsUrl.isBlank() && tag.isNotBlank()) {
+            checksumsUrl = "https://github.com/SenseGamein1/BridgerDroid/releases/download/v$tag/SHA256SUMS.txt"
+        }
         return AndroidUpdateInfo(
             currentVersion = current,
             latestVersion = tag,
             updateAvailable = tag.isNotBlank() && isNewer(tag, current),
             releaseUrl = html,
+            apkUrl = apkUrl,
+            checksumsUrl = checksumsUrl,
             notes = notes
         )
+    }
+
+    /**
+     * Streams the matching edition APK directly inside BridgerDroid, strictly verifies SHA-256
+     * against SHA256SUMS.txt when available, and hands it off to Android's native installer sheet.
+     */
+    suspend fun downloadAndVerifyApk(
+        context: Context,
+        info: AndroidUpdateInfo,
+        onProgress: (Float, String) -> Unit
+    ): Result<java.io.File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val urlStr = info.apkUrl.trim()
+            require(urlStr.startsWith("https://github.com/SenseGamein1/BridgerDroid/")) {
+                "Refusing untrusted download URL"
+            }
+            val dir = java.io.File(context.cacheDir, "updates").apply { mkdirs() }
+            // Clean previous APKs to keep storage light
+            dir.listFiles()?.forEach { runCatching { it.delete() } }
+            val fileName = urlStr.substringAfterLast('/').ifBlank { "BridgerDroid-update.apk" }
+            val outFile = java.io.File(dir, fileName)
+
+            onProgress(0f, "Connecting to GitHub Releases...")
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 10_000
+                readTimeout = 20_000
+                setRequestProperty("User-Agent", "BridgerDroid-Android/${BuildConfig.VERSION_NAME}")
+            }
+            check(conn.responseCode in 200..299) { "Download HTTP ${conn.responseCode}" }
+            val total = conn.contentLengthLong
+            var readTotal = 0L
+            val buf = ByteArray(16 * 1024)
+            conn.inputStream.use { input ->
+                outFile.outputStream().use { out ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        readTotal += n
+                        val pct = if (total > 0L) (readTotal.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                        val mbDone = "%.1f".format(readTotal / 1_048_576.0)
+                        val mbTot = if (total > 0L) " / ${"%.1f".format(total / 1_048_576.0)} MB" else " MB"
+                        onProgress(pct, "Downloading $mbDone$mbTot")
+                    }
+                }
+            }
+
+            if (info.checksumsUrl.startsWith("https://github.com/SenseGamein1/BridgerDroid/")) {
+                onProgress(1f, "Verifying SHA-256...")
+                val sumsText = runCatching {
+                    val sc = (URL(info.checksumsUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = true
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                    }
+                    if (sc.responseCode in 200..299) sc.inputStream.bufferedReader().use { it.readText() } else ""
+                }.getOrDefault("")
+                val expected = sumsText.lineSequence().firstNotNullOfOrNull { line ->
+                    val parts = line.trim().split(Regex("""\s+"""))
+                    if (parts.size >= 2 && parts[1].equals(fileName, ignoreCase = true)) parts[0].lowercase(Locale.US) else null
+                }
+                if (expected != null) {
+                    val md = java.security.MessageDigest.getInstance("SHA-256")
+                    outFile.inputStream().use { ins ->
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            md.update(buf, 0, n)
+                        }
+                    }
+                    val actual = md.digest().joinToString("") { "%02x".format(it) }
+                    if (!actual.equals(expected, ignoreCase = true)) {
+                        runCatching { outFile.delete() }
+                        throw IllegalStateException("SHA-256 mismatch — deleted file for safety!")
+                    }
+                }
+            }
+            outFile
+        }
+    }
+
+    fun launchApkInstaller(context: Context, apkFile: java.io.File): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            val permIntent = android.content.Intent(
+                android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                android.net.Uri.parse("package:${context.packageName}")
+            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(permIntent) }
+            return "Enable \"Allow from this source\", then tap Install Update again."
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile
+        )
+        val installIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(installIntent)
+        return "Opening installer..."
     }
 
     suspend fun submitFeedback(

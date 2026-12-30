@@ -10,10 +10,17 @@ import {
   Power,
   X,
 } from "lucide-react";
+import { extractValidAvcCodec, pickSupportedAvcConfig } from "../utils/h264";
 import type { PeripheralsSnapshotDto, StreamFrameDto } from "../types";
 
-function isJpeg(b64: string): boolean {
-  return b64.startsWith("/9j/");
+function isImageB64(b64: string): boolean {
+  return b64.startsWith("/9j/") || b64.startsWith("iVBOR") || b64.startsWith("UklG");
+}
+
+function imageMimeFromB64(b64: string): string {
+  if (b64.startsWith("iVBOR")) return "image/png";
+  if (b64.startsWith("UklG")) return "image/webp";
+  return "image/jpeg";
 }
 
 function b64ToBytes(b64: string): Uint8Array {
@@ -24,25 +31,11 @@ function b64ToBytes(b64: string): Uint8Array {
 }
 
 function codecFromSps(bytes: Uint8Array): string | null {
-  for (let i = 0; i + 7 < bytes.length; i++) {
-    const startLen =
-      bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1
-        ? 3
-        : bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 0 && bytes[i + 3] === 1
-        ? 4
-        : 0;
-    if (startLen > 0 && (bytes[i + startLen] & 0x1f) === 7) {
-      const p = bytes[i + startLen + 1].toString(16).padStart(2, "0");
-      const c = bytes[i + startLen + 2].toString(16).padStart(2, "0");
-      const l = bytes[i + startLen + 3].toString(16).padStart(2, "0");
-      return `avc1.${p}${c}${l}`.toUpperCase();
-    }
-  }
-  return null;
+  return extractValidAvcCodec(bytes);
 }
 
 function containsSps(bytes: Uint8Array): boolean {
-  return codecFromSps(bytes) !== null;
+  return extractValidAvcCodec(bytes) !== null;
 }
 
 export function PipWindow() {
@@ -58,8 +51,10 @@ export function PipWindow() {
   const imgRef = useRef<HTMLImageElement | null>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const configRef = useRef<Uint8Array | null>(null);
-  const codecRef = useRef<string>("avc1.42E01F");
+  const codecRef = useRef<string>("avc1.42e01f");
   const swFallbackRef = useRef<boolean>(false);
+  const probingRef = useRef<boolean>(false);
+  const pendingKeyRef = useRef<{ bytes: Uint8Array; ptsUs: number; seq: number } | null>(null);
   const lastDimsRef = useRef<string>("");
   const lastInfoRef = useRef<string>("");
   const lastSeq = useRef(0);
@@ -70,11 +65,11 @@ export function PipWindow() {
   const feedFrame = useCallback(
     (incoming: StreamFrameDto) => {
       if (!incoming || !incoming.nal_b64) return;
-      if (isJpeg(incoming.nal_b64)) {
+      if (isImageB64(incoming.nal_b64)) {
         setHasDecoded(true);
         hasDecodedRef.current = true;
-        setJpegSrc(`data:image/jpeg;base64,${incoming.nal_b64}`);
-        const nextInfo = `${incoming.width || "?"}×${incoming.height || "?"} · JPEG`;
+        setJpegSrc(`data:${imageMimeFromB64(incoming.nal_b64)};base64,${incoming.nal_b64}`);
+        const nextInfo = `${incoming.width || "?"}×${incoming.height || "?"} · Live`;
         if (lastInfoRef.current !== nextInfo) {
           lastInfoRef.current = nextInfo;
           setStreamInfo(nextInfo);
@@ -88,17 +83,19 @@ export function PipWindow() {
       } catch {
         return;
       }
-      const detectedCodec = codecFromSps(bytes);
-      if (detectedCodec && detectedCodec !== codecRef.current) {
-        codecRef.current = detectedCodec;
-        if (decoderRef.current) {
-          try {
-            decoderRef.current.close();
-          } catch {
-            // ignore
+      if (incoming.is_config || incoming.is_keyframe) {
+        const detectedCodec = codecFromSps(bytes);
+        if (detectedCodec && detectedCodec !== codecRef.current) {
+          codecRef.current = detectedCodec;
+          if (decoderRef.current) {
+            try {
+              decoderRef.current.close();
+            } catch {
+              // ignore
+            }
+            decoderRef.current = null;
+            waitingForKeyRef.current = true;
           }
-          decoderRef.current = null;
-          waitingForKeyRef.current = true;
         }
       }
       if (incoming.is_config) {
@@ -124,48 +121,84 @@ export function PipWindow() {
       if (incoming.width && incoming.height) lastDimsRef.current = dims;
 
       if (!decoderRef.current || decoderRef.current.state === "closed") {
-        try {
-          const dec = new VideoDecoder({
-            output: (vf) => {
-              const c = canvasRef.current;
-              if (c) {
-                if (c.width !== vf.displayWidth) c.width = vf.displayWidth;
-                if (c.height !== vf.displayHeight) c.height = vf.displayHeight;
-                c.getContext("2d")?.drawImage(vf, 0, 0);
-              }
-              if (!hasDecodedRef.current) {
-                hasDecodedRef.current = true;
-                setHasDecoded(true);
-              }
-              const nextInfo = `${vf.displayWidth}×${vf.displayHeight} · H.264`;
-              if (lastInfoRef.current !== nextInfo) {
-                lastInfoRef.current = nextInfo;
-                setStreamInfo(nextInfo);
-              }
-              vf.close();
-            },
-            error: () => {
-              try {
-                decoderRef.current?.close();
-              } catch {
-                // ignore
-              }
-              decoderRef.current = null;
-              waitingForKeyRef.current = true;
-              swFallbackRef.current = !swFallbackRef.current;
-              if (mode === "mirror") invoke("request_mirror_idr").catch(() => {});
-            },
-          });
-          dec.configure({
-            codec: codecRef.current,
-            optimizeForLatency: true,
-            hardwareAcceleration: swFallbackRef.current ? "prefer-software" : "no-preference",
-          });
-          decoderRef.current = dec;
-          waitingForKeyRef.current = true;
-        } catch {
-          return;
+        if (incoming.is_keyframe) {
+          pendingKeyRef.current = { bytes, ptsUs: incoming.pts_us || incoming.seq * 33333, seq: incoming.seq };
         }
+        if (probingRef.current) return;
+        probingRef.current = true;
+        const targetCodec = codecRef.current;
+        const preferSw = swFallbackRef.current;
+        pickSupportedAvcConfig(targetCodec, preferSw)
+          .then((cfg) => {
+            probingRef.current = false;
+            if (!canvasRef.current) return;
+            if (!cfg) {
+              setStreamInfo("No supported H.264 decoder");
+              return;
+            }
+            if (decoderRef.current && decoderRef.current.state === "configured") return;
+            try {
+              const dec = new VideoDecoder({
+                output: (vf) => {
+                  const c = canvasRef.current;
+                  if (c) {
+                    if (c.width !== vf.displayWidth) c.width = vf.displayWidth;
+                    if (c.height !== vf.displayHeight) c.height = vf.displayHeight;
+                    c.getContext("2d")?.drawImage(vf, 0, 0);
+                  }
+                  if (!hasDecodedRef.current) {
+                    hasDecodedRef.current = true;
+                    setHasDecoded(true);
+                  }
+                  const nextInfo = `${vf.displayWidth}×${vf.displayHeight} · H.264`;
+                  if (lastInfoRef.current !== nextInfo) {
+                    lastInfoRef.current = nextInfo;
+                    setStreamInfo(nextInfo);
+                  }
+                  vf.close();
+                },
+                error: () => {
+                  try {
+                    decoderRef.current?.close();
+                  } catch {
+                    // ignore
+                  }
+                  decoderRef.current = null;
+                  waitingForKeyRef.current = true;
+                  swFallbackRef.current = !swFallbackRef.current;
+                  if (mode === "mirror") invoke("request_mirror_idr").catch(() => {});
+                },
+              });
+              dec.configure(cfg);
+              decoderRef.current = dec;
+              waitingForKeyRef.current = true;
+              const pk = pendingKeyRef.current;
+              pendingKeyRef.current = null;
+              if (pk) {
+                let chunkData = pk.bytes;
+                if (configRef.current && !containsSps(pk.bytes)) {
+                  chunkData = new Uint8Array(configRef.current.length + pk.bytes.length);
+                  chunkData.set(configRef.current, 0);
+                  chunkData.set(pk.bytes, configRef.current.length);
+                }
+                try {
+                  dec.decode(new EncodedVideoChunk({ type: "key", timestamp: pk.ptsUs, data: chunkData }));
+                  waitingForKeyRef.current = false;
+                } catch {
+                  waitingForKeyRef.current = true;
+                  if (mode === "mirror") invoke("request_mirror_idr").catch(() => {});
+                }
+              } else if (mode === "mirror") {
+                invoke("request_mirror_idr").catch(() => {});
+              }
+            } catch {
+              setStreamInfo("H.264 decoder init failed");
+            }
+          })
+          .catch(() => {
+            probingRef.current = false;
+          });
+        return;
       }
 
       const dec = decoderRef.current;
@@ -204,15 +237,33 @@ export function PipWindow() {
       .catch(() => {});
 
     const evName = mode === "cam" ? "bridgerdroid-camera-frame" : "bridgerdroid-mirror-frame";
-    // Subscribe FIRST so zero SPS/IDR frames are lost between snapshot and listener attach!
+    // Subscribe FIRST so zero frames are lost between snapshot and listener attach!
     const unlistenPromise = listen<StreamFrameDto>(evName, (ev) => {
       const p = ev.payload;
       if (!p) return;
-      if (p.is_config || p.is_keyframe || p.seq > lastSeq.current) {
+      if (mode === "cam") {
+        if (p.seq !== lastSeq.current) {
+          lastSeq.current = p.seq;
+          feedFrame(p);
+        }
+      } else if (p.is_config || p.is_keyframe || p.seq > lastSeq.current) {
         lastSeq.current = Math.max(lastSeq.current, p.seq);
         feedFrame(p);
       }
     });
+
+    const unCamStatePromise =
+      mode === "cam"
+        ? listen<{ active?: boolean }>("bridgerdroid-camera-state", (ev) => {
+            if (ev.payload && ev.payload.active === false) {
+              setJpegSrc(null);
+              hasDecodedRef.current = false;
+              setHasDecoded(false);
+              lastInfoRef.current = "";
+              setStreamInfo("Stopped");
+            }
+          })
+        : Promise.resolve(() => {});
 
     unlistenPromise.then(() => {
       if (!active) return;
@@ -223,9 +274,11 @@ export function PipWindow() {
         .then((snap) => {
           if (!active) return;
           if (mode === "cam") {
-            if (snap.latest_camera_frame) {
+            if (snap.webcam_active && snap.latest_camera_frame) {
               lastSeq.current = Math.max(lastSeq.current, snap.latest_camera_frame.seq);
               feedFrame(snap.latest_camera_frame);
+            } else if (!snap.webcam_active) {
+              setStreamInfo("Stopped");
             }
           } else {
             if (snap.latest_mirror_config) feedFrame(snap.latest_mirror_config);
@@ -255,6 +308,7 @@ export function PipWindow() {
       active = false;
       window.clearInterval(retryId);
       unlistenPromise.then((fn) => fn()).catch(() => {});
+      unCamStatePromise.then((fn) => fn()).catch(() => {});
       try {
         decoderRef.current?.close();
       } catch {
@@ -378,7 +432,9 @@ export function PipWindow() {
         {!hasDecoded && (
           <div style={{ color: "#94a3b8", fontSize: 12, textAlign: "center", padding: 18 }}>
             {mode === "cam"
-              ? "Waiting for Camera stream…"
+              ? streamInfo === "Stopped"
+                ? "Camera stopped — start Virtual Camera to preview."
+                : "Waiting for Camera stream…"
               : "Waiting for H.264 keyframe…\nStart Mirroring on PC if paused."}
           </div>
         )}

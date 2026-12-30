@@ -59,6 +59,7 @@ pub struct AppSettings {
     pub sharedrop_require_approval: bool,
     pub clipboard_max_image_mb: u32,
     pub home_cards: BTreeMap<String, bool>,
+    pub home_card_order: Vec<String>,
     pub device_friendly_names: BTreeMap<String, String>,
     pub modules: BTreeMap<String, bool>,
 }
@@ -98,16 +99,19 @@ impl Default for AppSettings {
                 ),
             );
         }
+        let home_card_order = vec![
+            "drop_zone".to_string(),
+            "ongoing_events".to_string(),
+            "recent_captures".to_string(),
+            "latest_clipboard".to_string(),
+            "audio_output".to_string(),
+            "unread_notifications".to_string(),
+            "quick_controls".to_string(),
+            "dock_favorites".to_string(),
+        ];
         let mut home_cards = BTreeMap::new();
-        for key in [
-            "recent_captures",
-            "latest_clipboard",
-            "audio_output",
-            "unread_notifications",
-            "quick_controls",
-            "ongoing_events",
-        ] {
-            home_cards.insert(key.to_string(), true);
+        for key in &home_card_order {
+            home_cards.insert(key.clone(), true);
         }
         Self {
             schema_version: CURRENT_SCHEMA_VERSION,
@@ -166,6 +170,7 @@ impl Default for AppSettings {
             sharedrop_require_approval: false,
             clipboard_max_image_mb: 5,
             home_cards,
+            home_card_order,
             device_friendly_names: BTreeMap::new(),
             modules,
         }
@@ -238,6 +243,15 @@ pub fn migrate_settings(mut settings: AppSettings) -> AppSettings {
         }
         for (k, v) in &defaults.home_cards {
             settings.home_cards.entry(k.clone()).or_insert(*v);
+        }
+        if settings.home_card_order.is_empty() {
+            settings.home_card_order = defaults.home_card_order.clone();
+        } else {
+            for k in &defaults.home_card_order {
+                if !settings.home_card_order.contains(k) {
+                    settings.home_card_order.push(k.clone());
+                }
+            }
         }
         settings.clipboard_max_image_mb = settings.clipboard_max_image_mb.clamp(1, 20);
         if !matches!(settings.theme.as_str(), "system" | "light" | "dark" | "amoled") {

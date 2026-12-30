@@ -1,28 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   Activity,
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   Bell,
   Camera,
   Check,
   CheckCircle2,
   ClipboardCopy,
+  FolderOpen,
   Globe,
   HeartPulse,
   Image as ImageIcon,
   Layers,
   Laptop,
   LayoutGrid,
+  Lock,
   Mail,
   Minus,
+  MonitorOff,
   MonitorSmartphone,
+  Moon,
   Palette,
   Pencil,
   PhoneCall,
   Pin,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Settings as SettingsIcon,
@@ -36,9 +44,11 @@ import {
   StickyNote,
   Trash2,
   Undo2,
+  Upload,
   Usb,
   VideoOff,
   Volume2,
+  VolumeX,
   Wifi,
   X,
 } from "lucide-react";
@@ -147,8 +157,13 @@ export default function App() {
   const [banner, setBanner] = useState<{ kind: "info" | "warn" | "err"; text: string } | null>(null);
   const [undoToast, setUndoToast] = useState<{ text: string; undo: () => void } | null>(null);
   const [recentReceived, setRecentReceived] = useState<TransferItemDto | null>(null);
+  const [recentSentTransfers, setRecentSentTransfers] = useState<TransferItemDto[]>([]);
+  const [dragHover, setDragHover] = useState(false);
+  const [dragCount, setDragCount] = useState(0);
+  const [queuedDropPaths, setQueuedDropPaths] = useState<string[]>([]);
   const seenTransferIds = useRef<Set<string>>(new Set());
   const autoUpdateRan = useRef(false);
+  const connectedRef = useRef(false);
 
   const notify = useCallback((kind: "info" | "warn" | "err", text: string) => {
     setBanner({ kind, text });
@@ -165,6 +180,7 @@ export default function App() {
     invoke<CommsSnapshotDto>("get_comms_snapshot").then(setComms).catch(() => {});
     invoke<TransferItemDto[]>("get_transfers")
       .then((list) => {
+        setRecentSentTransfers(list.filter((tr) => tr.direction === "send" && !tr.is_drag_stage).slice(0, 3));
         const latest = list.find(
           (tr) => tr.direction === "receive" && tr.state === "completed" && !tr.is_drag_stage && tr.local_path
         );
@@ -455,6 +471,76 @@ export default function App() {
   }, [clipHistory, comms, notify, openScratchpad, periph?.mixer.outputs, refreshCore, toggleMultiControl]);
 
   const connected = dash?.connection.connected ?? false;
+  useEffect(() => {
+    connectedRef.current = connected;
+  }, [connected]);
+
+  const sendDroppedPaths = useCallback(
+    async (paths: string[]) => {
+      const clean = paths.filter((p) => typeof p === "string" && p.trim().length > 0);
+      if (clean.length === 0) return;
+      if (!connectedRef.current) {
+        setQueuedDropPaths((prev) => Array.from(new Set([...prev, ...clean])));
+        notify("info", `Queued ${clean.length} file${clean.length === 1 ? "" : "s"} — click Send All once connected.`);
+        return;
+      }
+      let ok = 0;
+      const failed: string[] = [];
+      for (const p of clean) {
+        try {
+          await invoke("send_file_to_phone", { localPath: p });
+          ok += 1;
+        } catch {
+          failed.push(p);
+        }
+      }
+      if (failed.length > 0) {
+        setQueuedDropPaths((prev) => Array.from(new Set([...prev, ...failed])));
+      }
+      if (ok > 0) {
+        notify("info", `Sending ${ok} file${ok === 1 ? "" : "s"} to your phone${failed.length ? ` (${failed.length} queued)` : ""}.`);
+        refreshCore();
+      } else {
+        notify("warn", `Could not start transfer — queued ${failed.length} file${failed.length === 1 ? "" : "s"}.`);
+      }
+    },
+    [notify, refreshCore]
+  );
+
+  // Global OS drag-and-drop onto any part of BridgerDroid Desktop
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let active = true;
+    getCurrentWebviewWindow()
+      .onDragDropEvent((event) => {
+        const p = event.payload;
+        if (p.type === "enter") {
+          setDragHover(true);
+          setDragCount(p.paths?.length ?? 1);
+        } else if (p.type === "over") {
+          setDragHover(true);
+        } else if (p.type === "leave") {
+          setDragHover(false);
+          setDragCount(0);
+        } else if (p.type === "drop") {
+          setDragHover(false);
+          setDragCount(0);
+          if (p.paths && p.paths.length > 0) {
+            void sendDroppedPaths(p.paths);
+          }
+        }
+      })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [sendDroppedPaths]);
+
   const rawTransport = dash?.connection.transport ?? "";
   const isAdbWifi = rawTransport === "ADB Wi-Fi";
   const isUsb = !isAdbWifi && rawTransport.toUpperCase().includes("USB");
@@ -469,14 +555,48 @@ export default function App() {
 
   const showHomeCard = (key: string) => dash?.settings.home_cards?.[key] !== false;
 
+  const DEFAULT_HOME_ORDER = [
+    "drop_zone",
+    "ongoing_events",
+    "recent_captures",
+    "latest_clipboard",
+    "audio_output",
+    "unread_notifications",
+    "quick_controls",
+    "dock_favorites",
+  ];
+
   const HOME_CARD_OPTIONS: Array<[string, string, string]> = [
+    ["drop_zone", "Quick File Drop Zone", "Drag & drop files onto BridgerDroid or pick files to send/queue"],
     ["ongoing_events", "Live Ongoing Events", "Timers, deliveries, and active phone tasks"],
     ["recent_captures", "Recent Phone Captures", "Last 4 photos & screenshots with 1-click copy"],
     ["latest_clipboard", "Latest Clipboard", "Most recent copied text or image"],
     ["audio_output", "Audio Output Switcher", "Quick speaker / headphone toggle on Home"],
     ["unread_notifications", "Unread Notifications", "Compact glance of recent phone alerts"],
     ["quick_controls", "Quick Controls Summary", "Virtual Cam, VB-Cable & Privacy status"],
+    ["dock_favorites", "PC Quick Actions", "1-click Lock, Display Off, Sleep, Mute & ShareDrop shortcuts"],
   ];
+
+  const homeCardOrder = useMemo(() => {
+    const saved = dash?.settings.home_card_order ?? [];
+    const merged: string[] = [];
+    for (const k of saved) {
+      if (DEFAULT_HOME_ORDER.includes(k) && !merged.includes(k)) merged.push(k);
+    }
+    for (const k of DEFAULT_HOME_ORDER) {
+      if (!merged.includes(k)) merged.push(k);
+    }
+    return merged;
+  }, [dash?.settings.home_card_order]);
+
+  const moveHomeCard = (key: string, delta: -1 | 1) => {
+    const next = [...homeCardOrder];
+    const idx = next.indexOf(key);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= next.length) return;
+    [next[idx], next[target]] = [next[target], next[idx]];
+    saveSettings({ home_card_order: next });
+  };
 
   const navGroups = useMemo(() => {
     const mods = dash?.settings.modules ?? {};
@@ -534,7 +654,7 @@ export default function App() {
           <BridgerDroidLogo size={20} />
           <span>BridgerDroid</span>
           <span className="m3-muted m3-num" style={{ fontWeight: 400, fontSize: 11 }}>
-            v{dash?.app_version || "3.6.0"}
+            v{dash?.app_version || "3.8.0"}
           </span>
         </div>
         <div className="m3-titlebar-controls">
@@ -899,16 +1019,21 @@ export default function App() {
                           </button>
                         </>
                       ) : (
-                        <button
-                          className="m3-btn"
-                          onClick={() =>
-                            invoke<PairingPayloadInfo>("generate_pairing_qr")
-                              .then(setPairing)
-                              .catch((e) => notify("err", String(e)))
-                          }
-                        >
-                          <QrCode size={15} /> Show Pairing QR
-                        </button>
+                        <>
+                          <button
+                            className="m3-btn"
+                            onClick={() =>
+                              invoke<PairingPayloadInfo>("generate_pairing_qr")
+                                .then(setPairing)
+                                .catch((e) => notify("err", String(e)))
+                            }
+                          >
+                            <QrCode size={15} /> Show Pairing QR
+                          </button>
+                          <button className="m3-btn outlined" onClick={() => setHomeCustomizeOpen(true)} title="Customize Home Dashboard">
+                            Customize
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -943,187 +1068,325 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Live Ongoing Events Pill Strip */}
-                {showHomeCard("ongoing_events") && ongoingEvents.length > 0 && (
-                  <div className="m3-card" style={{ gap: 8 }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", opacity: 0.72 }}>
-                      Live Ongoing Events
-                    </div>
-                    <div className="m3-ongoing-strip">
-                      {ongoingEvents.map((ev) => (
-                        <div className="m3-ongoing-pill" key={ev.key}>
-                          {ev.app_icon_data_url && <img src={ev.app_icon_data_url} alt="" />}
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                              {ev.title || ev.app_name}
-                            </div>
-                            <div className="m3-muted" style={{ fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                              {ev.text || ev.sub_text}
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Active Daily Cockpit Grid (when connected) */}
-                {connected && (
-                  <div className="m3-bento">
-                    {/* Recent 4 Phone Captures */}
-                    {showHomeCard("recent_captures") && (
-                    <div className="m3-card">
-                      <div className="m3-card-head">
-                        <h3 className="m3-title"><ImageIcon size={16} /> Recent Phone Captures</h3>
-                        <button className="m3-btn outlined" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={() => setTab("gallery")}>
-                          Open Gallery
-                        </button>
-                      </div>
-                      {(homeGallery?.items ?? []).length === 0 ? (
-                        <span className="m3-muted" style={{ fontSize: 12.5 }}>
-                          {homeGallery?.total_count ? `${homeGallery.total_count} photos indexed — open Gallery to stream thumbnails.` : "Take a photo or screenshot on your phone to see it here."}
-                        </span>
-                      ) : (
-                        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8 }}>
-                          {(homeGallery?.items ?? []).slice(0, 4).map((it) => (
-                            <button
-                              key={it.media_id}
-                              onClick={() =>
-                                invoke("gallery_copy_or_drag", { mediaId: it.media_id })
-                                  .then(() => notify("info", `Copied ${it.filename}`))
-                                  .catch((e) => notify("warn", String(e)))
-                              }
-                              style={{ padding: 0, border: "1px solid var(--md-outline)", borderRadius: 12, overflow: "hidden", aspectRatio: "1/1", background: "var(--md-surface-high)", cursor: "pointer" }}
-                              title={`Click to copy ${it.filename}`}
-                            >
-                              {it.thumb_data_url ? (
-                                <img src={it.thumb_data_url} alt={it.filename} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-                              ) : (
-                                <ImageIcon size={16} style={{ opacity: 0.4 }} />
+                {/* Customizable & Reorderable Home Dashboard Grid */}
+                <div className="m3-bento">
+                  {homeCardOrder.map((key) => {
+                    if (!showHomeCard(key)) return null;
+                    if (key === "drop_zone") {
+                      return (
+                        <div className="m3-card m3-home-span-full" key={key}>
+                          <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+                            <h3 className="m3-title"><Upload size={16} /> Quick File Drop Zone</h3>
+                            <div className="m3-chips">
+                              {queuedDropPaths.length > 0 && (
+                                <>
+                                  <button className="m3-btn" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => {
+                                    const batch = [...queuedDropPaths];
+                                    setQueuedDropPaths([]);
+                                    void sendDroppedPaths(batch);
+                                  }}>
+                                    <Send size={13} /> Send All ({queuedDropPaths.length})
+                                  </button>
+                                  <button className="m3-btn text" style={{ padding: "4px 8px", fontSize: 12 }} onClick={() => setQueuedDropPaths([])}>
+                                    Clear
+                                  </button>
+                                </>
                               )}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    )}
-
-                    {/* Latest Clipboard & Audio Output Switcher */}
-                    {(showHomeCard("latest_clipboard") || showHomeCard("audio_output")) && (
-                    <div className="m3-card">
-                      {showHomeCard("latest_clipboard") && (
-                        <>
-                      <div className="m3-card-head">
-                        <h3 className="m3-title"><ClipboardCopy size={16} /> Latest Clipboard</h3>
-                        <button className="m3-btn outlined" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={() => setTab("clipboard")}>
-                          History
-                        </button>
-                      </div>
-                      {clipHistory.length === 0 ? (
-                        <span className="m3-muted" style={{ fontSize: 12.5 }}>Copy anything on PC or phone — syncs instantly without pressing a button.</span>
-                      ) : (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                          {clipHistory.slice(0, 2).map((c) => (
-                            <div key={c.id} className="m3-row" style={{ padding: "6px 10px", borderRadius: 12, background: "var(--md-surface-high)", fontSize: 12.5 }}>
-                              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "75%" }}>
-                                {c.image_data_url ? "Image copied" : c.text}
-                              </span>
-                              <button className="m3-win-btn" title="Copy" onClick={() => invoke("copy_clipboard_item", { id: c.id }).then(() => notify("info", "Copied"))}>
-                                <Check size={13} />
+                              <button
+                                className="m3-btn tonal"
+                                style={{ padding: "5px 12px", fontSize: 12 }}
+                                onClick={() =>
+                                  invoke<string>("pick_and_send_file_to_phone")
+                                    .then((p) => {
+                                      if (p) {
+                                        notify("info", "Sending file to phone…");
+                                        refreshCore();
+                                      }
+                                    })
+                                    .catch((e) => notify("warn", String(e)))
+                                }
+                              >
+                                <FolderOpen size={13} /> Browse File
                               </button>
                             </div>
-                          ))}
-                        </div>
-                      )}
-                        </>
-                      )}
-
-                      {showHomeCard("audio_output") && (
-                      <div style={{ borderTop: showHomeCard("latest_clipboard") ? "1px solid color-mix(in srgb, var(--md-outline) 26%, transparent)" : undefined, paddingTop: showHomeCard("latest_clipboard") ? 10 : 0, marginTop: showHomeCard("latest_clipboard") ? 4 : 0 }}>
-                        <div className="m3-row" style={{ padding: 0 }}>
-                          <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600 }}>
-                            <Volume2 size={14} /> Audio Output
-                          </span>
-                          <span className="m3-muted m3-num" style={{ fontSize: 11.5 }}>
-                            {Math.round((periph?.mixer.master_volume ?? 0.5) * 100)}%
-                          </span>
-                        </div>
-                        <div className="m3-chips" style={{ flexWrap: "wrap", marginTop: 6 }}>
-                          {(periph?.mixer.outputs ?? []).slice(0, 3).map((o) => (
-                            <button
-                              key={o.endpoint_id}
-                              className={`m3-swatch ${o.is_default ? "active" : ""}`}
-                              style={{ fontSize: 11 }}
-                              onClick={() => invoke("set_audio_volume", { targetId: o.endpoint_id, volume: null, muted: null, setDefaultOutput: true }).then(refreshExtra)}
-                            >
-                              {o.name.split("(")[0].trim()}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      )}
-                    </div>
-                    )}
-
-                    {/* Unread Notifications Glance */}
-                    {showHomeCard("unread_notifications") && (
-                    <div className="m3-card">
-                      <div className="m3-card-head">
-                        <h3 className="m3-title"><Bell size={16} /> Notifications ({comms?.notifications.length ?? 0})</h3>
-                        <button className="m3-btn outlined" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={() => setTab("notifications")}>
-                          Open Hub
-                        </button>
-                      </div>
-                      {(comms?.notifications ?? []).length === 0 ? (
-                        <span className="m3-muted" style={{ fontSize: 12.5 }}>All caught up — zero unread phone notifications.</span>
-                      ) : (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                          {(comms?.notifications ?? []).slice(0, 3).map((n) => (
-                            <div key={n.key} className="m3-row" style={{ padding: "6px 10px", borderRadius: 12, background: "var(--md-surface-high)", fontSize: 12.5 }}>
-                              <div style={{ minWidth: 0 }}>
-                                <div style={{ fontWeight: 600 }}>{n.app_name}</div>
-                                <div className="m3-muted" style={{ fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                  {n.title || n.text}
+                          </div>
+                          <div
+                            className={`m3-drop-zone ${dragHover ? "active" : ""}`}
+                            onClick={() =>
+                              invoke<string>("pick_and_send_file_to_phone")
+                                .then((p) => {
+                                  if (p) {
+                                    notify("info", "Sending file to phone…");
+                                    refreshCore();
+                                  }
+                                })
+                                .catch((e) => notify("warn", String(e)))
+                            }
+                          >
+                            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                              <div style={{ width: 40, height: 40, borderRadius: 14, background: "var(--md-primary-container)", color: "var(--md-on-primary-container)", display: "grid", placeItems: "center", flexShrink: 0 }}>
+                                <Upload size={19} />
+                              </div>
+                              <div>
+                                <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                                  {connected
+                                    ? `Drag & drop files anywhere in BridgerDroid to send to ${friendlyDeviceName(dash?.connection.peer_name, dash?.settings.device_friendly_names, dash?.connection.peer_device_id)}`
+                                    : "Drop files anywhere here to queue for your phone"}
+                                </div>
+                                <div className="m3-muted" style={{ fontSize: 12 }}>
+                                  100% uncompressed direct LAN/USB transfer with SHA-256 verification.
                                 </div>
                               </div>
                             </div>
-                          ))}
+                            <span className={`m3-mini-tag ${connected ? "ok" : ""}`}>
+                              {connected ? "Ready to Send" : "Queue Mode"}
+                            </span>
+                          </div>
+                          {queuedDropPaths.length > 0 && (
+                            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                              {queuedDropPaths.map((qp) => (
+                                <div key={qp} className="m3-row" style={{ padding: "5px 10px", borderRadius: 10, background: "var(--md-surface-high)", fontSize: 12 }}>
+                                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "78%" }}>
+                                    {qp.split(/[\\/]/).pop() || qp}
+                                  </span>
+                                  <button className="m3-win-btn close" title="Remove from queue" onClick={() => setQueuedDropPaths((prev) => prev.filter((x) => x !== qp))}>
+                                    <X size={12} />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {queuedDropPaths.length === 0 && recentSentTransfers.length > 0 && (
+                            <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                              <span className="m3-muted" style={{ fontSize: 11.5 }}>Recent sent:</span>
+                              {recentSentTransfers.map((tr) => (
+                                <span key={tr.transfer_id} className={`m3-mini-tag ${tr.state === "completed" ? "ok" : tr.state === "failed" ? "warn" : "accent"}`}>
+                                  {tr.filename} · {tr.state}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                    )}
-
-                    {/* Readiness Summary Card (tucks raw ADB serials strictly into Health!) */}
-                    {showHomeCard("quick_controls") && (
-                    <div className="m3-card">
-                      <div className="m3-card-head">
-                        <h3 className="m3-title"><Shield size={16} /> Quick Controls</h3>
-                        <button className="m3-btn outlined" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={() => setTab("mirror")}>
-                          Mirror &amp; Cam
-                        </button>
-                      </div>
-                      <div className="m3-row" style={{ padding: "3px 0" }}>
-                        <span style={{ fontSize: 12.5 }}>Windows Virtual Camera</span>
-                        <span className={`m3-mini-tag ${periph?.vcam.session_active ? "ok" : periph?.vcam.dll_built ? "accent" : "warn"}`}>
-                          {periph?.vcam.session_active ? "LIVE" : periph?.vcam.dll_built ? "Ready" : "Missing"}
-                        </span>
-                      </div>
-                      <div className="m3-row" style={{ padding: "3px 0" }}>
-                        <span style={{ fontSize: 12.5 }}>Virtual Mic Route (VB-Cable)</span>
-                        <span className={`m3-mini-tag ${periph?.mic.virtual_cable_name ? "ok" : "warn"}`}>
-                          {periph?.mic.virtual_cable_name ? "Detected" : "Optional"}
-                        </span>
-                      </div>
-                      <div className="m3-row" style={{ padding: "3px 0" }}>
-                        <span style={{ fontSize: 12.5 }}>Popup Privacy Mode</span>
-                        <span className="m3-mini-tag accent" style={{ textTransform: "capitalize" }}>
-                          {comms?.prefs.ultra_privacy_mode ? "Ultra-Private" : comms?.prefs.toast_privacy_style || "concise"}
-                        </span>
-                      </div>
-                    </div>
-                    )}
-                  </div>
-                )}
+                      );
+                    }
+                    if (!connected) return null;
+                    if (key === "ongoing_events") {
+                      if (ongoingEvents.length === 0) return null;
+                      return (
+                        <div className="m3-card m3-home-span-full" key={key} style={{ gap: 8 }}>
+                          <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", opacity: 0.72 }}>
+                            Live Ongoing Events
+                          </div>
+                          <div className="m3-ongoing-strip">
+                            {ongoingEvents.map((ev) => (
+                              <div className="m3-ongoing-pill" key={ev.key}>
+                                {ev.app_icon_data_url && <img src={ev.app_icon_data_url} alt="" />}
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                    {ev.title || ev.app_name}
+                                  </div>
+                                  <div className="m3-muted" style={{ fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                    {ev.text || ev.sub_text}
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (key === "recent_captures") {
+                      return (
+                        <div className="m3-card" key={key}>
+                          <div className="m3-card-head">
+                            <h3 className="m3-title"><ImageIcon size={16} /> Recent Phone Captures</h3>
+                            <button className="m3-btn outlined" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={() => setTab("gallery")}>
+                              Open Gallery
+                            </button>
+                          </div>
+                          {(homeGallery?.items ?? []).length === 0 ? (
+                            <span className="m3-muted" style={{ fontSize: 12.5 }}>
+                              {homeGallery?.total_count ? `${homeGallery.total_count} photos indexed — open Gallery to stream thumbnails.` : "Take a photo or screenshot on your phone to see it here."}
+                            </span>
+                          ) : (
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8 }}>
+                              {(homeGallery?.items ?? []).slice(0, 4).map((it) => (
+                                <button
+                                  key={it.media_id}
+                                  onClick={() =>
+                                    invoke("gallery_copy_or_drag", { mediaId: it.media_id })
+                                      .then(() => notify("info", `Copied ${it.filename}`))
+                                      .catch((e) => notify("warn", String(e)))
+                                  }
+                                  style={{ padding: 0, border: "1px solid var(--md-outline)", borderRadius: 12, overflow: "hidden", aspectRatio: "1/1", background: "var(--md-surface-high)", cursor: "pointer" }}
+                                  title={`Click to copy ${it.filename}`}
+                                >
+                                  {it.thumb_data_url ? (
+                                    <img src={it.thumb_data_url} alt={it.filename} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                                  ) : (
+                                    <ImageIcon size={16} style={{ opacity: 0.4 }} />
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+                    if (key === "latest_clipboard") {
+                      return (
+                        <div className="m3-card" key={key}>
+                          <div className="m3-card-head">
+                            <h3 className="m3-title"><ClipboardCopy size={16} /> Latest Clipboard</h3>
+                            <button className="m3-btn outlined" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={() => setTab("clipboard")}>
+                              History
+                            </button>
+                          </div>
+                          {clipHistory.length === 0 ? (
+                            <span className="m3-muted" style={{ fontSize: 12.5 }}>Copy anything on PC or phone — syncs instantly without pressing a button.</span>
+                          ) : (
+                            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                              {clipHistory.slice(0, 2).map((c) => (
+                                <div key={c.id} className="m3-row" style={{ padding: "6px 10px", borderRadius: 12, background: "var(--md-surface-high)", fontSize: 12.5 }}>
+                                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "75%" }}>
+                                    {c.image_data_url ? "Image copied" : c.text}
+                                  </span>
+                                  <button className="m3-win-btn" title="Copy" onClick={() => invoke("copy_clipboard_item", { id: c.id }).then(() => notify("info", "Copied"))}>
+                                    <Check size={13} />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+                    if (key === "audio_output") {
+                      return (
+                        <div className="m3-card" key={key}>
+                          <div className="m3-card-head">
+                            <h3 className="m3-title"><Volume2 size={16} /> Audio Output</h3>
+                            <span className="m3-muted m3-num" style={{ fontSize: 12 }}>
+                              {Math.round((periph?.mixer.master_volume ?? 0.5) * 100)}%
+                            </span>
+                          </div>
+                          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+                            {(periph?.mixer.outputs ?? []).slice(0, 4).map((o) => (
+                              <button
+                                key={o.endpoint_id}
+                                className={`m3-swatch ${o.is_default ? "active" : ""}`}
+                                style={{ fontSize: 11.5 }}
+                                onClick={() => invoke("set_audio_volume", { targetId: o.endpoint_id, volume: null, muted: null, setDefaultOutput: true }).then(refreshExtra)}
+                              >
+                                {o.name.split("(")[0].trim()}
+                              </button>
+                            ))}
+                            {(periph?.mixer.outputs ?? []).length === 0 && (
+                              <span className="m3-muted" style={{ fontSize: 12.5 }}>Open PC Dock &amp; Audio to inspect endpoints.</span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (key === "unread_notifications") {
+                      return (
+                        <div className="m3-card" key={key}>
+                          <div className="m3-card-head">
+                            <h3 className="m3-title"><Bell size={16} /> Notifications ({comms?.notifications.length ?? 0})</h3>
+                            <button className="m3-btn outlined" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={() => setTab("notifications")}>
+                              Open Hub
+                            </button>
+                          </div>
+                          {(comms?.notifications ?? []).length === 0 ? (
+                            <span className="m3-muted" style={{ fontSize: 12.5 }}>All caught up — zero unread phone notifications.</span>
+                          ) : (
+                            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                              {(comms?.notifications ?? []).slice(0, 3).map((n) => (
+                                <div key={n.key} className="m3-row" style={{ padding: "6px 10px", borderRadius: 12, background: "var(--md-surface-high)", fontSize: 12.5 }}>
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontWeight: 600 }}>{n.app_name}</div>
+                                    <div className="m3-muted" style={{ fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                      {n.title || n.text}
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+                    if (key === "quick_controls") {
+                      return (
+                        <div className="m3-card" key={key}>
+                          <div className="m3-card-head">
+                            <h3 className="m3-title"><Shield size={16} /> Quick Controls</h3>
+                            <button className="m3-btn outlined" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={() => setTab("mirror")}>
+                              Mirror &amp; Cam
+                            </button>
+                          </div>
+                          <div className="m3-row" style={{ padding: "3px 0" }}>
+                            <span style={{ fontSize: 12.5 }}>Windows Virtual Camera</span>
+                            <span className={`m3-mini-tag ${periph?.vcam.session_active ? "ok" : periph?.vcam.dll_built ? "accent" : "warn"}`}>
+                              {periph?.vcam.session_active ? "LIVE" : periph?.vcam.dll_built ? "Ready" : "Missing"}
+                            </span>
+                          </div>
+                          <div className="m3-row" style={{ padding: "3px 0" }}>
+                            <span style={{ fontSize: 12.5 }}>Virtual Mic Route (VB-Cable)</span>
+                            <span className={`m3-mini-tag ${periph?.mic.virtual_cable_name ? "ok" : "warn"}`}>
+                              {periph?.mic.virtual_cable_name ? "Detected" : "Optional"}
+                            </span>
+                          </div>
+                          <div className="m3-row" style={{ padding: "3px 0" }}>
+                            <span style={{ fontSize: 12.5 }}>Popup Privacy Mode</span>
+                            <span className="m3-mini-tag accent" style={{ textTransform: "capitalize" }}>
+                              {comms?.prefs.ultra_privacy_mode ? "Ultra-Private" : comms?.prefs.toast_privacy_style || "concise"}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (key === "dock_favorites") {
+                      return (
+                        <div className="m3-card m3-home-span-full" key={key}>
+                          <div className="m3-card-head">
+                            <h3 className="m3-title"><Sliders size={16} /> PC Quick Actions</h3>
+                            <button className="m3-btn outlined" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={() => setTab("dock")}>
+                              Full Dock
+                            </button>
+                          </div>
+                          <div className="m3-dock-fav-grid">
+                            <button className="m3-dock-fav-btn" onClick={() => invoke("execute_power_action", { action: "lock", commandId: null }).catch((e) => notify("warn", String(e)))}>
+                              <Lock size={14} /> Lock PC
+                            </button>
+                            <button className="m3-dock-fav-btn" onClick={() => invoke("execute_power_action", { action: "monitor_off", commandId: null }).catch((e) => notify("warn", String(e)))}>
+                              <MonitorOff size={14} /> Display Off
+                            </button>
+                            <button className="m3-dock-fav-btn" onClick={() => invoke("execute_power_action", { action: "sleep", commandId: null }).catch((e) => notify("warn", String(e)))}>
+                              <Moon size={14} /> Sleep
+                            </button>
+                            <button className="m3-dock-fav-btn" onClick={() => invoke("set_audio_volume", { targetId: "master", volume: null, muted: !(periph?.mixer.master_muted ?? false), setDefaultOutput: false }).then(refreshExtra).catch((e) => notify("warn", String(e)))}>
+                              <VolumeX size={14} /> {periph?.mixer.master_muted ? "Unmute" : "Mute"}
+                            </button>
+                            <button className="m3-dock-fav-btn" onClick={() => { invoke("start_sharedrop", { port: 53318 }); setTab("files"); }}>
+                              <Share2 size={14} /> ShareDrop
+                            </button>
+                            <button className="m3-dock-fav-btn" onClick={() => setTab("gallery")}>
+                              <ImageIcon size={14} /> Gallery
+                            </button>
+                            <button className="m3-dock-fav-btn" onClick={() => setTab("mirror")}>
+                              <MonitorSmartphone size={14} /> Mirror &amp; Cam
+                            </button>
+                            <button className="m3-dock-fav-btn" onClick={() => invoke("find_phone", { ringStart: true, ringerMode: null }).then(() => notify("info", "Ringing phone…")).catch((e) => notify("warn", String(e)))}>
+                              <Bell size={14} /> Ring Phone
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }
+                    return null;
+                  })}
+                </div>
 
                 {/* Pairing QR & Discovery shown inline ONLY when disconnected or manually toggled */}
                 {(!connected || showPairCard || pairing) && (
@@ -1986,38 +2249,90 @@ export default function App() {
         </div>
       )}
 
+      {/* Global Drag & Drop Overlay */}
+      {dragHover && (
+        <div className="m3-drop-overlay">
+          <div className="m3-drop-overlay-icon">
+            <Upload size={32} />
+          </div>
+          <div style={{ fontSize: 21, fontWeight: 700, letterSpacing: "-0.02em" }}>
+            {connected
+              ? `Drop ${dragCount > 1 ? `${dragCount} files` : "file"} to send to ${friendlyDeviceName(dash?.connection.peer_name, dash?.settings.device_friendly_names, dash?.connection.peer_device_id)}`
+              : `Drop ${dragCount > 1 ? `${dragCount} files` : "file"} to queue for phone`}
+          </div>
+          <div className="m3-muted" style={{ fontSize: 13.5 }}>
+            {connected
+              ? "Direct encrypted LAN/USB transfer · 100% uncompressed"
+              : "Ready to send with 1 click once your phone reconnects"}
+          </div>
+        </div>
+      )}
+
       {/* Customize Home Cards Drawer */}
       {homeCustomizeOpen && dash && (
         <div className="m3-drawer-backdrop" onClick={() => setHomeCustomizeOpen(false)}>
           <div className="m3-drawer" onClick={(e) => e.stopPropagation()}>
             <div className="m3-card-head">
               <div>
-                <h2 className="m3-title">Customize Home Screen</h2>
-                <span className="m3-muted" style={{ fontSize: 12 }}>Choose which widgets sit on your connected dashboard.</span>
+                <h2 className="m3-title">Customize Home Dashboard</h2>
+                <span className="m3-muted" style={{ fontSize: 12 }}>Show, hide, and reorder cards on your Home screen.</span>
               </div>
               <button className="m3-win-btn" onClick={() => setHomeCustomizeOpen(false)}><X size={16} /></button>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {HOME_CARD_OPTIONS.map(([key, label, desc]) => {
+              {homeCardOrder.map((key, idx) => {
+                const meta = HOME_CARD_OPTIONS.find(([k]) => k === key);
+                if (!meta) return null;
+                const [, label, desc] = meta;
                 const enabled = dash.settings.home_cards?.[key] !== false;
                 return (
-                  <div key={key} className="m3-row" style={{ padding: "8px 12px", borderRadius: 12, background: "var(--md-surface-high)" }}>
-                    <div style={{ paddingRight: 10 }}>
+                  <div key={key} className="m3-row" style={{ padding: "8px 12px", borderRadius: 12, background: "var(--md-surface-high)", gap: 8 }}>
+                    <div style={{ flex: 1, minWidth: 0, paddingRight: 6 }}>
                       <div style={{ fontWeight: 600, fontSize: 13 }}>{label}</div>
                       <div className="m3-muted" style={{ fontSize: 11.5 }}>{desc}</div>
                     </div>
-                    <M3Switch
-                      checked={enabled}
-                      label={label}
-                      onChange={() =>
-                        saveSettings({
-                          home_cards: { ...(dash.settings.home_cards || {}), [key]: !enabled },
-                        })
-                      }
-                    />
+                    <div style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+                      <button
+                        className="m3-win-btn"
+                        disabled={idx === 0}
+                        title="Move up"
+                        onClick={() => moveHomeCard(key, -1)}
+                      >
+                        <ArrowUp size={13} />
+                      </button>
+                      <button
+                        className="m3-win-btn"
+                        disabled={idx === homeCardOrder.length - 1}
+                        title="Move down"
+                        onClick={() => moveHomeCard(key, 1)}
+                      >
+                        <ArrowDown size={13} />
+                      </button>
+                      <M3Switch
+                        checked={enabled}
+                        label={label}
+                        onChange={() =>
+                          saveSettings({
+                            home_cards: { ...(dash.settings.home_cards || {}), [key]: !enabled },
+                          })
+                        }
+                      />
+                    </div>
                   </div>
                 );
               })}
+            </div>
+            <div className="m3-chips" style={{ justifyContent: "flex-end", marginTop: 10 }}>
+              <button
+                className="m3-btn outlined"
+                onClick={() => {
+                  const allOn: Record<string, boolean> = {};
+                  for (const k of DEFAULT_HOME_ORDER) allOn[k] = true;
+                  saveSettings({ home_cards: allOn, home_card_order: DEFAULT_HOME_ORDER });
+                }}
+              >
+                <RotateCcw size={13} /> Reset Default
+              </button>
             </div>
           </div>
         </div>

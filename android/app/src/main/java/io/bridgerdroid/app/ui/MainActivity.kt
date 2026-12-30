@@ -713,8 +713,15 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
         }
 
         fullScreenUpdate?.let { upd ->
+            var downloading by remember(upd.latestVersion) { mutableStateOf(false) }
+            var dlProgress by remember(upd.latestVersion) { mutableStateOf(0f) }
+            var dlStatus by remember(upd.latestVersion) { mutableStateOf("") }
+            var downloadedApk by remember(upd.latestVersion) { mutableStateOf<File?>(null) }
+            var dlError by remember(upd.latestVersion) { mutableStateOf<String?>(null) }
+            val dlgScope = rememberCoroutineScope()
+
             Dialog(
-                onDismissRequest = { fullScreenUpdate = null },
+                onDismissRequest = { if (!downloading) fullScreenUpdate = null },
                 properties = DialogProperties(usePlatformDefaultWidth = false)
             ) {
                 Surface(
@@ -744,7 +751,7 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                "Installed: v${upd.currentVersion}",
+                                "Installed: v${upd.currentVersion} · ${if (io.bridgerdroid.app.BuildConfig.IS_FULL_EDITION) "Full" else "Standard"} Edition",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -752,33 +759,108 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
                                 upd.notes.ifBlank { "New features, UI improvements, and bug fixes are ready to install." },
                                 style = MaterialTheme.typography.bodyLarge
                             )
+                            if (downloading || dlStatus.isNotBlank() || dlError != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (downloading) {
+                                            if (dlProgress > 0f) {
+                                                LinearProgressIndicator(
+                                                    progress = { dlProgress },
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            } else {
+                                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                            }
+                                        }
+                                        Text(
+                                            dlError ?: dlStatus.ifBlank { "Preparing download..." },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (dlError != null) MaterialTheme.colorScheme.error
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !downloading,
+                                onClick = {
+                                    val readyApk = downloadedApk
+                                    if (readyApk != null && readyApk.exists()) {
+                                        dlError = null
+                                        dlStatus = runCatching {
+                                            UpdateChecker.launchApkInstaller(context, readyApk)
+                                        }.getOrElse { "Could not open installer: ${it.message}" }
+                                        return@Button
+                                    }
+                                    downloading = true
+                                    dlError = null
+                                    dlProgress = 0f
+                                    dlStatus = "Starting download..."
+                                    dlgScope.launch {
+                                        val res = UpdateChecker.downloadAndVerifyApk(context, upd) { pct, msg ->
+                                            dlProgress = pct
+                                            dlStatus = msg
+                                        }
+                                        downloading = false
+                                        res.fold(
+                                            onSuccess = { apk ->
+                                                downloadedApk = apk
+                                                dlProgress = 1f
+                                                dlStatus = runCatching {
+                                                    UpdateChecker.launchApkInstaller(context, apk)
+                                                }.getOrElse { "Downloaded — tap Install Update (${it.message})" }
+                                            },
+                                            onFailure = { err ->
+                                                dlError = "Download failed: ${err.message}"
+                                            }
+                                        )
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    when {
+                                        downloading -> "Downloading..."
+                                        downloadedApk != null -> "Install Update"
+                                        else -> "Download & Install (v${upd.latestVersion})"
+                                    }
+                                )
+                            }
+                            OutlinedButton(
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     runCatching {
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.releaseUrl)))
                                     }
-                                    fullScreenUpdate = null
                                 }
                             ) {
-                                Text("Update Now")
+                                Text("Open Release Page (Browser)")
                             }
-                            OutlinedButton(
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = { fullScreenUpdate = null }
-                            ) {
-                                Text("Not Now")
-                            }
-                            TextButton(
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = {
-                                    prefs.edit().putString("skipped_update_ver", upd.latestVersion).apply()
-                                    fullScreenUpdate = null
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                TextButton(
+                                    enabled = !downloading,
+                                    onClick = { fullScreenUpdate = null }
+                                ) {
+                                    Text("Not Now")
                                 }
-                            ) {
-                                Text("Skip v${upd.latestVersion}")
+                                TextButton(
+                                    enabled = !downloading,
+                                    onClick = {
+                                        prefs.edit().putString("skipped_update_ver", upd.latestVersion).apply()
+                                        fullScreenUpdate = null
+                                    }
+                                ) {
+                                    Text("Skip v${upd.latestVersion}")
+                                }
                             }
                         }
                     }

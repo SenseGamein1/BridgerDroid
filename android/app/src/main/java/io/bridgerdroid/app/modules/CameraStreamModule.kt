@@ -473,10 +473,16 @@ class CameraStreamModule(
 
     private fun pickBestYuvSize(map: StreamConfigurationMap?, targetW: Int, targetH: Int): Size? {
         val sizes = map?.getOutputSizes(ImageFormat.YUV_420_888) ?: return null
+        val targetLong = maxOf(targetW, targetH)
+        val targetShort = minOf(targetW, targetH)
         val targetArea = targetW.toLong() * targetH.toLong()
         return sizes
-            .filter { it.width in 320..1280 && it.height in 240..720 }
-            .minByOrNull { abs(it.width.toLong() * it.height.toLong() - targetArea) }
+            .filter { maxOf(it.width, it.height) in 320..1920 && minOf(it.width, it.height) in 240..1080 }
+            .minByOrNull { s ->
+                val longDiff = abs(maxOf(s.width, s.height) - targetLong).toLong()
+                val shortDiff = abs(minOf(s.width, s.height) - targetShort).toLong()
+                abs(s.width.toLong() * s.height.toLong() - targetArea) + (longDiff + shortDiff) * 200L
+            }
             ?: sizes.minByOrNull { abs(it.width.toLong() * it.height.toLong() - targetArea) }
     }
 
