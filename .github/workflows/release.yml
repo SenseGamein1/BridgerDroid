@@ -152,27 +152,25 @@ jobs:
           VER="${TAG#v}"
           BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
 
-          # Create release with a plain-English download guide if it does not already exist
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             cat > /tmp/release-notes.md <<EOF
-          ## Quick Download Guide (Pick 1 for your PC + 1 for your Phone)
+          ## Quick Download Guide (You Only Need 2 Files: 1 for PC + 1 for Phone)
 
           | Your Device | Download | What it is |
           | :--- | :--- | :--- |
           | **Windows 10 / 11 PC** | [Windows Installer (.exe)](${BASE}/BridgerDroid_${VER}_x64-setup.exe) | **Most PC users start here.** Double-click to install. |
-          | **Android Phone (Recommended)** | [Android Standard (.apk)](${BASE}/BridgerDroid-${TAG}-standard.apk) | **Best for most users.** Play-Protect clean — no SMS/Call/Accessibility permissions. |
+          | **Android Phone (Recommended)** | [Android Standard (.apk)](${BASE}/BridgerDroid-${TAG}-standard.apk) | **Best for most users.** Play-Protect clean (zero SMS/Call/Accessibility permissions). |
           | **Android Phone (Power Users)** | [Android Full (.apk)](${BASE}/BridgerDroid-${TAG}-full.apk) \vert{} Optional edition adding Notification Mirroring, OTP Auto-Type, Auto-Clipboard & Calls/SMS. \vert{}
-          \vert{} **Mac (Apple Silicon M1–M4)** \vert{} [macOS App (.dmg)](${BASE}/BridgerDroid_${VER}_aarch64.dmg) \vert{} Open and drag BridgerDroid to Applications. \vert{}
-          \vert{} **Linux PC** \vert{} [AppImage](${BASE}/BridgerDroid_${VER}_amd64.AppImage) · [.deb (Ubuntu/Debian)](${BASE}/BridgerDroid_${VER}_amd64.deb) \vert{} Portable AppImage or Debian/Ubuntu package. \vert{}
+          \vert{} **Mac (Apple Silicon M1-M4)** \vert{} [macOS App (.dmg)](${BASE}/BridgerDroid_${VER}_aarch64.dmg) \vert{} Open and drag BridgerDroid to Applications. \vert{}
+          \vert{} **Linux PC** \vert{} [AppImage](${BASE}/BridgerDroid_${VER}_amd64.AppImage) / [.deb (Ubuntu/Debian)](${BASE}/BridgerDroid_${VER}_amd64.deb) \vert{} Portable AppImage or Debian/Ubuntu package. \vert{}
           \vert{} **Chrome / Edge / Brave (Optional)** \vert{} [Browser Extension (.zip)](${BASE}/BridgerDroid-ChromeExt.zip) | Right-click links/images to send to your phone. |
 
-          > **iPhone / iPad:** No app needed — use the built-in **Web ShareDrop** QR code inside Desktop BridgerDroid.
+          > **iPhone / iPad:** No app needed - use the built-in **Web ShareDrop** QR code inside Desktop BridgerDroid.
           > **Security:** Verify any download with [SHA256SUMS.txt](${BASE}/SHA256SUMS.txt).
           EOF
             gh release create "$TAG" --title "BridgerDroid ${TAG}" --notes-file /tmp/release-notes.md --generate-notes
           fi
 
-          # Upload with clear, human-readable GitHub display labels while keeping exact filenames for auto-updaters
           upload_labeled() {
             local file="$1"
             local label="$2"
@@ -182,13 +180,13 @@ jobs:
           }
 
           for f in *.exe; do
-            [ -f "$f" ] && upload_labeled "$f" "Windows 10/11 PC Installer — Recommended (${f})"
+            [ -f "$f" ] && upload_labeled "$f" "Windows 10/11 PC Installer - Recommended (${f})"
           done
           for f in *.AppImage; do
-            [ -f "$f" ] && upload_labeled "$f" "Linux PC — Portable App (${f})"
+            [ -f "$f" ] && upload_labeled "$f" "Linux PC - Portable App (${f})"
           done
           for f in *.deb; do
-            [ -f "$f" ] && upload_labeled "$f" "Linux PC — Ubuntu & Debian Installer (${f})"
+            [ -f "$f" ] && upload_labeled "$f" "Linux PC - Ubuntu & Debian Installer (${f})"
           done
           for f in *.dmg; do
             [ -f "$f" ] && upload_labeled "$f" "macOS Apple Silicon M1-M4 Installer (${f})"
@@ -196,14 +194,13 @@ jobs:
 
           if [ "$ANDROID_SIGNED" = "true" ]; then
             for f in *-standard.apk; do
-              [ -f "$f" ] && upload_labeled "$f" "Android Phone — Standard, Recommended & Play-Protect Clean (${f})"
+              [ -f "$f" ] && upload_labeled "$f" "Android Phone - Standard, Recommended & Play-Protect Clean (${f})"
             done
             for f in *-full.apk; do
-              [ -f "$f" ] && upload_labeled "$f" "Android Phone — Full Power Edition: Notifications, OTP & Auto-Clipboard (${f})"
+              [ -f "$f" ] && upload_labeled "$f" "Android Phone - Full Power Edition: Notifications, OTP & Auto-Clipboard (${f})"
             done
           fi
 
-          # Build or merge SHA256SUMS.txt without losing locally signed APK or ChromeExt checksums
           touch existing_sums.txt
           gh release download "$TAG" -p SHA256SUMS.txt -O existing_sums.txt 2>/dev/null || true
           touch new_sums.txt
@@ -217,6 +214,7 @@ jobs:
           fi
           python3 - <<'PY'
           from pathlib import Path
+          nl = chr(10)
           merged = {}
           for src in [Path('existing_sums.txt'), Path('new_sums.txt')]:
               if not src.exists():
@@ -226,10 +224,8 @@ jobs:
                   if len(parts) >= 2:
                       merged[parts[-1]] = f"{parts[0]}  {parts[-1]}"
           if merged:
-              Path('SHA256SUMS.txt').write_text('\
-'.join(merged[k] for k in sorted(merged)) + '\
-', encoding='utf-8')
+              Path('SHA256SUMS.txt').write_text(nl.join(merged[k] for k in sorted(merged)) + nl, encoding='utf-8')
           PY
           if [ -s SHA256SUMS.txt ]; then
-            upload_labeled "SHA256SUMS.txt" "Verify Downloads — SHA-256 Security Checksums (SHA256SUMS.txt)"
+            upload_labeled "SHA256SUMS.txt" "Verify Downloads - SHA-256 Security Checksums (SHA256SUMS.txt)"
           fi
