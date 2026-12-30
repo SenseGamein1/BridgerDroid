@@ -94,9 +94,9 @@ jobs:
         id: signing
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          ANDROID_STORE_PASSWORD:${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD:${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         working-directory: android
         run: |
           if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_STORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
@@ -118,7 +118,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleFullRelease assembleStandardRelease
           mkdir -p dist-apks
-          STD_APK=$(ls app/build/outputs/apk/standard/release/*.apk \vert{} head -n 1)
+          STD_APK=$(ls app/build/outputs/apk/standard/release/*.apk | head -n 1)
           FULL_APK=$(ls app/build/outputs/apk/full/release/*.apk | head -n 1)
           cp "$STD_APK" "dist-apks/BridgerDroid-${GITHUB_REF_NAME}-standard.apk"
           cp "$FULL_APK" "dist-apks/BridgerDroid-${GITHUB_REF_NAME}-full.apk"
@@ -142,16 +142,14 @@ jobs:
       - name: Attach labeled multi-platform assets to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          ANDROID_SIGNED:${{ needs.build-android.outputs.signed }}
+          ANDROID_SIGNED: ${{ needs.build-android.outputs.signed }}
         run: |
           mkdir -p flat-assets
           find release-artifacts -type f -exec cp -f {} flat-assets/ \;
           cd flat-assets
-
           TAG="${GITHUB_REF_NAME}"
           VER="${TAG#v}"
           BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
-
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             cat > /tmp/release-notes.md <<EOF
           ## Quick Download Guide (You Only Need 2 Files: 1 for PC + 1 for Phone)
@@ -160,17 +158,16 @@ jobs:
           | :--- | :--- | :--- |
           | **Windows 10 / 11 PC** | [Windows Installer (.exe)](${BASE}/BridgerDroid_${VER}_x64-setup.exe) | **Most PC users start here.** Double-click to install. |
           | **Android Phone (Recommended)** | [Android Standard (.apk)](${BASE}/BridgerDroid-${TAG}-standard.apk) | **Best for most users.** Play-Protect clean (zero SMS/Call/Accessibility permissions). |
-          | **Android Phone (Power Users)** | [Android Full (.apk)](${BASE}/BridgerDroid-${TAG}-full.apk) \vert{} Optional edition adding Notification Mirroring, OTP Auto-Type, Auto-Clipboard & Calls/SMS. \vert{}
-          \vert{} **Mac (Apple Silicon M1-M4)** \vert{} [macOS App (.dmg)](${BASE}/BridgerDroid_${VER}_aarch64.dmg) \vert{} Open and drag BridgerDroid to Applications. \vert{}
-          \vert{} **Linux PC** \vert{} [AppImage](${BASE}/BridgerDroid_${VER}_amd64.AppImage) / [.deb (Ubuntu/Debian)](${BASE}/BridgerDroid_${VER}_amd64.deb) \vert{} Portable AppImage or Debian/Ubuntu package. \vert{}
-          \vert{} **Chrome / Edge / Brave (Optional)** \vert{} [Browser Extension (.zip)](${BASE}/BridgerDroid-ChromeExt.zip) | Right-click links/images to send to your phone. |
+          | **Android Phone (Power Users)** | [Android Full (.apk)](${BASE}/BridgerDroid-${TAG}-full.apk) | Optional edition adding Notification Mirroring, OTP Auto-Type, Auto-Clipboard & Calls/SMS. |
+          | **Mac (Apple Silicon M1-M4)** | [macOS App (.dmg)](${BASE}/BridgerDroid_${VER}_aarch64.dmg) | Open and drag BridgerDroid to Applications. |
+          | **Linux PC** | [AppImage](${BASE}/BridgerDroid_${VER}_amd64.AppImage) / [.deb (Ubuntu/Debian)](${BASE}/BridgerDroid_${VER}_amd64.deb) | Portable AppImage or Debian/Ubuntu package. |
+          | **Chrome / Edge / Brave (Optional)** | [Browser Extension (.zip)](${BASE}/BridgerDroid-ChromeExt.zip) | Right-click links/images to send to your phone. |
 
           > **iPhone / iPad:** No app needed - use the built-in **Web ShareDrop** QR code inside Desktop BridgerDroid.
           > **Security:** Verify any download with [SHA256SUMS.txt](${BASE}/SHA256SUMS.txt).
           EOF
             gh release create "$TAG" --title "BridgerDroid ${TAG}" --notes-file /tmp/release-notes.md --generate-notes
           fi
-
           upload_labeled() {
             local file="$1"
             local label="$2"
@@ -178,7 +175,6 @@ jobs:
               gh release upload "$TAG" "${file}#${label}" --clobber
             fi
           }
-
           for f in *.exe; do
             [ -f "$f" ] && upload_labeled "$f" "Windows 10/11 PC Installer - Recommended (${f})"
           done
@@ -191,7 +187,6 @@ jobs:
           for f in *.dmg; do
             [ -f "$f" ] && upload_labeled "$f" "macOS Apple Silicon M1-M4 Installer (${f})"
           done
-
           if [ "$ANDROID_SIGNED" = "true" ]; then
             for f in *-standard.apk; do
               [ -f "$f" ] && upload_labeled "$f" "Android Phone - Standard, Recommended & Play-Protect Clean (${f})"
@@ -200,10 +195,8 @@ jobs:
               [ -f "$f" ] && upload_labeled "$f" "Android Phone - Full Power Edition: Notifications, OTP & Auto-Clipboard (${f})"
             done
           fi
-
-          touch existing_sums.txt
+          touch existing_sums.txt new_sums.txt
           gh release download "$TAG" -p SHA256SUMS.txt -O existing_sums.txt 2>/dev/null || true
-          touch new_sums.txt
           for f in *.exe *.AppImage *.deb *.dmg; do
             [ -f "$f" ] && sha256sum "$f" >> new_sums.txt
           done
@@ -212,19 +205,19 @@ jobs:
               [ -f "$f" ] && sha256sum "$f" >> new_sums.txt
             done
           fi
-          python3 - <<'PY'
+          python3 - <<"PY"
           from pathlib import Path
           nl = chr(10)
           merged = {}
-          for src in [Path('existing_sums.txt'), Path('new_sums.txt')]:
+          for src in [Path("existing_sums.txt"), Path("new_sums.txt")]:
               if not src.exists():
                   continue
-              for line in src.read_text(encoding='utf-8', errors='ignore').splitlines():
+              for line in src.read_text(encoding="utf-8", errors="ignore").splitlines():
                   parts = line.strip().split()
                   if len(parts) >= 2:
                       merged[parts[-1]] = f"{parts[0]}  {parts[-1]}"
           if merged:
-              Path('SHA256SUMS.txt').write_text(nl.join(merged[k] for k in sorted(merged)) + nl, encoding='utf-8')
+              Path("SHA256SUMS.txt").write_text(nl.join(merged[k] for k in sorted(merged)) + nl, encoding="utf-8")
           PY
           if [ -s SHA256SUMS.txt ]; then
             upload_labeled "SHA256SUMS.txt" "Verify Downloads - SHA-256 Security Checksums (SHA256SUMS.txt)"
