@@ -1,1 +1,1 @@
-Zero-bloat Windows 11 <-> Android continuity, Dock, Gallery & Mirroring.
+Local-first PC sync: mirroring, virtual webcam, clipboard, gallery & file drop.
