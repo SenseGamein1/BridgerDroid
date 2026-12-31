@@ -5,15 +5,9 @@ import {
   Camera,
   Copy,
   ExternalLink,
-  Pause,
-  Play,
   Shield,
-  SkipBack,
-  SkipForward,
   Smartphone,
   VideoOff,
-  Volume2,
-  VolumeX,
   X,
 } from "lucide-react";
 import type {
@@ -21,7 +15,6 @@ import type {
   CommsSnapshotDto,
   DashboardSnapshot,
   GallerySnapshotDto,
-  PeripheralsSnapshotDto,
 } from "../types";
 import { friendlyDeviceName } from "./M3Controls";
 import { applyMaterialYouTheme } from "../theme";
@@ -42,7 +35,6 @@ export function TrayFlyout() {
   const [comms, setComms] = useState<CommsSnapshotDto | null>(null);
   const [gallery, setGallery] = useState<GallerySnapshotDto | null>(null);
   const [clips, setClips] = useState<ClipboardHistoryItem[]>([]);
-  const [periph, setPeriph] = useState<PeripheralsSnapshotDto | null>(null);
   const [toast, setToast] = useState("");
 
   const ping = (msg: string) => {
@@ -55,7 +47,6 @@ export function TrayFlyout() {
     invoke<CommsSnapshotDto>("get_comms_snapshot").then(setComms).catch(() => {});
     invoke<GallerySnapshotDto>("get_gallery_snapshot").then(setGallery).catch(() => {});
     invoke<ClipboardHistoryItem[]>("get_clipboard_history").then((l) => setClips(l.slice(0, 3))).catch(() => {});
-    invoke<PeripheralsSnapshotDto>("get_peripherals_snapshot").then(setPeriph).catch(() => {});
   };
 
   useEffect(() => {
@@ -277,89 +268,6 @@ export function TrayFlyout() {
                   {c.kind === "image" ? `Image (${c.text})` : c.text}
                 </span>
                 <Copy size={12} />
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="m3-flyout-media">
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontWeight: 600, fontSize: 12.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-              {comms?.pc_media.title || "No media playing"}
-            </div>
-            <div className="m3-muted" style={{ fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-              {comms?.pc_media.artist || "Now Playing"}
-            </div>
-          </div>
-          <div style={{ display: "flex", alignItems: "center" }}>
-            <button className="m3-win-btn" onClick={() => invoke("control_pc_media", { action: "prev" })}>
-              <SkipBack size={13} />
-            </button>
-            <button className="m3-win-btn" onClick={() => invoke("control_pc_media", { action: "play_pause" })}>
-              {comms?.pc_media.is_playing ? <Pause size={14} /> : <Play size={14} />}
-            </button>
-            <button className="m3-win-btn" onClick={() => invoke("control_pc_media", { action: "next" })}>
-              <SkipForward size={13} />
-            </button>
-          </div>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
-          <button
-            className="m3-win-btn"
-            style={{ width: 26, height: 26 }}
-            onClick={() =>
-              invoke("set_audio_volume", {
-                targetId: "__master__",
-                volume: null,
-                muted: !(periph?.mixer.master_muted ?? false),
-                setDefaultOutput: false,
-              }).then(refresh)
-            }
-          >
-            {periph?.mixer.master_muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-          </button>
-          <input
-            type="range"
-            className="m3-range"
-            min={0}
-            max={1}
-            step={0.02}
-            value={periph?.mixer.master_volume ?? 0.5}
-            onChange={(e) =>
-              invoke("set_audio_volume", {
-                targetId: "__master__",
-                volume: Number(e.target.value),
-                muted: null,
-                setDefaultOutput: false,
-              }).then(refresh)
-            }
-          />
-          <span className="m3-muted m3-num" style={{ fontSize: 11, width: 32, textAlign: "right" }}>
-            {Math.round((periph?.mixer.master_volume ?? 0.5) * 100)}%
-          </span>
-        </div>
-        {(periph?.mixer.outputs ?? []).length > 1 && (
-          <div style={{ display: "flex", gap: 5, marginTop: 7, overflowX: "auto" }}>
-            {(periph?.mixer.outputs ?? []).slice(0, 3).map((ep) => (
-              <button
-                key={ep.endpoint_id}
-                className={`m3-swatch ${ep.is_default ? "active" : ""}`}
-                style={{ fontSize: 10.5, padding: "3px 8px", whiteSpace: "nowrap" }}
-                onClick={() =>
-                  invoke("set_audio_volume", {
-                    targetId: ep.endpoint_id,
-                    volume: null,
-                    muted: null,
-                    setDefaultOutput: true,
-                  }).then(() => {
-                    refresh();
-                    ping(`Audio → ${ep.name.split("(")[0].trim()}`);
-                  })
-                }
-              >
-                {ep.name.split("(")[0].trim()}
               </button>
             ))}
           </div>

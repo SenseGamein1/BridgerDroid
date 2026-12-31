@@ -76,9 +76,9 @@ iPhone / iPad work with zero install via built-in <strong>Web ShareDrop</strong>
   <img src="docs/screenshots/desktop-home.png" width="92%" alt="BridgerDroid Desktop Home Cockpit — Quick Drop Zone, Ongoing Events & Live Telemetry" />
 </p>
 
-| PC Dock &amp; Core Audio Mixer | Hardware Screen Mirroring &amp; Interactive Controls |
+| Phone Dock Customizer &amp; Termux Hooks | Hardware Screen Mirroring &amp; Interactive Controls |
 | :---: | :---: |
-| ![PC Dock & Audio](docs/screenshots/desktop-dock.png) | ![Mirror & Controls](docs/screenshots/desktop-mirror.png) |
+| ![Phone Dock Customizer](docs/screenshots/desktop-dock.png) | ![Mirror & Controls](docs/screenshots/desktop-mirror.png) |
 
 | Windows Virtual Camera (Win 10 &amp; 11) | 1-Tap Wireless Headset &amp; PC Second Screen |
 | :---: | :---: |

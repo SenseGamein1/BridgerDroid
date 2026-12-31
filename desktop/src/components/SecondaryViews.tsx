@@ -38,7 +38,6 @@ import {
   Upload,
   Video,
   Volume2,
-  VolumeX,
   Wand2,
   X,
   Zap,
@@ -56,47 +55,6 @@ import type {
 } from "../types";
 
 type NotifyFn = (kind: "info" | "warn" | "err", text: string) => void;
-
-const WORKSPACE_SCENES = [
-  {
-    id: "focus",
-    label: "Focus Mode",
-    desc: "Switch audio to Speakers, Master 55%, enable DND",
-    json: JSON.stringify({
-      steps: [
-        { kind: "audio_output", target: "speaker" },
-        { kind: "volume", target: "__master__", value: 0.55 },
-        { kind: "dnd", value: true },
-      ],
-    }),
-  },
-  {
-    id: "gaming",
-    label: "Gaming Mode",
-    desc: "Headphones 90%, Discord 100%, Spotify 30%, DND ON",
-    json: JSON.stringify({
-      steps: [
-        { kind: "audio_output", target: "headphone" },
-        { kind: "volume", target: "__master__", value: 0.9 },
-        { kind: "volume", target: "discord", value: 1.0 },
-        { kind: "volume", target: "spotify", value: 0.3 },
-        { kind: "dnd", value: true },
-      ],
-    }),
-  },
-  {
-    id: "chill",
-    label: "Chill / Break",
-    desc: "Master 60%, toggle media Play/Pause, DND OFF",
-    json: JSON.stringify({
-      steps: [
-        { kind: "volume", target: "__master__", value: 0.6 },
-        { kind: "media", target: "play_pause" },
-        { kind: "dnd", value: false },
-      ],
-    }),
-  },
-];
 
 function monthLabel(sec: number): string {
   if (!sec) return "Older";
@@ -1150,10 +1108,16 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div className="m3-card">
         <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
-          <h2 className="m3-title">
-            <Layers size={17} /> One-Tap Workspace Scenes
-          </h2>
+          <div>
+            <h2 className="m3-title">
+              <Sliders size={17} /> Phone Dock Customizer
+            </h2>
+            <span className="m3-muted" style={{ fontSize: 12 }}>
+              Design the shortcut pages &amp; tiles shown on your Android phone&apos;s PC Dock and Desk Stand. Live Windows volume sliders &amp; Workspace Scenes run directly on your phone.
+            </span>
+          </div>
           <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+            {focusName && <span className="m3-mini-tag accent">Auto-switch: {focusName}</span>}
             <button
               className="m3-btn outlined"
               onClick={() =>
@@ -1181,68 +1145,7 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
             </button>
           </div>
         </div>
-        <div className="m3-bento" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
-          {WORKSPACE_SCENES.map((sc) => (
-            <button
-              key={sc.id}
-              className="m3-dock-tile"
-              style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}
-              onClick={() =>
-                invoke("run_workspace_scene", { sceneJson: sc.json })
-                  .then(() => notify("info", `Activated ${sc.label}`))
-                  .catch((e) => notify("warn", String(e)))
-              }
-            >
-              <span
-                className="m3-dock-icon"
-                style={{
-                  background: "color-mix(in srgb, var(--md-primary) 16%, transparent)",
-                  color: "var(--md-primary)",
-                }}
-              >
-                <Play size={15} />
-              </span>
-              <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
-                <strong style={{ fontSize: 13.5 }}>{sc.label}</strong>
-                <span className="m3-muted" style={{ fontSize: 11.5, lineHeight: 1.4 }}>{sc.desc}</span>
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="m3-bento">
-        <div className="m3-card">
-          <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
-            <h2 className="m3-title">
-              <Sliders size={17} /> PC Dock Pages
-            </h2>
-            <div className="m3-chips" style={{ flexWrap: "wrap" }}>
-              {focusName && <span className="m3-mini-tag accent">Auto-switch: {focusName}</span>}
-              <button className="m3-btn outlined" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => setAddingTile((v) => !v)}>
-                <Plus size={13} /> Add Tile
-              </button>
-              <button className={`m3-btn ${editMode ? "tonal" : "outlined"}`} style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => setEditMode((v) => !v)}>
-                {editMode ? "Done" : "Edit"}
-              </button>
-            </div>
-          </div>
-          {addingTile && (
-            <div className="m3-card tonal" style={{ padding: 12, gap: 8 }}>
-              <div className="m3-fields-row">
-                <input className="m3-select" placeholder="Tile label (e.g. Mute Mic)" value={newLabel} onChange={(e) => setNewLabel(e.target.value)} />
-                <input className="m3-select" placeholder="Payload (e.g. Ctrl+Shift+M)" value={newPayload} onChange={(e) => setNewPayload(e.target.value)} />
-              </div>
-              <div className="m3-chips" style={{ flexWrap: "wrap" }}>
-                {(["hotkey", "power", "media", "url"] as const).map((k) => (
-                  <button key={k} className={`m3-swatch ${newKind === k ? "active" : ""}`} style={{ textTransform: "capitalize" }} onClick={() => setNewKind(k)}>
-                    {k}
-                  </button>
-                ))}
-                <button className="m3-btn" style={{ padding: "5px 14px", fontSize: 12 }} onClick={handleAddTile}>Save Tile</button>
-              </div>
-            </div>
-          )}
+        <div className="m3-card-head" style={{ flexWrap: "wrap", paddingTop: 4 }}>
           <div className="m3-chips" style={{ flexWrap: "wrap" }}>
             {(dock?.pages ?? []).map((p, idx) => {
               const short = p.name
@@ -1261,157 +1164,75 @@ export function DockAudioView({ notify }: { notify: NotifyFn }) {
               );
             })}
           </div>
-          {page && (
-            <div className="m3-dock-grid">
-              {page.tiles.map((t) => {
-                const IconComp = dockTileIcon(t.id, t.label, t.action_kind);
-                return (
-                  <div key={t.id} className="m3-dock-tile" style={{ position: "relative" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                      <span
-                        className="m3-dock-icon"
-                        style={{
-                          background: `color-mix(in srgb, ${t.color || "#727CF5"} 18%, transparent)`,
-                          color: t.color || "var(--md-primary)",
-                        }}
-                      >
-                        <IconComp size={16} />
-                      </span>
-                      {editMode && (
-                        <button className="m3-win-btn close" title="Remove tile" onClick={() => handleDeleteTile(t.id)}>
-                          <Trash2 size={12} />
-                        </button>
-                      )}
-                    </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 5, minWidth: 0 }}>
-                      <strong style={{ fontSize: 13.5, letterSpacing: "-0.01em" }}>{t.label}</strong>
-                      <KeycapRow actionKind={t.action_kind} payload={t.payload} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <div className="m3-card">
-          <h2 className="m3-title">
-            <Volume2 size={17} /> Per-App Windows Audio Mixer
-          </h2>
-          <div className="m3-row">
-            <strong>Master</strong>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, width: "62%" }}>
-              <button
-                className="m3-win-btn"
-                title={snap?.mixer.master_muted ? "Unmute Master" : "Mute Master"}
-                onClick={() =>
-                  invoke("set_audio_volume", {
-                    targetId: "__master__",
-                    volume: null,
-                    muted: !(snap?.mixer.master_muted ?? false),
-                    setDefaultOutput: false,
-                  }).then(load)
-                }
-              >
-                {snap?.mixer.master_muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-              </button>
-              <input
-                type="range"
-                className="m3-range"
-                min={0}
-                max={1}
-                step={0.02}
-                value={snap?.mixer.master_volume ?? 0.5}
-                onChange={(e) =>
-                  invoke("set_audio_volume", {
-                    targetId: "__master__",
-                    volume: Number(e.target.value),
-                    muted: null,
-                    setDefaultOutput: false,
-                  }).then(load)
-                }
-              />
-              <span className="m3-muted m3-num" style={{ width: 34, textAlign: "right" }}>
-                {Math.round((snap?.mixer.master_volume ?? 0) * 100)}%
-              </span>
-            </div>
+          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+            <button className="m3-btn outlined" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => setAddingTile((v) => !v)}>
+              <Plus size={13} /> Add Tile
+            </button>
+            <button className={`m3-btn ${editMode ? "tonal" : "outlined"}`} style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => setEditMode((v) => !v)}>
+              {editMode ? "Done" : "Edit"}
+            </button>
           </div>
-          {(snap?.mixer.sessions ?? []).length === 0 ? (
-            <div className="m3-card tonal" style={{ padding: 12, textAlign: "center" }}>
-              <span className="m3-muted" style={{ fontSize: 12 }}>
-                No apps are playing audio right now — sliders appear here automatically when media starts.
-              </span>
+        </div>
+        {addingTile && (
+          <div className="m3-card tonal" style={{ padding: 12, gap: 8 }}>
+            <div className="m3-fields-row">
+              <input className="m3-select" placeholder="Tile label (e.g. Mute Mic)" value={newLabel} onChange={(e) => setNewLabel(e.target.value)} />
+              <input className="m3-select" placeholder="Payload (e.g. Ctrl+Shift+M)" value={newPayload} onChange={(e) => setNewPayload(e.target.value)} />
             </div>
-          ) : (snap?.mixer.sessions ?? []).map((s) => (
-            <div className="m3-row" key={s.session_id}>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 140 }}>
-                {s.app_name}
-              </span>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, width: "62%" }}>
-                <button
-                  className="m3-win-btn"
-                  onClick={() =>
-                    invoke("set_audio_volume", {
-                      targetId: s.session_id,
-                      volume: null,
-                      muted: !s.muted,
-                      setDefaultOutput: false,
-                    }).then(load)
-                  }
-                >
-                  {s.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                </button>
-                <input
-                  type="range"
-                  className="m3-range"
-                  min={0}
-                  max={1}
-                  step={0.02}
-                  value={s.volume}
-                  onChange={(e) =>
-                    invoke("set_audio_volume", {
-                      targetId: s.session_id,
-                      volume: Number(e.target.value),
-                      muted: null,
-                      setDefaultOutput: false,
-                    }).then(load)
-                  }
-                />
-                <span className="m3-muted m3-num" style={{ width: 34, textAlign: "right" }}>
-                  {Math.round(s.volume * 100)}%
-                </span>
-              </div>
-            </div>
-          ))}
-          <div style={{ borderTop: "1px solid color-mix(in srgb, var(--md-outline) 26%, transparent)", paddingTop: 10 }}>
-            <strong style={{ fontSize: 12.5 }}>Output Device</strong>
-            <div className="m3-chips" style={{ flexWrap: "wrap", marginTop: 6 }}>
-              {(snap?.mixer.outputs ?? []).map((o) => (
-                <button
-                  key={o.endpoint_id}
-                  className={`m3-swatch ${o.is_default ? "active" : ""}`}
-                  style={{ fontSize: 11.5 }}
-                  onClick={() =>
-                    invoke("set_audio_volume", {
-                      targetId: o.endpoint_id,
-                      volume: null,
-                      muted: null,
-                      setDefaultOutput: true,
-                    }).then(load)
-                  }
-                >
-                  {o.name}
+            <div className="m3-chips" style={{ flexWrap: "wrap" }}>
+              {(["hotkey", "power", "media", "url"] as const).map((k) => (
+                <button key={k} className={`m3-swatch ${newKind === k ? "active" : ""}`} style={{ textTransform: "capitalize" }} onClick={() => setNewKind(k)}>
+                  {k}
                 </button>
               ))}
+              <button className="m3-btn" style={{ padding: "5px 14px", fontSize: 12 }} onClick={handleAddTile}>Save Tile</button>
             </div>
           </div>
-        </div>
+        )}
+        {page && (
+          <div className="m3-dock-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(195px, 1fr))" }}>
+            {page.tiles.map((t) => {
+              const IconComp = dockTileIcon(t.id, t.label, t.action_kind);
+              return (
+                <div key={t.id} className="m3-dock-tile" style={{ position: "relative" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <span
+                      className="m3-dock-icon"
+                      style={{
+                        background: `color-mix(in srgb, ${t.color || "#727CF5"} 18%, transparent)`,
+                        color: t.color || "var(--md-primary)",
+                      }}
+                    >
+                      <IconComp size={16} />
+                    </span>
+                    {editMode && (
+                      <button className="m3-win-btn close" title="Remove tile" onClick={() => handleDeleteTile(t.id)}>
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 5, minWidth: 0 }}>
+                    <strong style={{ fontSize: 13.5, letterSpacing: "-0.01em" }}>{t.label}</strong>
+                    <KeycapRow actionKind={t.action_kind} payload={t.payload} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <div className="m3-card">
-        <h2 className="m3-title">
-          <Terminal size={17} /> Termux Power-User Hook
-        </h2>
+        <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
+          <div>
+            <h2 className="m3-title">
+              <Terminal size={17} /> Termux Power-User Hook (Runs on Android)
+            </h2>
+            <span className="m3-muted" style={{ fontSize: 12 }}>
+              Trigger Termux scripts on your phone straight from this PC (requires Full APK + Termux RUN_COMMAND).
+            </span>
+          </div>
+        </div>
         <div className="m3-fields-row">
           <div className="m3-field">
             <label>Script Path on Android</label>

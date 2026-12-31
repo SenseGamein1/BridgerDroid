@@ -7,13 +7,18 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  Battery,
+  BatteryCharging,
   Bell,
+  BellRing,
   Camera,
   Check,
   CheckCircle2,
   ClipboardCopy,
+  Cpu,
   FolderOpen,
   Globe,
+  HardDrive,
   HeartPulse,
   HelpCircle,
   Image as ImageIcon,
@@ -21,18 +26,13 @@ import {
   Laptop,
   LayoutGrid,
   Link2,
-  Lock,
   Mail,
   Minus,
-  MonitorOff,
   MonitorSmartphone,
-  Moon,
   Palette,
-  Pause,
   Pencil,
   PhoneCall,
   Pin,
-  Play,
   QrCode,
   RefreshCw,
   RotateCcw,
@@ -42,20 +42,18 @@ import {
   Share2,
   Shield,
   ShieldAlert,
-  SkipBack,
-  SkipForward,
   Sliders,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Square,
   StickyNote,
+  Thermometer,
   Trash2,
   Undo2,
   Upload,
   Usb,
   VideoOff,
-  Volume2,
-  VolumeX,
   Wifi,
   X,
 } from "lucide-react";
@@ -114,7 +112,7 @@ const TAB_META: Record<NavTab, { title: string; subtitle: string }> = {
   clipboard: { title: "Clipboard & OTP", subtitle: "Zero-button two-way sync, smart chips & Paste Stack" },
   gallery: { title: "Gallery", subtitle: "MediaStore photos & videos — 100% uncompressed originals" },
   files: { title: "Files & ShareDrop", subtitle: "LAN QR portal, folder watcher & APK sideloader" },
-  dock: { title: "PC Dock & Audio", subtitle: "Workspace scenes, Core Audio mixer, .bdeck & Termux" },
+  dock: { title: "Phone Dock", subtitle: "Customize dock tiles, .bdeck decks & Termux hooks for your Android phone" },
   mirror: { title: "Mirror & Cam", subtitle: "H.264 mirroring, Virtual Camera, RNNoise Mic & Multi Control" },
   health: { title: "Health & Logs", subtitle: "Firewall, ADB permission booster, ping & live diagnostics" },
   settings: { title: "Settings", subtitle: "Material You wallpaper sync, Game Mode, Battery Guardian & updates" },
@@ -506,18 +504,6 @@ export default function App() {
         run: toggleMultiControl,
       },
       {
-        id: "act_lock",
-        label: "Lock PC",
-        category: "Power",
-        run: () => invoke("execute_power_action", { action: "lock", commandId: null }),
-      },
-      {
-        id: "act_mon",
-        label: "Turn Off Monitor",
-        category: "Power",
-        run: () => invoke("execute_power_action", { action: "monitor_off", commandId: null }),
-      },
-      {
         id: "act_sd",
         label: "Start Zero-Install ShareDrop Portal",
         category: "Files",
@@ -539,20 +525,6 @@ export default function App() {
         run: () => setFeedbackOpen(true),
       }
     );
-    for (const ep of periph?.mixer.outputs ?? []) {
-      base.push({
-        id: `out_${ep.endpoint_id}`,
-        label: `Audio Output → ${ep.name}`,
-        category: "Audio",
-        run: () =>
-          invoke("set_audio_volume", {
-            targetId: ep.endpoint_id,
-            volume: null,
-            muted: null,
-            setDefaultOutput: true,
-          }).then(() => notify("info", `Switched output to ${ep.name}`)),
-      });
-    }
     for (const c of clipHistory.slice(0, 4)) {
       if (c.kind === "text" && c.text) {
         base.push({
@@ -567,7 +539,7 @@ export default function App() {
       }
     }
     return base;
-  }, [clipHistory, comms, notify, openScratchpad, periph?.mixer.outputs, refreshCore, toggleMultiControl]);
+  }, [clipHistory, comms, notify, openScratchpad, refreshCore, toggleMultiControl]);
 
   const connected = dash?.connection.connected ?? false;
   useEffect(() => {
@@ -659,7 +631,6 @@ export default function App() {
     "ongoing_events",
     "recent_captures",
     "latest_clipboard",
-    "audio_output",
     "unread_notifications",
     "quick_controls",
     "dock_favorites",
@@ -670,10 +641,9 @@ export default function App() {
     ["ongoing_events", "Live Ongoing Events", "Timers, deliveries, and active phone tasks"],
     ["recent_captures", "Recent Phone Captures", "Last 4 photos & screenshots with 1-click copy"],
     ["latest_clipboard", "Latest Clipboard", "Most recent copied text or image"],
-    ["audio_output", "Audio Output Switcher", "Quick speaker / headphone toggle on Home"],
     ["unread_notifications", "Unread Notifications", "Compact glance of recent phone alerts"],
-    ["quick_controls", "Quick Controls Summary", "Virtual Cam, VB-Cable & Privacy status"],
-    ["dock_favorites", "PC Quick Actions", "1-click Lock, Display Off, Sleep, Mute & ShareDrop shortcuts"],
+    ["quick_controls", "Readiness & Privacy", "Virtual Cam, VB-Cable & Privacy status"],
+    ["dock_favorites", "Phone & App Shortcuts", "Quick jumps to Ring Phone, Gallery, ShareDrop, Mirror & Dock"],
   ];
 
   const homeCardOrder = useMemo(() => {
@@ -741,7 +711,7 @@ export default function App() {
     ["clipboard", "Clipboard & OTP"],
     ["gallery", "Gallery"],
     ["sharedrop", "Files & ShareDrop"],
-    ["pc_dock", "PC Dock & Audio"],
+    ["pc_dock", "Phone Dock"],
     ["peripherals", "Mirror & Cam"],
   ];
 
@@ -1000,13 +970,14 @@ export default function App() {
             {/* === TAB: HOME (ACTIVE DAILY COCKPIT) === */}
             {tab === "home" && (
               <>
-                <div className={`m3-card ${connected ? "hero-connected" : "hero"}`}>
-                  <div className="m3-card-head" style={{ flexWrap: "wrap" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                      <div style={{ width: 48, height: 48, borderRadius: 16, background: "rgba(255,255,255,0.12)", display: "grid", placeItems: "center" }}>
-                        <Smartphone size={24} />
+                <div className={`m3-card ${connected ? "hero-connected m3-hero-v2" : "hero m3-hero-v2"}`}>
+                  {/* Row 1: Phone Identity + Setup/Customize neatly pinned beside phone name */}
+                  <div className="m3-hero-top">
+                    <div className="m3-hero-id">
+                      <div className="m3-hero-avatar">
+                        <Smartphone size={23} />
                       </div>
-                      <div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
                         {editingName && dash?.connection.peer_device_id ? (
                           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                             <input
@@ -1046,8 +1017,8 @@ export default function App() {
                             </button>
                           </div>
                         ) : (
-                          <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                            <h2 style={{ margin: 0, fontSize: 20 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, letterSpacing: "-0.02em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                               {connected
                                 ? friendlyDeviceName(dash?.connection.peer_name, dash?.settings.device_friendly_names, dash?.connection.peer_device_id)
                                 : "Ready to Connect"}
@@ -1055,7 +1026,7 @@ export default function App() {
                             {connected && (
                               <button
                                 className="m3-win-btn"
-                                style={{ width: 24, height: 24, opacity: 0.72 }}
+                                style={{ width: 24, height: 24, opacity: 0.72, flexShrink: 0 }}
                                 title="Rename device"
                                 onClick={() => {
                                   setNameDraft(friendlyDeviceName(dash?.connection.peer_name, dash?.settings.device_friendly_names, dash?.connection.peer_device_id));
@@ -1067,17 +1038,19 @@ export default function App() {
                             )}
                           </div>
                         )}
-                        <div className="m3-num" style={{ opacity: 0.85, fontSize: 13, fontWeight: 450, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        <div className="m3-hero-status m3-num">
                           {connected ? (
                             <>
+                              <span className="m3-hero-live-dot" />
                               <span>{isAdbWifi ? "ADB Wi-Fi" : isUsb ? "USB Direct" : "Encrypted LAN"}</span>
                               {rtt != null && (
                                 <>
-                                  {" · "}
-                                  <span style={{ display: "inline-block", minWidth: 48, textAlign: "center" }}>{rtt} ms</span>
+                                  <span style={{ opacity: 0.45 }}>·</span>
+                                  <span style={{ display: "inline-block", minWidth: 46, textAlign: "center" }}>{rtt} ms</span>
                                 </>
                               )}
-                              {" · Live continuity active"}
+                              <span style={{ opacity: 0.45 }}>·</span>
+                              <span>Synced</span>
                             </>
                           ) : (
                             "Scan QR code below or plug in USB with Debugging enabled."
@@ -1085,76 +1058,22 @@ export default function App() {
                         </div>
                       </div>
                     </div>
-                    <div className="m3-chips" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
+                    <div className="m3-hero-head-actions">
                       {connected ? (
                         <>
                           <button
-                            className="m3-btn tonal"
-                            onClick={() =>
-                              invoke("capture_and_send_screenshot")
-                                .then(() => notify("info", "Captured PC screenshot → phone"))
-                                .catch((e) => notify("warn", String(e)))
-                            }
+                            className="m3-hero-pill-btn"
+                            onClick={() => setSetupDrawerOpen(true)}
+                            title="Connection diagnostics, USB tunnel & hardware readiness"
                           >
-                            <Camera size={14} /> PC Shot
+                            <SlidersHorizontal size={13} /> Device &amp; Setup
                           </button>
                           <button
-                            className={`m3-btn ${meetingOn ? "" : "tonal"}`}
-                            title="Toggle Meeting Mode (Ultra-Private Toasts + DND Sync)"
-                            onClick={() =>
-                              invoke("set_meeting_mode", { enabled: !meetingOn })
-                                .then(() => {
-                                  refreshCore();
-                                  notify("info", !meetingOn ? "Meeting Mode ON (Stealth + DND)" : "Meeting Mode OFF");
-                                })
-                                .catch((e) => notify("warn", String(e)))
-                            }
+                            className="m3-hero-pill-btn subtle"
+                            onClick={() => setHomeCustomizeOpen(true)}
+                            title="Choose & reorder Home cards"
                           >
-                            <VideoOff size={14} /> {meetingOn ? "Meeting ON" : "Meeting"}
-                          </button>
-                          <button
-                            className="m3-btn tonal m3-num"
-                            style={{ minWidth: 96, justifyContent: "center" }}
-                            disabled={pingBusy}
-                            title="Send live Ping and measure round-trip latency"
-                            onClick={() => {
-                              if (pingBusy) return;
-                              setPingBusy(true);
-                              invoke<number>("test_connection_ping")
-                                .then((ms) => {
-                                  const txt = `Pong · ${ms} ms`;
-                                  setPingLabel(txt);
-                                  notify("info", `Ping reply in ${ms} ms`);
-                                  if (pingTimerRef.current !== null) window.clearTimeout(pingTimerRef.current);
-                                  pingTimerRef.current = window.setTimeout(() => {
-                                    setPingLabel(null);
-                                    pingTimerRef.current = null;
-                                  }, 3500);
-                                })
-                                .catch((e) => notify("warn", String(e)))
-                                .finally(() => setPingBusy(false));
-                            }}
-                          >
-                            {pingBusy ? "Pinging…" : pingLabel || "Ping"}
-                          </button>
-                          <button
-                            className={`m3-btn ${urlBeamOpen ? "" : "tonal"}`}
-                            title="Beam a URL straight to your phone browser"
-                            onClick={() => setUrlBeamOpen((v) => !v)}
-                          >
-                            <Link2 size={14} /> Beam URL
-                          </button>
-                          <button className="m3-btn tonal" onClick={() => invoke("find_phone", { ringStart: true, ringerMode: null })}>
-                            Ring
-                          </button>
-                          <button className="m3-btn tonal" onClick={openScratchpad}>
-                            <StickyNote size={14} /> Scratchpad
-                          </button>
-                          <button className="m3-btn outlined" onClick={() => setHomeCustomizeOpen(true)} title="Choose which cards appear on Home">
-                            Customize
-                          </button>
-                          <button className="m3-btn outlined" onClick={() => setSetupDrawerOpen(true)}>
-                            Device &amp; Setup
+                            <LayoutGrid size={13} /> Customize
                           </button>
                         </>
                       ) : (
@@ -1169,45 +1088,130 @@ export default function App() {
                           >
                             <QrCode size={15} /> Show Pairing QR
                           </button>
-                          <button className="m3-btn outlined" onClick={() => setHomeCustomizeOpen(true)} title="Customize Home Dashboard">
-                            Customize
+                          <button className="m3-hero-pill-btn subtle" onClick={() => setHomeCustomizeOpen(true)} title="Customize Home Dashboard">
+                            <LayoutGrid size={13} /> Customize
                           </button>
                         </>
                       )}
                     </div>
                   </div>
 
+                  {/* Row 2: Live Device Telemetry Cards */}
                   {tel && (
-                    <div className="m3-stat-grid">
-                      <div className="m3-stat-card" style={{ background: "rgba(0,0,0,0.16)" }}>
-                        <span style={{ fontSize: 11.5, opacity: 0.8 }}>Battery</span>
-                        <strong className="m3-num" style={{ fontSize: 20 }}>
-                          {tel.battery_pct}%{tel.is_charging ? " ⚡" : ""}
+                    <div className="m3-hero-stats">
+                      <div className="m3-hero-stat">
+                        <span className="m3-hero-stat-lbl">
+                          {tel.is_charging ? <BatteryCharging size={13} className="m3-ok-ink" /> : <Battery size={13} />} Battery
+                        </span>
+                        <strong className="m3-num">
+                          {tel.battery_pct}%
+                          {tel.is_charging && <span className="m3-hero-stat-tag">Charging</span>}
                         </strong>
                       </div>
-                      <div className="m3-stat-card" style={{ background: "rgba(0,0,0,0.16)" }}>
-                        <span style={{ fontSize: 11.5, opacity: 0.8 }}>Temperature</span>
-                        <strong className="m3-num" style={{ fontSize: 20 }}>
+                      <div className="m3-hero-stat">
+                        <span className="m3-hero-stat-lbl"><Thermometer size={13} /> Temperature</span>
+                        <strong className="m3-num">
                           {tel.battery_temp_c > 0 ? `${tel.battery_temp_c.toFixed(1)}°C` : "—"}
                         </strong>
                       </div>
-                      <div className="m3-stat-card" style={{ background: "rgba(0,0,0,0.16)" }}>
-                        <span style={{ fontSize: 11.5, opacity: 0.8 }}>Storage Free</span>
-                        <strong className="m3-num" style={{ fontSize: 20 }}>
+                      <div className="m3-hero-stat">
+                        <span className="m3-hero-stat-lbl"><HardDrive size={13} /> Storage Free</span>
+                        <strong className="m3-num">
                           {tel.storage_total_bytes > 0 ? `${(tel.storage_free_bytes / 1e9).toFixed(0)} GB` : "—"}
                         </strong>
                       </div>
-                      <div className="m3-stat-card" style={{ background: "rgba(0,0,0,0.16)" }}>
-                        <span style={{ fontSize: 11.5, opacity: 0.8 }}>PC Memory</span>
-                        <strong className="m3-num" style={{ fontSize: 20 }}>
+                      <div className="m3-hero-stat">
+                        <span className="m3-hero-stat-lbl"><Cpu size={13} /> PC Memory</span>
+                        <strong className="m3-num">
                           {dash?.ram_mb.toFixed(0) ?? "—"} MB
                         </strong>
                       </div>
                     </div>
                   )}
 
+                  {/* Row 3: Quick Phone Actions Bar with clear personality */}
+                  {connected && (
+                    <div className="m3-hero-actions">
+                      <button
+                        className="m3-hero-action"
+                        onClick={() =>
+                          invoke("capture_and_send_screenshot")
+                            .then(() => notify("info", "Captured PC screenshot → phone"))
+                            .catch((e) => notify("warn", String(e)))
+                        }
+                        title="Capture PC screenshot and send straight to phone"
+                      >
+                        <Camera size={14} /> <span>PC Shot</span>
+                      </button>
+                      <button
+                        className={`m3-hero-action ${meetingOn ? "is-active" : ""}`}
+                        title="Toggle Meeting Mode (Ultra-Private Toasts + DND Sync)"
+                        onClick={() =>
+                          invoke("set_meeting_mode", { enabled: !meetingOn })
+                            .then(() => {
+                              refreshCore();
+                              notify("info", !meetingOn ? "Meeting Mode ON (Stealth + DND)" : "Meeting Mode OFF");
+                            })
+                            .catch((e) => notify("warn", String(e)))
+                        }
+                      >
+                        <VideoOff size={14} /> <span>{meetingOn ? "Meeting ON" : "Meeting"}</span>
+                      </button>
+                      <button
+                        className={`m3-hero-action m3-num ${pingLabel ? "is-ok" : ""}`}
+                        style={{ minWidth: 96 }}
+                        disabled={pingBusy}
+                        title="Send live Ping and measure round-trip latency"
+                        onClick={() => {
+                          if (pingBusy) return;
+                          setPingBusy(true);
+                          invoke<number>("test_connection_ping")
+                            .then((ms) => {
+                              const txt = `Pong · ${ms} ms`;
+                              setPingLabel(txt);
+                              notify("info", `Ping reply in ${ms} ms`);
+                              if (pingTimerRef.current !== null) window.clearTimeout(pingTimerRef.current);
+                              pingTimerRef.current = window.setTimeout(() => {
+                                setPingLabel(null);
+                                pingTimerRef.current = null;
+                              }, 3500);
+                            })
+                            .catch((e) => notify("warn", String(e)))
+                            .finally(() => setPingBusy(false));
+                        }}
+                      >
+                        <Activity size={14} /> <span>{pingBusy ? "Pinging…" : pingLabel || "Ping"}</span>
+                      </button>
+                      <button
+                        className={`m3-hero-action ${urlBeamOpen ? "is-active" : ""}`}
+                        title="Beam a URL straight to your phone browser"
+                        onClick={() => setUrlBeamOpen((v) => !v)}
+                      >
+                        <Link2 size={14} /> <span>Beam URL</span>
+                      </button>
+                      <button
+                        className="m3-hero-action"
+                        title="Ring your phone at max volume"
+                        onClick={() =>
+                          invoke("find_phone", { ringStart: true, ringerMode: null })
+                            .then(() => notify("info", "Ringing phone…"))
+                            .catch((e) => notify("warn", String(e)))
+                        }
+                      >
+                        <BellRing size={14} /> <span>Ring</span>
+                      </button>
+                      <button
+                        className="m3-hero-action"
+                        title="Open synced Quick Scratchpad & snippets"
+                        onClick={openScratchpad}
+                      >
+                        <StickyNote size={14} /> <span>Scratchpad</span>
+                      </button>
+                    </div>
+                  )}
+
                   {connected && urlBeamOpen && (
-                    <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                    <div style={{ display: "flex", gap: 8, marginTop: 2 }}>
                       <input
                         autoFocus
                         className="m3-select"
@@ -1232,57 +1236,6 @@ export default function App() {
                       <button className="m3-btn" disabled={urlBeamBusy || !urlBeamDraft.trim()} onClick={submitBeamUrl}>
                         <Send size={13} /> {urlBeamBusy ? "Opening…" : "Open"}
                       </button>
-                    </div>
-                  )}
-
-                  {connected && comms?.pc_media?.title && (
-                    <div className="m3-now-playing-bar">
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {comms.pc_media.title}
-                        </div>
-                        <div style={{ fontSize: 11, opacity: 0.78, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {[comms.pc_media.artist, comms.pc_media.source_app].filter(Boolean).join(" · ") || "Now Playing on PC"}
-                        </div>
-                      </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-                        <button
-                          className="m3-win-btn"
-                          style={{ width: 28, height: 28, color: "inherit" }}
-                          title="Previous track"
-                          onClick={() =>
-                            invoke("control_pc_media", { action: "prev" })
-                              .then(() => window.setTimeout(refreshCore, 250))
-                              .catch(() => {})
-                          }
-                        >
-                          <SkipBack size={14} />
-                        </button>
-                        <button
-                          className="m3-win-btn"
-                          style={{ width: 30, height: 30, color: "inherit", background: "color-mix(in srgb, currentColor 16%, transparent)" }}
-                          title={comms.pc_media.is_playing ? "Pause" : "Play"}
-                          onClick={() =>
-                            invoke("control_pc_media", { action: "play_pause" })
-                              .then(() => window.setTimeout(refreshCore, 250))
-                              .catch(() => {})
-                          }
-                        >
-                          {comms.pc_media.is_playing ? <Pause size={14} /> : <Play size={14} />}
-                        </button>
-                        <button
-                          className="m3-win-btn"
-                          style={{ width: 28, height: 28, color: "inherit" }}
-                          title="Next track"
-                          onClick={() =>
-                            invoke("control_pc_media", { action: "next" })
-                              .then(() => window.setTimeout(refreshCore, 250))
-                              .catch(() => {})
-                          }
-                        >
-                          <SkipForward size={14} />
-                        </button>
-                      </div>
                     </div>
                   )}
                 </div>
@@ -1480,33 +1433,6 @@ export default function App() {
                         </div>
                       );
                     }
-                    if (key === "audio_output") {
-                      return (
-                        <div className="m3-card" key={key}>
-                          <div className="m3-card-head">
-                            <h3 className="m3-title"><Volume2 size={16} /> Audio Output</h3>
-                            <span className="m3-muted m3-num" style={{ fontSize: 12 }}>
-                              {Math.round((periph?.mixer.master_volume ?? 0.5) * 100)}%
-                            </span>
-                          </div>
-                          <div className="m3-chips" style={{ flexWrap: "wrap" }}>
-                            {(periph?.mixer.outputs ?? []).slice(0, 4).map((o) => (
-                              <button
-                                key={o.endpoint_id}
-                                className={`m3-swatch ${o.is_default ? "active" : ""}`}
-                                style={{ fontSize: 11.5 }}
-                                onClick={() => invoke("set_audio_volume", { targetId: o.endpoint_id, volume: null, muted: null, setDefaultOutput: true }).then(refreshExtra)}
-                              >
-                                {o.name.split("(")[0].trim()}
-                              </button>
-                            ))}
-                            {(periph?.mixer.outputs ?? []).length === 0 && (
-                              <span className="m3-muted" style={{ fontSize: 12.5 }}>Open PC Dock &amp; Audio to inspect endpoints.</span>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    }
                     if (key === "unread_notifications") {
                       return (
                         <div className="m3-card" key={key}>
@@ -1539,7 +1465,7 @@ export default function App() {
                       return (
                         <div className="m3-card" key={key}>
                           <div className="m3-card-head">
-                            <h3 className="m3-title"><Shield size={16} /> Quick Controls</h3>
+                            <h3 className="m3-title"><Shield size={16} /> Readiness &amp; Privacy</h3>
                             <button className="m3-btn outlined" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={() => setTab("mirror")}>
                               Mirror &amp; Cam
                             </button>
@@ -1569,35 +1495,29 @@ export default function App() {
                       return (
                         <div className="m3-card m3-home-span-full" key={key}>
                           <div className="m3-card-head">
-                            <h3 className="m3-title"><Sliders size={16} /> PC Quick Actions</h3>
+                            <h3 className="m3-title"><Smartphone size={16} /> Phone &amp; App Shortcuts</h3>
                             <button className="m3-btn outlined" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={() => setTab("dock")}>
-                              Full Dock
+                              Customize Phone Dock
                             </button>
                           </div>
                           <div className="m3-dock-fav-grid">
-                            <button className="m3-dock-fav-btn" onClick={() => invoke("execute_power_action", { action: "lock", commandId: null }).catch((e) => notify("warn", String(e)))}>
-                              <Lock size={14} /> Lock PC
-                            </button>
-                            <button className="m3-dock-fav-btn" onClick={() => invoke("execute_power_action", { action: "monitor_off", commandId: null }).catch((e) => notify("warn", String(e)))}>
-                              <MonitorOff size={14} /> Display Off
-                            </button>
-                            <button className="m3-dock-fav-btn" onClick={() => invoke("execute_power_action", { action: "sleep", commandId: null }).catch((e) => notify("warn", String(e)))}>
-                              <Moon size={14} /> Sleep
-                            </button>
-                            <button className="m3-dock-fav-btn" onClick={() => invoke("set_audio_volume", { targetId: "master", volume: null, muted: !(periph?.mixer.master_muted ?? false), setDefaultOutput: false }).then(refreshExtra).catch((e) => notify("warn", String(e)))}>
-                              <VolumeX size={14} /> {periph?.mixer.master_muted ? "Unmute" : "Mute"}
-                            </button>
-                            <button className="m3-dock-fav-btn" onClick={() => { invoke("start_sharedrop", { port: 53318 }); setTab("files"); }}>
-                              <Share2 size={14} /> ShareDrop
-                            </button>
-                            <button className="m3-dock-fav-btn" onClick={() => setTab("gallery")}>
-                              <ImageIcon size={14} /> Gallery
+                            <button className="m3-dock-fav-btn" onClick={() => invoke("find_phone", { ringStart: true, ringerMode: null }).then(() => notify("info", "Ringing phone…")).catch((e) => notify("warn", String(e)))}>
+                              <BellRing size={14} /> Ring Phone
                             </button>
                             <button className="m3-dock-fav-btn" onClick={() => setTab("mirror")}>
                               <MonitorSmartphone size={14} /> Mirror &amp; Cam
                             </button>
-                            <button className="m3-dock-fav-btn" onClick={() => invoke("find_phone", { ringStart: true, ringerMode: null }).then(() => notify("info", "Ringing phone…")).catch((e) => notify("warn", String(e)))}>
-                              <Bell size={14} /> Ring Phone
+                            <button className="m3-dock-fav-btn" onClick={() => setTab("gallery")}>
+                              <ImageIcon size={14} /> Gallery
+                            </button>
+                            <button className="m3-dock-fav-btn" onClick={() => { invoke("start_sharedrop", { port: 53318 }); setTab("files"); }}>
+                              <Share2 size={14} /> ShareDrop
+                            </button>
+                            <button className="m3-dock-fav-btn" onClick={() => setTab("notifications")}>
+                              <Bell size={14} /> Notifications
+                            </button>
+                            <button className="m3-dock-fav-btn" onClick={() => setTab("clipboard")}>
+                              <ClipboardCopy size={14} /> Clipboard
                             </button>
                           </div>
                         </div>
