@@ -52,7 +52,16 @@ export function TrayFlyout() {
   useEffect(() => {
     refresh();
     const id = window.setInterval(refresh, 1600);
-    return () => window.clearInterval(id);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        invoke("hide_flyout_cmd").catch(() => {});
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("keydown", onKey);
+    };
   }, []);
 
   useEffect(() => {
@@ -118,8 +127,8 @@ export function TrayFlyout() {
           </button>
           <button
             className="m3-win-btn"
-            title="Close"
-            onClick={() => invoke("hide_flyout_cmd")}
+            title="Close (Esc)"
+            onClick={() => invoke("hide_flyout_cmd").catch(() => {})}
           >
             <X size={15} />
           </button>

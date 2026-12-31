@@ -179,7 +179,14 @@ function H264OrJpegCanvas({
       return;
     }
     if (typeof VideoDecoder === "undefined") {
-      setUnsupported("WebCodecs VideoDecoder unavailable in this WebView2 runtime.");
+      const ua = navigator.userAgent;
+      if (ua.includes("Linux")) {
+        setUnsupported("WebCodecs unavailable in Linux WebKitGTK. Install GStreamer H.264 plugins — Arch/CachyOS: sudo pacman -S gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav · Debian/Ubuntu: sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav · Fedora: sudo dnf install gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-libav");
+      } else if (ua.includes("Mac")) {
+        setUnsupported("WebCodecs VideoDecoder unavailable in this WKWebView runtime.");
+      } else {
+        setUnsupported("WebCodecs VideoDecoder unavailable in this WebView2 runtime.");
+      }
       return;
     }
 
@@ -196,7 +203,14 @@ function H264OrJpegCanvas({
           probingRef.current = false;
           if (!canvasRef.current) return;
           if (!cfg) {
-            setUnsupported("No supported H.264 decoder found in this WebView2 runtime.");
+            const ua = navigator.userAgent;
+            if (ua.includes("Linux")) {
+              setUnsupported("No H.264 decoder found in Linux WebKitGTK/GStreamer (appsink / libav missing). Install — Arch/CachyOS: sudo pacman -S gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav · Debian/Ubuntu: sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav · Fedora: sudo dnf install gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-libav");
+            } else if (ua.includes("Mac")) {
+              setUnsupported("No supported H.264 decoder found in WKWebView.");
+            } else {
+              setUnsupported("No supported H.264 decoder found in this WebView2 runtime.");
+            }
             return;
           }
           if (decoderRef.current && decoderRef.current.state === "configured") return;

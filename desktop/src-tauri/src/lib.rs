@@ -545,8 +545,9 @@ async fn run_system_self_test(state: State<'_, AppState>) -> Result<SelfTestRepo
     });
     let ram = state.platform.process_ram_mb();
     let fp_short: String = state.identity.spki_sha256.chars().take(12).collect();
+    let os_name = state.platform.platform_name();
 
-    let checks = vec![
+    let mut checks = vec![
         SelfTestCheck {
             name: "Session Link & Latency".to_string(),
             ok: ping_res.is_ok(),
@@ -560,32 +561,86 @@ async fn run_system_self_test(state: State<'_, AppState>) -> Result<SelfTestRepo
             ok: !fp_short.is_empty(),
             detail: format!("ECDSA P-256 ({fp_short}…)"),
         },
-        SelfTestCheck {
+    ];
+
+    if os_name == "windows" {
+        checks.push(SelfTestCheck {
             name: "Windows Firewall (Private LAN)".to_string(),
             ok: fw.private_rule_present,
             detail: if fw.private_rule_present { format!("Port {port} allowed") } else { "Missing Private-LAN rule".to_string() },
-        },
-        SelfTestCheck {
+        });
+        checks.push(SelfTestCheck {
             name: "Virtual Camera DLL".to_string(),
             ok: vcam.dll_built && vcam.dll_registered,
             detail: if vcam.dll_registered { "COM registered".to_string() } else if vcam.dll_built { "Built (not registered)".to_string() } else { "Missing DLL".to_string() },
-        },
-        SelfTestCheck {
+        });
+        checks.push(SelfTestCheck {
             name: "Virtual Mic (VB-Cable)".to_string(),
             ok: has_vb,
             detail: if has_vb { "Detected CABLE Input".to_string() } else { "Not installed (1-click in Mirror & Cam)".to_string() },
-        },
-        SelfTestCheck {
+        });
+        checks.push(SelfTestCheck {
             name: "Idle Memory Footprint".to_string(),
             ok: ram < 60.0,
             detail: format!("{ram:.1} MB working set"),
-        },
-    ];
+        });
+    } else if os_name == "linux" {
+        checks.push(SelfTestCheck {
+            name: "Linux Firewall (LAN Port)".to_string(),
+            ok: fw.private_rule_present,
+            detail: fw.details,
+        });
+        let has_appsink = std::process::Command::new("sh")
+            .args(["-c", "command -v gst-inspect-1.0 >/dev/null 2>&1 && gst-inspect-1.0 appsink >/dev/null 2>&1"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        let has_h264 = std::process::Command::new("sh")
+            .args(["-c", "command -v gst-inspect-1.0 >/dev/null 2>&1 && (gst-inspect-1.0 avdec_h264 >/dev/null 2>&1 || gst-inspect-1.0 openh264dec >/dev/null 2>&1 || gst-inspect-1.0 vah264dec >/dev/null 2>&1 || gst-inspect-1.0 nvh264dec >/dev/null 2>&1)"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        checks.push(SelfTestCheck {
+            name: "GStreamer H.264 / Mirroring".to_string(),
+            ok: has_appsink && has_h264,
+            detail: if has_appsink && has_h264 {
+                "appsink + H.264 decoder detected".to_string()
+            } else {
+                "Missing gst-plugins-base/libav (Arch: sudo pacman -S gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav · Debian/Ubuntu: sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav)".to_string()
+            },
+        });
+        let has_audio = std::process::Command::new("sh")
+            .args(["-c", "command -v pactl >/dev/null 2>&1 || command -v wpctl >/dev/null 2>&1"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        checks.push(SelfTestCheck {
+            name: "Linux Audio (PipeWire / PulseAudio)".to_string(),
+            ok: has_audio,
+            detail: if has_audio { "PipeWire / PulseAudio CLI detected".to_string() } else { "Install pipewire-pulse / pulseaudio-utils for mixer".to_string() },
+        });
+        checks.push(SelfTestCheck {
+            name: "Memory Footprint (WebKitGTK UI)".to_string(),
+            ok: ram < 240.0,
+            detail: format!("{ram:.1} MB working set"),
+        });
+    } else {
+        checks.push(SelfTestCheck {
+            name: "Local Network Firewall".to_string(),
+            ok: fw.private_rule_present,
+            detail: fw.details,
+        });
+        checks.push(SelfTestCheck {
+            name: "Memory Footprint".to_string(),
+            ok: ram < 180.0,
+            detail: format!("{ram:.1} MB working set"),
+        });
+    }
 
     let redacted_lines: Vec<String> = std::iter::once(format!(
         "BridgerDroid v{} | OS: {} | Port: {}",
         env!("CARGO_PKG_VERSION"),
-        state.platform.platform_name(),
+        os_name,
         port
     ))
     .chain(checks.iter().map(|c| format!("[{}] {} — {}", if c.ok { "OK" } else { "WARN" }, c.name, c.detail)))
@@ -2407,13 +2462,31 @@ fn show_or_recreate_main_window(app: &AppHandle) {
     });
 }
 
+static FLYOUT_OPENED_AT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FLYOUT_HIDDEN_AT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FLYOUT_HIDE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn now_unix_ms_u64() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 fn hide_flyout_window(app: &AppHandle) {
+    FLYOUT_HIDDEN_AT_MS.store(now_unix_ms_u64(), std::sync::atomic::Ordering::SeqCst);
+    let my_gen = FLYOUT_HIDE_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     if let Some(win) = app.get_webview_window("flyout") {
+        // Drop always-on-top first so Wayland/KWin/Windows compositors immediately release it
+        let _ = win.set_always_on_top(false);
         let _ = win.hide();
     }
     let h = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(120));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if FLYOUT_HIDE_GEN.load(std::sync::atomic::Ordering::SeqCst) != my_gen {
+            return;
+        }
         let h2 = h.clone();
         let _ = h.run_on_main_thread(move || {
             if let Some(win) = h2.get_webview_window("flyout") {
@@ -2427,15 +2500,23 @@ fn hide_flyout_window(app: &AppHandle) {
 }
 
 fn toggle_flyout_window(app: &AppHandle) {
+    // Prevent focus-loss → hide() → immediate tray-click reopen race!
+    let since_hide = now_unix_ms_u64().saturating_sub(FLYOUT_HIDDEN_AT_MS.load(std::sync::atomic::Ordering::SeqCst));
+    if since_hide < 400 {
+        return;
+    }
     if let Some(win) = app.get_webview_window("flyout") {
         if win.is_visible().unwrap_or(false) {
             hide_flyout_window(app);
         } else {
+            FLYOUT_OPENED_AT_MS.store(now_unix_ms_u64(), std::sync::atomic::Ordering::SeqCst);
+            let _ = win.set_always_on_top(true);
             let _ = win.show();
             let _ = win.set_focus();
         }
         return;
     }
+    FLYOUT_OPENED_AT_MS.store(now_unix_ms_u64(), std::sync::atomic::Ordering::SeqCst);
     let app_handle = app.clone();
     // CRITICAL (wry#583 / wry#1665): Never call WebviewWindowBuilder::build() synchronously
     // inside a tray click handler on Windows — spawn off the UI thread to prevent WebView2 deadlock.
@@ -3331,7 +3412,11 @@ pub fn run() {
                         .set_app_focused(*focused);
                 }
                 if !focused && window.label() == "flyout" {
-                    hide_flyout_window(window.app_handle());
+                    let open_age = now_unix_ms_u64()
+                        .saturating_sub(FLYOUT_OPENED_AT_MS.load(std::sync::atomic::Ordering::SeqCst));
+                    if open_age > 350 {
+                        hide_flyout_window(window.app_handle());
+                    }
                 }
             }
         })

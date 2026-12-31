@@ -141,7 +141,11 @@ export function PipWindow() {
             probingRef.current = false;
             if (!canvasRef.current) return;
             if (!cfg) {
-              setStreamInfo("No supported H.264 decoder");
+              setStreamInfo(
+                navigator.userAgent.includes("Linux")
+                  ? "Install gst-plugins-base + gst-libav for H.264"
+                  : "No supported H.264 decoder"
+              );
               return;
             }
             if (decoderRef.current && decoderRef.current.state === "configured") return;
