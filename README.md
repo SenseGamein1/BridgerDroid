@@ -143,7 +143,7 @@ iPhone / iPad work with zero install via built-in <strong>Web ShareDrop</strong>
 | **Chrome Extension** | [`BridgerDroid-ChromeExt.zip`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-ChromeExt.zip) | Manifest V3 extension — right-click links/images/text to send to phone + timestamp-preserving tab handoff |
 | **iPhone / iPad** | Built-in **Web ShareDrop** | Zero install required — scan the QR code from Desktop in Safari/Chrome *(community SwiftUI scaffold in [`ios/`](ios/))* |
 
-> **Auto-updates:** Desktop checks for updates automatically with SHA-256 verification. Android includes an **in-app SHA-256 verified APK updater** and supports **[Obtainium](https://github.com/ImranR98/Obtainium)** via [`obtainium.json`](obtainium.json). A `winget` manifest is included under [`winget/`](winget/manifests/s/SenseGamein1/BridgerDroid/3.9.0).
+> **Auto-updates &amp; Code Signing:** Desktop checks for updates automatically with SHA-256 verification. Android includes an **in-app SHA-256 verified APK updater** and supports **[Obtainium](https://github.com/ImranR98/Obtainium)** via [`obtainium.json`](obtainium.json). A `winget` manifest is included under [`winget/`](winget/manifests/s/SenseGamein1/BridgerDroid/3.9.0). Free Windows code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(onboarding in progress — verify current builds via `SHA256SUMS.txt`)*.
 
 ---
 
