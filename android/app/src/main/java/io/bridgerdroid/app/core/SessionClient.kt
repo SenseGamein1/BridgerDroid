@@ -76,7 +76,8 @@ class SessionClient(private val identity: IdentityManager) {
     // 3-Lane QoS priority writer queues (eliminates synchronized(sock) contention & 107ms spikes!)
     private val rtQueue = Channel<Envelope>(capacity = 128, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val mediaQueue = Channel<Envelope>(capacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    private val bulkQueue = Channel<Envelope>(capacity = 64, onBufferOverflow = BufferOverflow.SUSPEND)
+    // Bounded to 16 × 16 KB (256 KB) so bulk transfers apply backpressure quickly instead of delaying touch/audio
+    private val bulkQueue = Channel<Envelope>(capacity = 16, onBufferOverflow = BufferOverflow.SUSPEND)
 
     private fun classifyChannel(env: Envelope): Int = when {
         env.hasMirrorVideo() || env.hasCameraVideo() || env.hasAudioPacket() -> WireFrame.CHANNEL_REALTIME
@@ -226,7 +227,8 @@ class SessionClient(private val identity: IdentityManager) {
                     }
                     lastErr = attempt.exceptionOrNull()
                 }
-                throw lastErr ?: IllegalStateException("Could not reach ${data.name} on USB or LAN")
+                throw lastErr?.let { friendlyLanError(data.name, it) }
+                    ?: IllegalStateException("I can see ${data.name}'s QR code, but couldn't reach it over USB or LAN — check guest Wi-Fi, router AP isolation, mobile data, or a PC VPN.")
             }
             onResult(res)
         }
@@ -252,6 +254,25 @@ class SessionClient(private val identity: IdentityManager) {
                 "Connected to $ip:$port"
             }
             onResult(res)
+        }
+    }
+
+    private fun friendlyLanError(peerName: String, err: Throwable): IllegalStateException {
+        val msg = err.message.orEmpty()
+        val isNet = err is java.net.SocketTimeoutException ||
+            err is java.net.ConnectException ||
+            err is java.net.NoRouteToHostException ||
+            err is java.net.UnknownHostException ||
+            msg.contains("ENETUNREACH", ignoreCase = true) ||
+            msg.contains("EHOSTUNREACH", ignoreCase = true) ||
+            msg.contains("timed out", ignoreCase = true) ||
+            msg.contains("refused", ignoreCase = true)
+        return if (isNet) {
+            IllegalStateException(
+                "I can see $peerName, but can't reach it over LAN — check if your phone is on mobile data/guest Wi-Fi, your router has AP isolation ON, or a VPN is active on the PC."
+            )
+        } else {
+            IllegalStateException(msg.ifBlank { "Couldn't connect to $peerName — verify both devices share the same Wi-Fi/router or plug in USB." })
         }
     }
 
@@ -394,12 +415,16 @@ class SessionClient(private val identity: IdentityManager) {
                     val bulkFirst = bulkQueue.tryReceive().getOrNull()
                     if (bulkFirst != null) {
                         WireFrame.writeFrame(out, WireFrame.CHANNEL_BULK, 0, bulkFirst)
+                        kotlinx.coroutines.yield()
                         continue
                     }
                     select<Unit> {
                         rtQueue.onReceive { env -> WireFrame.writeFrame(out, WireFrame.CHANNEL_CONTROL, 0, env) }
                         mediaQueue.onReceive { env -> WireFrame.writeFrame(out, WireFrame.CHANNEL_REALTIME, 0, env) }
-                        bulkQueue.onReceive { env -> WireFrame.writeFrame(out, WireFrame.CHANNEL_BULK, 0, env) }
+                        bulkQueue.onReceive { env ->
+                            WireFrame.writeFrame(out, WireFrame.CHANNEL_BULK, 0, env)
+                            kotlinx.coroutines.yield()
+                        }
                     }
                 }
             } catch (_: Exception) {

@@ -737,7 +737,8 @@ impl SessionManager {
         // 3-Lane QoS priority channels: Lane 0 Control > Lane 1 Live Media > Lane 2 Bulk (FIFO chunks + complete)
         let (tx_rt, mut rx_rt) = mpsc::channel::<v1::Envelope>(128);
         let (tx_media, mut rx_media) = mpsc::channel::<v1::Envelope>(16);
-        let (tx_bulk, mut rx_bulk) = mpsc::channel::<v1::Envelope>(256);
+        // Bounded to 16 × 16 KB (256 KB) so bulk file sends backpressure quickly instead of piling ahead of control/audio
+        let (tx_bulk, mut rx_bulk) = mpsc::channel::<v1::Envelope>(16);
         let tx = QosSenders {
             rt: tx_rt,
             media: tx_media,
@@ -859,6 +860,8 @@ impl SessionManager {
                         if write_frame(&mut writer, CHANNEL_BULK, 0, &env).await.is_err() {
                             break;
                         }
+                        // Let Lane 0 control & Lane 1 media producers run before grabbing the next bulk chunk
+                        tokio::task::yield_now().await;
                     }
                 }
             }

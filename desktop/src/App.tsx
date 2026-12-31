@@ -2521,12 +2521,46 @@ export default function App() {
                 <button className="m3-win-btn" onClick={() => setSetupDrawerOpen(false)}><X size={16} /></button>
               </div>
             </div>
-            <div className="m3-card tonal" style={{ gap: 8 }}>
-              <strong style={{ fontSize: 12.5 }}>Connected Device</strong>
-              <div className="m3-row" style={{ padding: 0 }}>
-                <span>{friendlyDeviceName(dash.connection.peer_name, dash.settings.device_friendly_names, dash.connection.peer_device_id)}</span>
-                <button className="m3-btn outlined" style={{ padding: "4px 10px", fontSize: 12 }} onClick={() => { invoke("disconnect_session").then(refreshCore); setSetupDrawerOpen(false); }}>
+            <div className="m3-card tonal" style={{ gap: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <strong style={{ fontSize: 13 }}>Pairing State</strong>
+                <span className="m3-mini-tag ok">
+                  {isUsb ? "USB Direct · Local" : isAdbWifi ? "ADB Wi-Fi · Local" : "LAN Only · Zero Cloud"}
+                </span>
+              </div>
+              <div style={{ fontSize: 14.5, fontWeight: 650 }}>
+                {friendlyDeviceName(dash.connection.peer_name, dash.settings.device_friendly_names, dash.connection.peer_device_id)}
+              </div>
+              <div className="m3-muted" style={{ fontSize: 12 }}>
+                Encrypted with TLS 1.3 + pinned ECDSA P-256 certificate. Revoking removes this device&apos;s trust key immediately.
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 2 }}>
+                <button
+                  className="m3-btn outlined"
+                  style={{ justifyContent: "center" }}
+                  onClick={() => {
+                    invoke("disconnect_session").then(refreshCore);
+                    setSetupDrawerOpen(false);
+                  }}
+                >
                   Disconnect
+                </button>
+                <button
+                  className="m3-btn"
+                  style={{ justifyContent: "center", background: "rgba(248, 113, 113, 0.2)", color: "#fca5a5", border: "1px solid rgba(248, 113, 113, 0.42)" }}
+                  onClick={() => {
+                    const peerId = dash.connection.peer_device_id;
+                    invoke("disconnect_session")
+                      .then(() => (peerId ? invoke("unpair_peer", { deviceId: peerId }) : undefined))
+                      .then(() => {
+                        refreshCore();
+                        setSetupDrawerOpen(false);
+                        notify("info", "Pairing revoked — device must re-pair with a fresh QR/PIN.");
+                      })
+                      .catch((e) => notify("warn", String(e)));
+                  }}
+                >
+                  Revoke Pairing
                 </button>
               </div>
             </div>
@@ -2671,6 +2705,10 @@ export default function App() {
           settings={dash.settings}
           connected={connected}
           onSaveSettings={saveSettings}
+          onOpenShareDrop={() => {
+            invoke("start_sharedrop", { port: 53318 }).catch(() => {});
+            setTab("files");
+          }}
           onClose={() => {
             setWizardOpen(false);
             setWizardDismissed(true);

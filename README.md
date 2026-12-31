@@ -186,9 +186,36 @@ iPhone / iPad work with zero install via built-in <strong>Web ShareDrop</strong>
 
 ## Quick Setup
 
-1. **Install on Desktop:** Run `BridgerDroid_3.9.0_x64-setup.exe` (Windows), `.dmg` (macOS), or `.AppImage`/`.deb` (Linux).
-2. **Install on Android:** Install **Full APK** (recommended for notifications, OTP, auto-clipboard, Calls/SMS &amp; wireless control) or **Standard APK** (Play-Protect clean lite option).
-3. **Pair in 5 Seconds:** Scan the **Desktop QR Code** or plug in USB with Debugging enabled (`127.0.0.1:53317`). Verify release hashes anytime via [`SHA256SUMS.txt`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/SHA256SUMS.txt).
+### Try in 5 Seconds (Zero Install, Zero Permissions)
+Want to verify BridgerDroid is 100% local-first before installing anything on your phone? Open Desktop **Files &amp; ShareDrop → Start Portal** and scan the QR code with *any* phone camera (Android or iPhone) to drop files over your LAN with zero app install and zero permissions.
+
+### Full Setup (PC + Android)
+1. **Install on Desktop:** Run `BridgerDroid_3.9.0_x64-setup.exe` (Windows), `.dmg` (macOS, pending rebuild), or `.AppImage`/`.deb` (Linux).
+2. **Pick One Job First:** BridgerDroid's first-run wizard lets you start with just **File Share**, **Clipboard &amp; Files**, or **Screen Mirroring** — ADB stays optional until you open a feature that needs it.
+3. **Install on Android:** Install **Full APK** (recommended for notifications, OTP, auto-clipboard, Calls/SMS &amp; wireless control) or **Standard APK** (Play-Protect clean lite option).
+4. **Pair in 5 Seconds:** Scan the **Desktop QR Code** (`LAN Only · TLS 1.3 + pinned ECDSA`) or plug in USB with Debugging enabled (`127.0.0.1:53317`). Disconnect or **Revoke Pairing** anytime from **Device &amp; Setup**.
+
+### Exact Clicks for Unsigned Installer &amp; Sideload Prompts
+
+| Prompt | Why You See It | Exact Clicks |
+| :--- | :--- | :--- |
+| **Windows SmartScreen** (*"Windows protected your PC"*) | Independent OSS build awaiting SignPath Foundation code signing | **More info** → **Run anyway** *(verify SHA-256 below first)* |
+| **Android Play Protect** *(Full APK only)* | Generic warning for any sideloaded APK requesting Notification / Accessibility / SMS permissions | **More details** → **Install anyway** *(or use **Standard APK** for zero sensitive permissions)* |
+| **Android 13+ "Restricted setting"** | Android locks Accessibility &amp; Notification access for every sideloaded APK | **App Info** → **⋮** (top-right) → **Allow restricted settings** |
+
+> **Independent Verification:** Full APK `v3.9.0` VirusTotal scan reports **67/68 vendors undetected** *(1 heuristic hit from `Tamiza` due to opt-in Notification + Accessibility + SMS permissions; [view on VirusTotal](https://www.virustotal.com/gui/file/52d738dad162bec943021d75e3d2a29ae1a18e9dbc947b1b2acc8bfba45faa1c))*.
+
+### `v3.9.0` Binary SHA-256 Checksums
+*(Matches [`SHA256SUMS.txt`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/SHA256SUMS.txt) on GitHub Releases)*
+
+| File | SHA-256 |
+| :--- | :--- |
+| `BridgerDroid_3.9.0_x64-setup.exe` | `3e6d6127459cbad8decf3075e55525310ee048349791f5bdeddff3cc74677415` |
+| `BridgerDroid-v3.9.0-full.apk` | `52d738dad162bec943021d75e3d2a29ae1a18e9dbc947b1b2acc8bfba45faa1c` |
+| `BridgerDroid-v3.9.0-standard.apk` | `3666816cdfe7e3fc705825ae6cc81427d34ba6113c53c1be9585d03589190656` |
+| `BridgerDroid_3.9.0_amd64.AppImage` | `3f7e8e3a7138d07f6246ad38cd37727819e7cd4995dc65781bff73cab9850dbd` |
+| `BridgerDroid_3.9.0_amd64.deb` | `14db6ad91a9bc46e0736f9b0df9e88ab1016f642b97a52a3cb64ccef7777845c` |
+| `BridgerDroid-ChromeExt.zip` | `07e92a906c19273f50b1aa5fbe91b224c42243b792ea56bad4d6e213f8b6c3bc` |
 
 ---
 

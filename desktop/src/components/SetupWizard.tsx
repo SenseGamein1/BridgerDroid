@@ -75,16 +75,19 @@ export function SetupWizard({
   settings,
   connected,
   onSaveSettings,
+  onOpenShareDrop,
   onClose,
   notify,
 }: {
   settings: AppSettings;
   connected: boolean;
   onSaveSettings: (patch: Partial<AppSettings>) => void;
+  onOpenShareDrop: () => void;
   onClose: () => void;
   notify: (kind: "info" | "warn" | "err", text: string) => void;
 }) {
   const [step, setStep] = useState(0);
+  const [chosenJob, setChosenJob] = useState<"files" | "clipboard" | "mirror" | "all">("files");
   const [pairing, setPairing] = useState<PairingPayloadInfo | null>(null);
   const [showUsbGuide, setShowUsbGuide] = useState(false);
   const [showWirelessAdb, setShowWirelessAdb] = useState(false);
@@ -116,6 +119,17 @@ export function SetupWizard({
       })
       .catch((e) => setWirelessStatus(String(e)))
       .finally(() => setMdnsScanning(false));
+  };
+
+  const pickJob = (job: "files" | "clipboard" | "mirror" | "all") => {
+    setChosenJob(job);
+    const map: Record<typeof job, Record<string, boolean>> = {
+      files: { clipboard: false, notifications: false, calls_sms: false, gallery: false, sharedrop: true, pc_dock: false, peripherals: false },
+      clipboard: { clipboard: true, notifications: false, calls_sms: false, gallery: false, sharedrop: true, pc_dock: false, peripherals: false },
+      mirror: { clipboard: false, notifications: false, calls_sms: false, gallery: false, sharedrop: true, pc_dock: false, peripherals: true },
+      all: { clipboard: true, notifications: true, calls_sms: true, gallery: true, sharedrop: true, pc_dock: true, peripherals: true },
+    };
+    onSaveSettings({ modules: map[job] });
   };
 
   const toggleMod = (key: string) => {
@@ -162,11 +176,51 @@ export function SetupWizard({
         {step === 0 && (
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
-              <Wifi size={16} /> 1. Pair over Wi-Fi QR (Zero USB Debugging needed)
+              <Shield size={16} /> 1. Pick one job first (no scary permissions required)
             </div>
             <span className="m3-muted" style={{ fontSize: 12.5 }}>
-              Just open the BridgerDroid Android app on the same Wi-Fi and scan the QR code below. USB cable + USB Debugging is completely optional (only needed for sub-5 ms wired speed or 1-click clipboard boost).
+              Start small and enable extra modules only when you actually want them. You can test local-only transfers right now via <strong>Zero-Install ShareDrop QR</strong> with zero app install or permissions.
             </span>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
+              {([
+                ["files", "File Share Only", "Direct LAN drops — zero notification, SMS, or Accessibility permissions."],
+                ["clipboard", "Clipboard & Files", "Sync copies & files only. Add notifications or calls later if you want."],
+                ["mirror", "Screen Mirroring", "Mirror & virtual cam/mic only. ADB stays optional until you open it."],
+                ["all", "Full Continuity", "Everything enabled (notifications, calls, gallery, dock & mirroring)."],
+              ] as const).map(([key, title, desc]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => pickJob(key)}
+                  style={{
+                    textAlign: "left",
+                    padding: "11px 13px",
+                    borderRadius: 12,
+                    border: chosenJob === key ? "1.5px solid var(--md-primary)" : "1px solid var(--outline-subtle)",
+                    background: chosenJob === key ? "color-mix(in srgb, var(--md-primary-container) 55%, var(--md-surface-high))" : "var(--md-surface-high)",
+                    color: "var(--md-text)",
+                    cursor: "pointer",
+                  }}
+                >
+                  <div style={{ fontWeight: 650, fontSize: 13 }}>{title}</div>
+                  <div className="m3-muted" style={{ fontSize: 11.5, marginTop: 3, lineHeight: 1.4 }}>{desc}</div>
+                </button>
+              ))}
+            </div>
+            <button
+              className="m3-btn tonal"
+              style={{ justifyContent: "center", width: "100%" }}
+              onClick={() => {
+                onSaveSettings({ onboarding_done: true });
+                onOpenShareDrop();
+                onClose();
+              }}
+            >
+              <QrCode size={15} /> Try Zero-Install ShareDrop QR First (0 Permissions)
+            </button>
+            <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
+              <Wifi size={15} /> Pair Android app over Wi-Fi QR (LAN only)
+            </div>
             {connected ? (
               <div className="m3-banner">
                 <span style={{ display: "flex", alignItems: "center", gap: 8 }}>

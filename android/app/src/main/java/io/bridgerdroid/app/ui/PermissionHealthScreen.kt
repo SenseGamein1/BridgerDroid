@@ -579,7 +579,7 @@ fun PermissionHealthScreen(
                                 PermissionRowItem(
                                     id = "battery",
                                     title = "Always-On & Boot Auto-Start",
-                                    subtitle = "Auto-starts on phone reboot and prevents Samsung One UI from sleeping BridgerDroid.",
+                                    subtitle = "Keeps sync alive after reboot and stops One UI from sleeping BridgerDroid. Without this, sync only runs while the app is open.",
                                     granted = batteryUnrestricted,
                                     actionLabel = "Allow",
                                     onFix = {
@@ -600,7 +600,7 @@ fun PermissionHealthScreen(
                                 PermissionRowItem(
                                     id = "dnd_policy",
                                     title = "Do Not Disturb / Ringer Access",
-                                    subtitle = "Required by Android so Desktop can switch Silent / Vibrate / Normal & sync DND.",
+                                    subtitle = "Lets Desktop switch Silent / Vibrate / Normal and sync DND. Without this, clipboard, files, and mirroring still work.",
                                     granted = dndPolicyOk,
                                     actionLabel = "Allow",
                                     onFix = {
@@ -618,7 +618,7 @@ fun PermissionHealthScreen(
                                     PermissionRowItem(
                                         id = "listener",
                                         title = "ALL Notifications & OTP Listener",
-                                        subtitle = "Mirrors every notification (incl. Android System & Termux) with real icons & images.",
+                                        subtitle = "So PC toasts can show app icons and OTPs. Without this, files, clipboard, and mirroring still work.",
                                         granted = listenerOk,
                                         actionLabel = "Enable",
                                         onFix = {
@@ -634,7 +634,7 @@ fun PermissionHealthScreen(
                                     PermissionRowItem(
                                         id = "overlay",
                                         title = "Seamless Background Clipboard (Overlay)",
-                                        subtitle = "Lets Phone → PC clipboard auto-sync seamlessly in the background without pressing Push.",
+                                        subtitle = "So copying on Android syncs to PC automatically. Without this, you can still use the Share Sheet or Quick Settings tile.",
                                         granted = overlayOk,
                                         actionLabel = "Allow",
                                         onFix = {
@@ -652,7 +652,7 @@ fun PermissionHealthScreen(
                                 PermissionRowItem(
                                     id = "media",
                                     title = "Photos & Videos (Native Gallery)",
-                                    subtitle = "Lets Desktop browse your MediaStore albums & grab instant screenshots.",
+                                    subtitle = "So Desktop can browse albums and grab screenshots locally. Without this, direct file drops and mirroring still work.",
                                     granted = mediaOk,
                                     actionLabel = "Grant",
                                     onFix = {
@@ -670,7 +670,7 @@ fun PermissionHealthScreen(
                                     PermissionRowItem(
                                         id = "sms",
                                         title = "Calls & SMS Hub",
-                                        subtitle = "Enables incoming call auto-pause for PC music & SMS reading/sending.",
+                                        subtitle = "So Desktop can pause PC music on calls and reply to SMS locally. Without this, notifications and files still work.",
                                         granted = smsOk,
                                         actionLabel = "Grant",
                                         onFix = {
@@ -684,7 +684,7 @@ fun PermissionHealthScreen(
                                 PermissionRowItem(
                                     id = "mic",
                                     title = "Microphone (Mic-Only Mode)",
-                                    subtitle = "Streams phone mic audio to PC without opening the camera.",
+                                    subtitle = "So your phone can act as a denoised PC mic. Without this, camera, clipboard, and file sharing still work.",
                                     granted = micOk,
                                     actionLabel = "Grant",
                                     onFix = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
@@ -694,7 +694,7 @@ fun PermissionHealthScreen(
                                 PermissionRowItem(
                                     id = "notif",
                                     title = "Foreground Notification Permission",
-                                    subtitle = "Required on Android 13+ for reverse PC→Phone alerts and service health.",
+                                    subtitle = "Shows connect/disconnect status and Android 13+ alerts. Without this, sync still works but status alerts stay hidden.",
                                     granted = notifOk,
                                     actionLabel = "Grant",
                                     onFix = onRequestNotifications
@@ -704,7 +704,7 @@ fun PermissionHealthScreen(
                                 PermissionRowItem(
                                     id = "camera",
                                     title = "Camera (QR & Webcam)",
-                                    subtitle = "Used locally for pairing QR scan & webcam.",
+                                    subtitle = "Scans the Desktop pairing QR and powers webcam mode. Without this, you can still pair via 6-digit PIN or USB.",
                                     granted = cameraOk,
                                     actionLabel = "Grant",
                                     onFix = onRequestCamera
