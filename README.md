@@ -138,8 +138,8 @@ iPhone / iPad work with zero install via built-in <strong>Web ShareDrop</strong>
 | **Windows 10/11 (`x64`)** | [`BridgerDroid_3.9.0_x64-setup.exe`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_x64-setup.exe) | NSIS installer; configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll` |
 | **macOS (Apple Silicon)** | [`BridgerDroid_3.9.0_aarch64.dmg`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_aarch64.dmg) | Shared Rust/Tauri desktop build (`CI` packaged) |
 | **Linux (`x64`)** | [`.AppImage`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_amd64.AppImage) · [`.deb`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_amd64.deb) | PipeWire/PulseAudio, MPRIS, `xdotool`/`wtype`, `notify-send` &amp; UFW support |
-| **Android — Standard** | [`BridgerDroid-v3.9.0-standard.apk`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-standard.apk) | **Recommended.** Play-Protect clean (zero SMS, Call, Notification Listener, or Accessibility permissions/code) |
-| **Android — Full** | [`BridgerDroid-v3.9.0-full.apk`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-full.apk) | Opt-in power edition adding Notification Mirroring, OTP Auto-Type, Auto-Clipboard (`READ_LOGS`/Overlay/Accessibility), Calls/SMS, wireless mirror controls &amp; Termux hooks |
+| **Android — Full** | [`BridgerDroid-v3.9.0-full.apk`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-full.apk) | **Recommended.** Complete BridgerDroid experience: Notification Mirroring, OTP Auto-Type, Auto-Clipboard (`READ_LOGS`/Overlay/Accessibility), Calls/SMS, wireless mirror controls &amp; Termux hooks |
+| **Android — Standard** | [`BridgerDroid-v3.9.0-standard.apk`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-standard.apk) | Play-Protect clean lite option (zero SMS, Call, Notification Listener, or Accessibility permissions/code) |
 | **Chrome Extension** | [`BridgerDroid-ChromeExt.zip`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-ChromeExt.zip) | Manifest V3 extension — right-click links/images/text to send to phone + timestamp-preserving tab handoff |
 | **iPhone / iPad** | Built-in **Web ShareDrop** | Zero install required — scan the QR code from Desktop in Safari/Chrome *(community SwiftUI scaffold in [`ios/`](ios/))* |
 
@@ -187,7 +187,7 @@ iPhone / iPad work with zero install via built-in <strong>Web ShareDrop</strong>
 ## Quick Setup
 
 1. **Install on Desktop:** Run `BridgerDroid_3.9.0_x64-setup.exe` (Windows), `.dmg` (macOS), or `.AppImage`/`.deb` (Linux).
-2. **Install on Android:** Install **Standard APK** (recommended, Play-Protect clean) or **Full APK** (opt-in notifications/OTP/auto-clipboard).
+2. **Install on Android:** Install **Full APK** (recommended for notifications, OTP, auto-clipboard, Calls/SMS &amp; wireless control) or **Standard APK** (Play-Protect clean lite option).
 3. **Pair in 5 Seconds:** Scan the **Desktop QR Code** or plug in USB with Debugging enabled (`127.0.0.1:53317`). Verify release hashes anytime via [`SHA256SUMS.txt`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/SHA256SUMS.txt).
 
 ---
