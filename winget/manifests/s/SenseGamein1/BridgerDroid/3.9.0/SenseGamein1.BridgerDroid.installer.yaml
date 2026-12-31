@@ -9,6 +9,6 @@ UpgradeBehavior: install
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_x64-setup.exe
-    InstallerSha256: 327606B330FDAE1B6D6DF2AB3026AB819D62F00B690F57DF84B48BE39A5FDED4
+    InstallerSha256: 428302DF801E76BA46DD610881C71948B66C4707E9C2F4A2AF4E358CB8C308B1
 ManifestType: installer
 ManifestVersion: 1.6.0

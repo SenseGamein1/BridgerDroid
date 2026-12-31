@@ -266,8 +266,16 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
     var bannerMessage by remember { mutableStateOf<String?>(null) }
     val prefs = remember(context) { context.getSharedPreferences("bridgerdroid_prefs", Context.MODE_PRIVATE) }
     var fullScreenUpdate by remember { mutableStateOf<AndroidUpdateInfo?>(null) }
+    var showFullUpgradePrompt by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        if (!io.bridgerdroid.app.BuildConfig.IS_FULL_EDITION &&
+            !prefs.getBoolean("full_apk_upgrade_prompt_v1", false)
+        ) {
+            // Brief calm delay so the user sees the app first, then one-time Full Edition offer
+            kotlinx.coroutines.delay(900L)
+            showFullUpgradePrompt = true
+        }
         if (prefs.getBoolean("auto_update_check", true)) {
             val info = UpdateChecker.checkLatest(context)
             val skipped = prefs.getString("skipped_update_ver", "")
@@ -892,6 +900,116 @@ private fun BridgerDroidApp(service: BridgeForegroundService?, initialIntentTab:
             }
         }
     }
+
+    // One-time thoughtful offer for Standard APK users to unlock Full Edition features
+    if (showFullUpgradePrompt && fullScreenUpdate == null && !io.bridgerdroid.app.BuildConfig.IS_FULL_EDITION) {
+        val fullInfo = remember { UpdateChecker.fullEditionInfo() }
+        var fullDl by remember { mutableStateOf(false) }
+        var fullPct by remember { mutableStateOf(0f) }
+        var fullStatus by remember { mutableStateOf("") }
+        var fullErr by remember { mutableStateOf<String?>(null) }
+        var fullApkFile by remember { mutableStateOf<File?>(null) }
+        val upScope = rememberCoroutineScope()
+
+        fun dismissOnce() {
+            prefs.edit().putBoolean("full_apk_upgrade_prompt_v1", true).apply()
+            showFullUpgradePrompt = false
+        }
+
+        AlertDialog(
+            onDismissRequest = { if (!fullDl) dismissOnce() },
+            title = { Text("Unlock BridgerDroid Full Edition", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "You are currently on the Play-Protect Clean Standard APK. Want the complete continuity experience? BridgerDroid Full adds:",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("• All Phone Notifications on Windows (incl. System & Termux)", style = MaterialTheme.typography.bodySmall)
+                            Text("• OTP Auto-Detect & Ctrl+Shift+V Auto-Type", style = MaterialTheme.typography.bodySmall)
+                            Text("• Zero-Button Background Clipboard Sync", style = MaterialTheme.typography.bodySmall)
+                            Text("• Calls & SMS from Windows Desktop", style = MaterialTheme.typography.bodySmall)
+                            Text("• Wireless Screen-Mirror Touch Controls", style = MaterialTheme.typography.bodySmall)
+                            Text("• Termux Power-User Hooks", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Text(
+                        "Why does Play Protect warn on Full? Because Android flags any sideloaded app requesting Notification or Accessibility permissions. BridgerDroid is 100% MIT open source, local-only (zero cloud, zero ads), SHA-256 verified, and signed with the exact same key — so it upgrades in-place without losing your pairing.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (fullDl || fullStatus.isNotBlank() || fullErr != null) {
+                        if (fullDl) {
+                            LinearProgressIndicator(progress = { fullPct }, modifier = Modifier.fillMaxWidth())
+                        }
+                        Text(
+                            fullErr ?: fullStatus,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (fullErr != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !fullDl,
+                    onClick = {
+                        val ready = fullApkFile
+                        if (ready != null && ready.exists()) {
+                            fullStatus = runCatching { UpdateChecker.launchApkInstaller(context, ready) }
+                                .getOrElse { "Could not open installer: ${it.message}" }
+                            return@Button
+                        }
+                        fullDl = true
+                        fullErr = null
+                        fullPct = 0f
+                        fullStatus = "Downloading Full APK..."
+                        upScope.launch {
+                            val res = UpdateChecker.downloadAndVerifyApk(context, fullInfo) { p, msg ->
+                                fullPct = p
+                                fullStatus = msg
+                            }
+                            fullDl = false
+                            res.fold(
+                                onSuccess = { f ->
+                                    fullApkFile = f
+                                    fullPct = 1f
+                                    prefs.edit().putBoolean("full_apk_upgrade_prompt_v1", true).apply()
+                                    fullStatus = runCatching { UpdateChecker.launchApkInstaller(context, f) }
+                                        .getOrElse { "Downloaded — tap Install Full APK" }
+                                },
+                                onFailure = { e -> fullErr = "Download failed: ${e.message}" }
+                            )
+                        }
+                    }
+                ) {
+                    Text(
+                        when {
+                            fullDl -> "Downloading..."
+                            fullApkFile != null -> "Install Full APK"
+                            else -> "Download & Install Full"
+                        }
+                    )
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fullInfo.releaseUrl))) }
+                    }) { Text("GitHub") }
+                    TextButton(enabled = !fullDl, onClick = { dismissOnce() }) { Text("Stay on Standard") }
+                }
+            }
+        )
+    }
 }
 
 private fun onBannerHint(tab: NavTab, openScanner: () -> Unit) {
@@ -1392,38 +1510,53 @@ private fun ConnectScreen(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Remote PC Power & Shortcuts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(modifier = Modifier.weight(1f), onClick = onOpenDock) {
-                                Text("Desk Stand", maxLines = 1)
+                            Button(
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                onClick = onOpenDock
+                            ) {
+                                Text("Desk Stand", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
                             }
-                            OutlinedButton(modifier = Modifier.weight(1f), onClick = onOpenTrackpad) {
-                                Text("Trackpad", maxLines = 1)
+                            OutlinedButton(
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                onClick = onOpenTrackpad
+                            ) {
+                                Text("Trackpad", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
                             }
-                            OutlinedButton(modifier = Modifier.weight(1f), onClick = onOpenFeatures) {
-                                Text("Modules", maxLines = 1)
+                            OutlinedButton(
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                onClick = onOpenFeatures
+                            ) {
+                                Text("Modules", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 onClick = {
                                     service?.dockModule?.sendPower(scope, io.bridgerdroid.app.proto.PowerAction.POWER_LOCK)
                                     onBanner("Locked PC")
                                 }
-                            ) { Text("Lock", maxLines = 1) }
+                            ) { Text("Lock", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }
                             OutlinedButton(
                                 modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 onClick = {
                                     service?.dockModule?.sendPower(scope, io.bridgerdroid.app.proto.PowerAction.POWER_MONITOR_OFF)
                                     onBanner("Turned off PC display")
                                 }
-                            ) { Text("Display Off", maxLines = 1) }
+                            ) { Text("Display Off", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }
                             OutlinedButton(
                                 modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 onClick = {
                                     service?.dockModule?.sendPower(scope, io.bridgerdroid.app.proto.PowerAction.POWER_SLEEP)
                                     onBanner("Sent Sleep PC command")
                                 }
-                            ) { Text("Sleep", maxLines = 1) }
+                            ) { Text("Sleep", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(

@@ -864,9 +864,16 @@ impl SessionManager {
             }
         });
 
-        // Reader loop
+        // Reader loop with heartbeat timeout so half-open dead sockets fail fast & auto-reconnect!
         loop {
-            match read_frame(&mut reader).await {
+            let read_res = match timeout(Duration::from_secs(12), read_frame(&mut reader)).await {
+                Ok(r) => r,
+                Err(_) => {
+                    self.diag.warn("Session", "Heartbeat timed out (12s) — resetting link to reconnect");
+                    break;
+                }
+            };
+            match read_res {
                 Ok(frame) => {
                     let env = frame.envelope;
                     {

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowLeft,
   Circle,
   ExternalLink,
+  GripHorizontal,
   Keyboard,
   Layers,
   Power,
@@ -473,11 +475,23 @@ export function PipWindow() {
     }
   };
 
+  const startWindowDrag = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, textarea, select, a")) return;
+    getCurrentWindow().startDragging().catch(() => {});
+  };
+
   return (
     <div className="m3-pip-root" tabIndex={0} onKeyDown={handleKeyDown}>
-      {/* Slim draggable top header bar so clicking the video interacts with the phone cleanly */}
-      <div className="m3-pip-topbar" data-tauri-drag-region>
-        <span className="m3-pip-title" data-tauri-drag-region>
+      {/* Slim draggable top header bar using explicit Tauri v2 startDragging() for rock-solid Win10/11 drag */}
+      <div
+        className="m3-pip-topbar"
+        onMouseDown={startWindowDrag}
+        title="Drag to reposition PiP window"
+      >
+        <span className="m3-pip-title" style={{ pointerEvents: "none", display: "inline-flex", alignItems: "center", gap: 5 }}>
+          <GripHorizontal size={12} style={{ opacity: 0.72, flexShrink: 0 }} />
           {mode === "cam" ? "Camera PiP" : "Mirror PiP"}
           {streamInfo ? ` · ${streamInfo}` : ""}
         </span>
@@ -491,10 +505,12 @@ export function PipWindow() {
         </div>
       </div>
 
-      {/* Interactive Video Surface */}
+      {/* Interactive Video Surface (Camera PiP can also be dragged from anywhere on the video!) */}
       <div
         ref={stageRef}
         className="m3-pip-stage"
+        style={mode === "cam" ? { cursor: "move" } : undefined}
+        onMouseDown={mode === "cam" ? startWindowDrag : undefined}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
         onPointerCancel={() => {

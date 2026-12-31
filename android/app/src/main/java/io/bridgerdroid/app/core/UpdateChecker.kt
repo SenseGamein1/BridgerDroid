@@ -46,7 +46,21 @@ object UpdateChecker {
         val today = todayUtc()
         val ping = if (prefs.getString("last_checkin_day", "") != today) 1 else 0
         val first = if (!prefs.getBoolean("first_checkin_done", false)) 1 else 0
-        return "$COMMUNITY_HUB_URL/v1/check?platform=android&v=${BuildConfig.VERSION_NAME}&ping=$ping&first=$first"
+        val edition = if (BuildConfig.IS_FULL_EDITION) "full" else "standard"
+        return "$COMMUNITY_HUB_URL/v1/check?platform=android&edition=$edition&v=${BuildConfig.VERSION_NAME}&ping=$ping&first=$first"
+    }
+
+    fun fullEditionInfo(version: String = BuildConfig.VERSION_NAME): AndroidUpdateInfo {
+        val clean = version.removePrefix("v").ifBlank { BuildConfig.VERSION_NAME }
+        return AndroidUpdateInfo(
+            currentVersion = BuildConfig.VERSION_NAME,
+            latestVersion = clean,
+            updateAvailable = !BuildConfig.IS_FULL_EDITION,
+            releaseUrl = "https://github.com/SenseGamein1/BridgerDroid/releases/tag/v$clean",
+            apkUrl = "https://github.com/SenseGamein1/BridgerDroid/releases/download/v$clean/BridgerDroid-v$clean-full.apk",
+            checksumsUrl = "https://github.com/SenseGamein1/BridgerDroid/releases/download/v$clean/SHA256SUMS.txt",
+            notes = "Full Edition unlocks Notification Mirroring (incl. System & Termux), OTP Auto-Type, zero-button Auto-Clipboard, Calls/SMS, wireless Mirroring touch controls, and Termux hooks."
+        )
     }
 
     suspend fun checkLatest(context: Context? = null, force: Boolean = false): AndroidUpdateInfo = withContext(Dispatchers.IO) {
@@ -65,7 +79,8 @@ object UpdateChecker {
             val isFirst = !prefs.getBoolean("first_checkin_done", false)
             val pingFlag = if (shouldPing) 1 else 0
             val firstFlag = if (shouldPing && isFirst) 1 else 0
-            val hubRes = fetchJson("$COMMUNITY_HUB_URL/v1/check?platform=android&v=$current&ping=$pingFlag&first=$firstFlag")
+            val edition = if (BuildConfig.IS_FULL_EDITION) "full" else "standard"
+            val hubRes = fetchJson("$COMMUNITY_HUB_URL/v1/check?platform=android&edition=$edition&v=$current&ping=$pingFlag&first=$firstFlag")
             if (hubRes != null) {
                 if (shouldPing) {
                     prefs.edit()

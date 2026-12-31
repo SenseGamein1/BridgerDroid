@@ -978,6 +978,34 @@ private fun AboutAndIdentityView(service: BridgeForegroundService?, onBanner: (S
                             onBanner("Copied sensegamein@gmail.com")
                         }) { Text("Copy Email") }
                     }
+                    if (!BuildConfig.IS_FULL_EDITION) {
+                        var upBusy by remember { mutableStateOf(false) }
+                        var upMsg by remember { mutableStateOf("") }
+                        OutlinedButton(
+                            enabled = !upBusy,
+                            onClick = {
+                                upBusy = true
+                                upMsg = "Downloading Full APK..."
+                                scope.launch {
+                                    val fi = UpdateChecker.fullEditionInfo()
+                                    val res = UpdateChecker.downloadAndVerifyApk(context, fi) { _, m -> upMsg = m }
+                                    upBusy = false
+                                    res.fold(
+                                        onSuccess = { f ->
+                                            upMsg = runCatching { UpdateChecker.launchApkInstaller(context, f) }
+                                                .getOrElse { "Downloaded — open Downloads to install" }
+                                        },
+                                        onFailure = { e -> upMsg = "Failed: ${e.message}" }
+                                    )
+                                }
+                            }
+                        ) {
+                            Text(if (upBusy) "Downloading Full APK..." else "Upgrade to Full Edition (Notifications / SMS / Auto-Clipboard)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (upMsg.isNotBlank()) {
+                            Text(upMsg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                    }
                 }
             }
         }

@@ -48,6 +48,13 @@ class BridgeNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         if (instance === this) instance = null
+        // Automatically ask Android / One UI to rebind so mirrored notifications never silently die!
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isEnabled(this)) {
+            runCatching {
+                requestRebind(ComponentName(this, BridgeNotificationListener::class.java))
+                DiagnosticsLog.info("NotifListener", "Disconnected — requested automatic rebind")
+            }
+        }
         super.onListenerDisconnected()
     }
 

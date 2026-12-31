@@ -19,17 +19,17 @@ A flagship Material 3 open-source successor to Microsoft Phone Link &mdash; buil
 <!-- Primary 3-Button CTA Row -->
 <p>
 <a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_x64-setup.exe"><img src="https://img.shields.io/badge/Windows_10%2F11-Download_.exe-4F46E5?style=for-the-badge&logo=windows11&logoColor=white&labelColor=18181B" alt="Download for Windows" /></a>&nbsp;&nbsp;
-<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-standard.apk"><img src="https://img.shields.io/badge/Android-Standard_APK-16A34A?style=for-the-badge&logo=android&logoColor=white&labelColor=18181B" alt="Download Android Standard APK" /></a>&nbsp;&nbsp;
-<a href="https://bridgerbase.sensegamein.workers.dev"><img src="https://img.shields.io/badge/Website-BridgerBase_Hub-27272A?style=for-the-badge&logo=cloudflare&logoColor=white&labelColor=18181B" alt="Open BridgerBase" /></a>
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-full.apk"><img src="https://img.shields.io/badge/Android-Full_APK_(Recommended)-6366F1?style=for-the-badge&logo=android&logoColor=white&labelColor=18181B" alt="Download Android Full APK" /></a>&nbsp;&nbsp;
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-standard.apk"><img src="https://img.shields.io/badge/Android-Standard_(Play--Protect_Clean)-16A34A?style=for-the-badge&logo=android&logoColor=white&labelColor=18181B" alt="Download Android Standard APK" /></a>
 </p>
 
 <p><sub>
 <strong>More downloads:</strong>&nbsp; 
-<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-full.apk">Android Full APK</a> &middot; 
 <a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_amd64.AppImage">Linux AppImage</a> &middot; 
 <a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_amd64.deb">Linux .deb</a> &middot; 
 <a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_aarch64.dmg">macOS .dmg</a> &middot; 
-<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-ChromeExt.zip">Chrome Extension</a>
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-ChromeExt.zip">Chrome Extension</a> &middot; 
+<a href="https://bridgerbase.sensegamein.workers.dev">BridgerBase Website</a>
 </sub></p>
 
 <p><sub>
@@ -117,7 +117,21 @@ iPhone / iPad work with zero install via built-in <strong>Web ShareDrop</strong>
 
 ## Downloads & Editions
 
-> **Not sure which file to download?** You only need **2 files**: one for your **PC** (most people want **Windows Installer `.exe`**) and one for your **Android phone** (most people want **Android Standard `.apk`** — pick **Android Full `.apk`** only if you also want SMS, Notification Mirroring & Auto-Clipboard).
+> **Android Full vs. Standard — which APK should I install?**
+>
+> | Feature | Android **Full** APK | Android **Standard** APK |
+> | :--- | :---: | :---: |
+> | Gallery, Files, ShareDrop, Dock, Trackpad, Desk Stand, Virtual Cam/Mic &amp; Mirroring | Yes | Yes |
+> | Manual Clipboard Push &amp; Quick Settings Tile | Yes | Yes |
+> | **Zero-Button Background Auto-Clipboard** | **Yes** | Manual / tile |
+> | **All Phone Notifications on Windows (incl. System &amp; Termux)** | **Yes** | No |
+> | **OTP Auto-Detect &amp; `Ctrl+Shift+V` Auto-Type** | **Yes** | No |
+> | **Calls &amp; SMS from Desktop** | **Yes** | No |
+> | **Wireless Screen-Mirror Touch Controls** (no USB ADB needed) | **Yes** | Requires ADB |
+> | **Termux `RUN_COMMAND` Hooks** | **Yes** | No |
+> | Play Protect Prompt | Standard sideload warning | Clean (zero sensitive perms) |
+>
+> **Why is Full APK completely safe?** Android shows a generic Play Protect warning on *any* sideloaded APK that requests Notification or Accessibility permissions. BridgerDroid is **100% MIT open source**, runs **strictly locally** (zero cloud relay, zero ads, zero tracking), provides full **SHA-256 checksums**, and both editions are signed with the **exact same release certificate** (`4bea8f52...559c5f`) so upgrading from Standard to Full preserves your pairing and settings. Tap **More details → Install anyway** (or install via Obtainium / USB ADB).
 
 | Platform | What to Download | Best For / Notes |
 | :--- | :--- | :--- |
@@ -220,7 +234,7 @@ powershell -ExecutionPolicy Bypass -File windows-vcam\build_vcam.ps1
 - `ios/` — Community SwiftUI companion scaffold.
 - `fastlane/` &amp; `winget/` — Store/updater metadata (`obtainium.json` for Obtainium).
 
-See [ARCHITECTURE.md](ARCHITECTURE.md), [PROTOCOL.md](PROTOCOL.md), [PRIVACY.md](PRIVACY.md), and [VERSIONING.md](VERSIONING.md).
+See [ARCHITECTURE.md](docs/ARCHITECTURE.md), [PROTOCOL.md](docs/PROTOCOL.md), [PRIVACY.md](PRIVACY.md), and [VERSIONING.md](docs/VERSIONING.md).
 
 ---
 
@@ -234,7 +248,7 @@ Every kind of contribution matters — you don't need to be a Rust or Kotlin vet
 - **Submit PRs** for bug fixes, new modules, macOS/Linux/iOS improvements, UI polish, or documentation.
 - **Share ideas &amp; test builds** with fellow users on the [BridgerBase Community Hub](https://bridgerbase.sensegamein.workers.dev).
 
-Read our **[Contributing Guide (CONTRIBUTING.md)](CONTRIBUTING.md)** for a 2-minute codebase map and local dev commands, and our **[Code of Conduct](CODE_OF_CONDUCT.md)**.
+Read our **[Contributing Guide (.github/CONTRIBUTING.md)](.github/CONTRIBUTING.md)** for a 2-minute codebase map and local dev commands, and our **[Code of Conduct](.github/CODE_OF_CONDUCT.md)**.
 
 ---
 

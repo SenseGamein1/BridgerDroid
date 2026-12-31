@@ -1685,17 +1685,18 @@ body,
   outline: none;
 }
 .m3-pip-topbar {
-  height: 26px;
+  height: 28px;
   padding: 0 6px 0 10px;
-  background: rgba(14, 17, 26, 0.94);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(14, 17, 26, 0.96);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   flex-shrink: 0;
-  cursor: grab;
+  cursor: move;
   user-select: none;
+  touch-action: none;
 }
 .m3-pip-title {
   font-size: 10.5px;

@@ -198,10 +198,10 @@ fun SketchPadCard(
             }
         }
 
-        // Color swatches + S-Pen toggle
+        // Color swatches + S-Pen toggle (compact sizing so all swatches & S-Pen stay fully visible)
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             listOf(
@@ -216,11 +216,11 @@ fun SketchPadCard(
                 val selected = inkColor == c && tool != SketchTool.ERASER
                 Box(
                     modifier = Modifier
-                        .size(if (selected) 34.dp else 28.dp)
+                        .size(if (selected) 30.dp else 24.dp)
                         .clip(CircleShape)
                         .background(c)
                         .border(
-                            width = if (selected) 3.dp else 1.dp,
+                            width = if (selected) 2.5.dp else 1.dp,
                             color = if (selected) MaterialTheme.colorScheme.primary else Color.Gray.copy(alpha = 0.5f),
                             shape = CircleShape
                         )
@@ -233,7 +233,7 @@ fun SketchPadCard(
             FilterChip(
                 selected = stylusOnly,
                 onClick = { stylusOnly = !stylusOnly },
-                label = { Text("S-Pen", maxLines = 1) }
+                label = { Text("S-Pen", maxLines = 1, softWrap = false) }
             )
         }
 
