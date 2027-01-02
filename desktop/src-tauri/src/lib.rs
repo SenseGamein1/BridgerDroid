@@ -2270,7 +2270,7 @@ async fn install_vbcable_one_click(app: AppHandle) -> Result<String, String> {
     #[cfg(not(windows))]
     {
         let _ = app;
-        return Err("VB-Cable is Windows-only. On Linux use PipeWire/PulseAudio virtual sinks; on macOS use BlackHole.".to_string());
+        Err("VB-Cable is Windows-only. On Linux use PipeWire/PulseAudio virtual sinks; on macOS use BlackHole.".to_string())
     }
     #[cfg(windows)]
     {
