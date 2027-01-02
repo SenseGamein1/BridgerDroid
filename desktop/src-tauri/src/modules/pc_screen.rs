@@ -18,6 +18,19 @@ use uuid::Uuid;
 use crate::core::diagnostics::DiagnosticsStore;
 use crate::platform::PlatformBackend;
 
+const MAX_PC_SCREEN_VIEWERS: u32 = 4;
+
+fn ct_eq_tok(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    let max_len = ab.len().max(bb.len());
+    let mut diff = ab.len() ^ bb.len();
+    for i in 0..max_len {
+        diff |= (ab.get(i).copied().unwrap_or(0) ^ bb.get(i).copied().unwrap_or(0)) as usize;
+    }
+    diff == 0
+}
+
 pub const DEFAULT_PC_SCREEN_PORT: u16 = 53326;
 
 #[derive(Debug, Clone, Serialize)]
@@ -135,7 +148,8 @@ impl PcScreenModule {
         self.touch_enabled.store(allow_touch_input, Ordering::Relaxed);
         self.frames_served.store(0, Ordering::Relaxed);
 
-        let token = Uuid::new_v4().simple().to_string()[..16].to_string();
+        // Full 128-bit random access token
+        let token = Uuid::new_v4().simple().to_string();
         let ip = local_ip_address::local_ip()
             .map(|i| i.to_string())
             .unwrap_or_else(|_| "127.0.0.1".to_string());
@@ -175,12 +189,14 @@ impl PcScreenModule {
             .with_state(app_state);
 
         let diag = Arc::clone(&self.diag);
-        let addr: SocketAddr = format!("0.0.0.0:{port}").parse().unwrap();
+        let addr: SocketAddr = format!("0.0.0.0:{port}")
+            .parse()
+            .map_err(|e| format!("invalid port {port}: {e}"))?;
         let inner_ref = Arc::clone(&self.inner);
         tauri::async_runtime::spawn(async move {
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(listener) => {
-                    diag.info("PcScreen", format!("PC Second Screen active at {url}"));
+                    diag.info("PcScreen", format!("PC Second Screen active on {ip}:{port} (token redacted)"));
                     let _ = axum::serve(listener, router)
                         .with_graceful_shutdown(async {
                             let _ = shutdown_rx.await;
@@ -189,7 +205,7 @@ impl PcScreenModule {
                 }
                 Err(e) => {
                     diag.error("PcScreen", format!("Bind {addr} failed: {e}"));
-                    inner_ref.lock().expect("pc_screen lock").running = false;
+                    inner_ref.lock().unwrap_or_else(|e| e.into_inner()).running = false;
                 }
             }
         });
@@ -198,8 +214,8 @@ impl PcScreenModule {
     }
 
     fn verify_token(&self, token: Option<&str>) -> bool {
-        let g = self.inner.lock().expect("pc_screen lock");
-        g.running && token.map(|t| t == g.token).unwrap_or(false)
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.running && token.map(|t| !g.token.is_empty() && ct_eq_tok(t, &g.token)).unwrap_or(false)
     }
 }
 
@@ -226,8 +242,16 @@ impl Drop for ViewerGuard {
     }
 }
 
-async fn index_handler() -> Html<&'static str> {
-    Html(PC_SCREEN_HTML)
+async fn index_handler() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_SECURITY_POLICY, "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ],
+        Html(PC_SCREEN_HTML),
+    )
 }
 
 async fn single_frame_handler(
@@ -267,6 +291,9 @@ async fn mjpeg_handler(
 ) -> impl IntoResponse {
     if !st.module.verify_token(q.t.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "Invalid token").into_response();
+    }
+    if st.module.active_viewers.load(Ordering::Relaxed) >= MAX_PC_SCREEN_VIEWERS {
+        return (StatusCode::TOO_MANY_REQUESTS, "Max viewers reached").into_response();
     }
     let mod_ref = Arc::clone(&st.module);
     let (tx_io, rx_io) = tokio::io::duplex(256 * 1024);
@@ -416,12 +443,27 @@ const PC_SCREEN_HTML: &str = r##"<!doctype html>
 
   img.addEventListener('click', (e) => {
     const r = img.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return;
-    const x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-    const y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+    if (r.width <= 0 || r.height <= 0 || !img.naturalWidth || !img.naturalHeight) return;
+    const natAspect = img.naturalWidth / img.naturalHeight;
+    const boxAspect = r.width / r.height;
+    const fill = img.classList.contains('fill');
+    let drawW = r.width, drawH = r.height, offX = 0, offY = 0;
+    if (fill) {
+      if (natAspect > boxAspect) { drawW = r.height * natAspect; offX = (r.width - drawW) / 2; }
+      else { drawH = r.width / natAspect; offY = (r.height - drawH) / 2; }
+    } else {
+      if (natAspect > boxAspect) { drawH = r.width / natAspect; offY = (r.height - drawH) / 2; }
+      else { drawW = r.height * natAspect; offX = (r.width - drawW) / 2; }
+    }
+    const x = Math.min(1, Math.max(0, (e.clientX - r.left - offX) / drawW));
+    const y = Math.min(1, Math.max(0, (e.clientY - r.top - offY) / drawH));
     sendInput({ kind: rightClickMode ? 'rclick' : 'tap', x, y });
     if (rightClickMode) { rightClickMode = false; document.getElementById('rcBtn').classList.remove('on'); }
   });
+  img.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    sendInput({ kind: 'scroll', dy: Math.round(-e.deltaY) });
+  }, { passive: false });
 
   document.getElementById('fitBtn').onclick = (e) => {
     const fill = img.classList.toggle('fill');

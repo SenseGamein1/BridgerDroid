@@ -218,16 +218,16 @@ impl PlatformBackend for LinuxBackend {
 
     fn ensure_private_firewall_rule(&self, port: u16) -> Result<String, String> {
         if cmd_exists("ufw") && cmd_exists("pkexec") {
-            let script = format!("ufw allow {port}/tcp && ufw allow 53318/tcp && ufw allow 53317/udp");
+            let script = format!("ufw allow {port}/tcp && ufw allow 53318/tcp && ufw allow 53326/tcp && ufw allow {port}/udp");
             let status = Command::new("pkexec")
                 .args(["sh", "-c", &script])
                 .status()
                 .map_err(|e| format!("pkexec ufw failed: {e}"))?;
             if status.success() {
-                return Ok(format!("Allowed ports {port}/53318 in UFW"));
+                return Ok(format!("Allowed ports {port}/53318/53326 in UFW"));
             }
         }
-        Err(format!("Please run: sudo ufw allow {port}/tcp && sudo ufw allow 53318/tcp"))
+        Err(format!("Please run: sudo ufw allow {port}/tcp && sudo ufw allow 53318/tcp && sudo ufw allow 53326/tcp"))
     }
 
     fn process_ram_mb(&self) -> f64 {
@@ -416,7 +416,8 @@ impl PlatformBackend for LinuxBackend {
         let verb = match action {
             "next" => "next",
             "prev" => "previous",
-            "stop" => "pause",
+            "play" => "play",
+            "pause" | "stop" => "pause",
             _ => "play-pause",
         };
         Command::new("playerctl")

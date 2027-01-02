@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
@@ -104,7 +105,6 @@ impl Default for AppSettings {
             "ongoing_events".to_string(),
             "recent_captures".to_string(),
             "latest_clipboard".to_string(),
-            "audio_output".to_string(),
             "unread_notifications".to_string(),
             "quick_controls".to_string(),
             "dock_favorites".to_string(),
@@ -178,27 +178,31 @@ impl Default for AppSettings {
 }
 
 pub fn app_data_dir() -> PathBuf {
-    let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    let dir = base.join("BridgerDroid");
-    // One-time seamless migration from legacy BirdgerDroid folder so pairing & settings persist
-    if !dir.exists() {
-        let legacy = base.join("BirdgerDroid");
-        if legacy.exists() {
-            let _ = fs::create_dir_all(&dir);
-            if let Ok(entries) = fs::read_dir(&legacy) {
-                for entry in entries.flatten() {
-                    let src = entry.path();
-                    if src.is_file() {
-                        if let Some(name) = src.file_name() {
-                            let _ = fs::copy(&src, dir.join(name));
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+        let dir = base.join("BridgerDroid");
+        // One-time seamless migration from legacy BirdgerDroid folder so pairing & settings persist
+        if !dir.exists() {
+            let legacy = base.join("BirdgerDroid");
+            if legacy.exists() {
+                let _ = fs::create_dir_all(&dir);
+                if let Ok(entries) = fs::read_dir(&legacy) {
+                    for entry in entries.flatten() {
+                        let src = entry.path();
+                        if src.is_file() {
+                            if let Some(name) = src.file_name() {
+                                let _ = fs::copy(&src, dir.join(name));
+                            }
                         }
                     }
                 }
             }
         }
-    }
-    let _ = fs::create_dir_all(&dir);
-    dir
+        let _ = fs::create_dir_all(&dir);
+        dir
+    })
+    .clone()
 }
 
 pub fn settings_path() -> PathBuf {
@@ -209,11 +213,24 @@ pub fn atomic_write_string(path: &Path, data: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("create_dir_all failed: {e}"))?;
     }
-    let tmp = path.with_extension("tmp");
+    // Unique temp filename per write prevents concurrent writers from clobbering each other's .tmp file.
+    let tmp_name = format!(
+        ".{}.{}.tmp",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
+        uuid::Uuid::new_v4().simple()
+    );
+    let tmp = path.with_file_name(tmp_name);
     let bak = path.with_extension("bak");
     {
         use std::io::Write;
         let mut f = fs::File::create(&tmp).map_err(|e| format!("create tmp failed: {e}"))?;
+        #[cfg(unix)]
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            if name == "identity.json" || name == "hub_token.txt" || name == "trusted_peers.json" {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+            }
+        }
         f.write_all(data.as_bytes()).map_err(|e| format!("write tmp failed: {e}"))?;
         let _ = f.sync_all();
     }
@@ -236,37 +253,36 @@ pub fn read_string_with_bak(path: &Path) -> Option<String> {
 
 pub fn migrate_settings(mut settings: AppSettings) -> AppSettings {
     let defaults = AppSettings::default();
-    if settings.schema_version < 2 {
-        // Ensure all known module keys exist without overwriting user choices
-        for (k, v) in &defaults.modules {
-            settings.modules.entry(k.clone()).or_insert(*v);
-        }
-        for (k, v) in &defaults.home_cards {
-            settings.home_cards.entry(k.clone()).or_insert(*v);
-        }
-        if settings.home_card_order.is_empty() {
-            settings.home_card_order = defaults.home_card_order.clone();
-        } else {
-            for k in &defaults.home_card_order {
-                if !settings.home_card_order.contains(k) {
-                    settings.home_card_order.push(k.clone());
-                }
+    for (k, v) in &defaults.modules {
+        settings.modules.entry(k.clone()).or_insert(*v);
+    }
+    settings.home_cards.remove("audio_output");
+    settings.home_card_order.retain(|k| k != "audio_output");
+    for (k, v) in &defaults.home_cards {
+        settings.home_cards.entry(k.clone()).or_insert(*v);
+    }
+    if settings.home_card_order.is_empty() {
+        settings.home_card_order = defaults.home_card_order.clone();
+    } else {
+        for k in &defaults.home_card_order {
+            if !settings.home_card_order.contains(k) {
+                settings.home_card_order.push(k.clone());
             }
         }
-        settings.clipboard_max_image_mb = settings.clipboard_max_image_mb.clamp(1, 20);
-        if !matches!(settings.theme.as_str(), "system" | "light" | "dark" | "amoled") {
-            settings.theme = "system".to_string();
-        }
-        if !matches!(settings.multi_control_edge_side.as_str(), "left" | "right" | "top" | "bottom") {
-            settings.multi_control_edge_side = "right".to_string();
-        }
-        if settings.listen_port < 1024 {
-            settings.listen_port = 53317;
-        }
-        settings.auto_lock_delay_sec = settings.auto_lock_delay_sec.clamp(10, 600);
-        settings.battery_overheat_alert_c = settings.battery_overheat_alert_c.clamp(35.0, 55.0);
-        settings.schema_version = CURRENT_SCHEMA_VERSION;
     }
+    settings.clipboard_max_image_mb = settings.clipboard_max_image_mb.clamp(1, 20);
+    if !matches!(settings.theme.as_str(), "system" | "light" | "dark" | "amoled") {
+        settings.theme = "system".to_string();
+    }
+    if !matches!(settings.multi_control_edge_side.as_str(), "left" | "right" | "top" | "bottom") {
+        settings.multi_control_edge_side = "right".to_string();
+    }
+    if settings.listen_port < 1024 {
+        settings.listen_port = 53317;
+    }
+    settings.auto_lock_delay_sec = settings.auto_lock_delay_sec.clamp(10, 600);
+    settings.battery_overheat_alert_c = settings.battery_overheat_alert_c.clamp(35.0, 55.0);
+    settings.schema_version = CURRENT_SCHEMA_VERSION;
     settings
 }
 

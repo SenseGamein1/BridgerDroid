@@ -342,9 +342,8 @@ dependencies = [
 
 [[package]]
 name = "bridgerdroid-desktop"
-version = "3.9.0"
+version = "3.9.1"
 dependencies = [
- "anyhow",
  "arboard",
  "axum",
  "base64 0.22.1",
@@ -374,6 +373,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
  "windows 0.58.0",
  "x509-parser",

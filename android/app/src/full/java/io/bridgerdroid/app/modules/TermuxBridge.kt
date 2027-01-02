@@ -105,13 +105,17 @@ class TermuxBridge(
 
     private fun handleHttpClient(scope: CoroutineScope, sock: java.net.Socket) {
         sock.use { s ->
+            s.soTimeout = 5000
             val reader = BufferedReader(InputStreamReader(s.getInputStream()))
             val reqLine = reader.readLine() ?: return
             val parts = reqLine.split(" ")
+            val method = parts.getOrNull(0).orEmpty()
             val path = parts.getOrNull(1) ?: "/"
             var contentLen = 0
             var auth = ""
-            while (true) {
+            var headerCount = 0
+            while (headerCount < 64) {
+                headerCount++
                 val line = reader.readLine() ?: break
                 if (line.isBlank()) break
                 if (line.startsWith("Content-Length:", ignoreCase = true)) {
@@ -121,14 +125,27 @@ class TermuxBridge(
                 }
             }
             val writer = OutputStreamWriter(s.getOutputStream())
-            if (auth != "Bearer $localToken") {
+            val expectedBytes = "Bearer $localToken".toByteArray(Charsets.UTF_8)
+            val providedBytes = auth.toByteArray(Charsets.UTF_8)
+            if (localToken.isBlank() || !java.security.MessageDigest.isEqual(expectedBytes, providedBytes)) {
                 writer.write("HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\n\r\nUnauthorized")
                 writer.flush()
                 return
             }
-            val bodyBuf = CharArray(contentLen.coerceIn(0, 65536))
-            if (contentLen > 0) reader.read(bodyBuf, 0, bodyBuf.size)
-            val body = String(bodyBuf)
+            if (method != "POST") {
+                writer.write("HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 18\r\n\r\nMethod Not Allowed")
+                writer.flush()
+                return
+            }
+            val capped = contentLen.coerceIn(0, 65536)
+            val bodyBuf = CharArray(capped)
+            var totalRead = 0
+            while (totalRead < capped) {
+                val n = reader.read(bodyBuf, totalRead, capped - totalRead)
+                if (n <= 0) break
+                totalRead += n
+            }
+            val body = String(bodyBuf, 0, totalRead)
             when (path) {
                 "/notify" -> {
                     val json = runCatching { JSONObject(body) }.getOrNull()
@@ -150,6 +167,11 @@ class TermuxBridge(
                 }
                 "/clipboard" -> {
                     clipboard.pushText(scope, body.trim())
+                }
+                else -> {
+                    writer.write("HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nNot Found")
+                    writer.flush()
+                    return
                 }
             }
             writer.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")

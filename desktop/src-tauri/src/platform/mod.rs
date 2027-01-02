@@ -248,6 +248,77 @@ pub fn create_backend() -> Box<dyn PlatformBackend> {
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 struct FallbackBackend;
 
+/// Shell-injection-free URL opener using Win32 ShellExecuteW on Windows (no `cmd /C start`!).
+pub fn open_url_safe(raw_url: &str, allowed_schemes: &[&str]) -> Result<(), String> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return Err("Invalid URL".to_string());
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|e| format!("Invalid URL: {e}"))?;
+    let scheme = parsed.scheme().to_ascii_lowercase();
+    if !allowed_schemes.iter().any(|s| *s == scheme) {
+        return Err(format!("Disallowed URL scheme: {scheme}"));
+    }
+    open_target_native(parsed.as_str())
+}
+
+/// Shell-injection-free local file opener using Win32 ShellExecuteW on Windows (no `cmd /C start`!).
+pub fn open_file_safe(path: &str) -> Result<(), String> {
+    let p = std::path::PathBuf::from(path);
+    if !p.exists() {
+        return Err("File no longer exists on disk".to_string());
+    }
+    let s = p.to_string_lossy().to_string();
+    if s.chars().any(|c| c.is_control()) {
+        return Err("Invalid file path".to_string());
+    }
+    open_target_native(&s)
+}
+
+fn open_target_native(target: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use ::windows::core::PCWSTR;
+        use ::windows::Win32::UI::Shell::ShellExecuteW;
+        use ::windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let wide_open: Vec<u16> = std::ffi::OsStr::new("open").encode_wide().chain(Some(0)).collect();
+        let wide_target: Vec<u16> = std::ffi::OsStr::new(target).encode_wide().chain(Some(0)).collect();
+        let res = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(wide_open.as_ptr()),
+                PCWSTR(wide_target.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (res.0 as isize) <= 32 {
+            return Err(format!("ShellExecuteW failed (code {})", res.0 as isize));
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("--")
+            .arg(target)
+            .spawn()
+            .map_err(|e| format!("open failed: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .spawn()
+            .map_err(|e| format!("xdg-open failed: {e}"))?;
+        Ok(())
+    }
+}
+
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 impl PlatformBackend for FallbackBackend {
     fn platform_name(&self) -> &'static str {

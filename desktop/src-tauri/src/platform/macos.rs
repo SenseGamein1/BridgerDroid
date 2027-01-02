@@ -245,7 +245,8 @@ return ""
         let verb = match action {
             "next" => "next track",
             "prev" => "previous track",
-            "stop" => "pause",
+            "play" => "play",
+            "pause" | "stop" => "pause",
             _ => "playpause",
         };
         let script = format!(

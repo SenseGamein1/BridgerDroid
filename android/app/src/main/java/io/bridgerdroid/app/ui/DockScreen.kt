@@ -216,7 +216,7 @@ fun DockScreen(
 
     BackHandler(enabled = deskStandActive) {
         DeskStandState.active = false
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         onDeskStandChanged(false)
     }
 
@@ -242,8 +242,10 @@ fun DockScreen(
             if (win != null) {
                 WindowCompat.getInsetsController(win, win.decorView).show(WindowInsetsCompat.Type.systemBars())
             }
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            if (deskStandActive) onDeskStandChanged(false)
+            if (deskStandActive) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                onDeskStandChanged(false)
+            }
         }
     }
 

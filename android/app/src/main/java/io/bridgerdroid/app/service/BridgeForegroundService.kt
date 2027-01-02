@@ -404,19 +404,31 @@ class BridgeForegroundService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         if (!userStopped) {
-            // Keep BridgerDroid alive even when swiped away from Recents
-            val restartIntent = PendingIntent.getService(
-                this,
-                99,
-                Intent(applicationContext, BridgeForegroundService::class.java),
-                PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            am.set(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + 1200L,
-                restartIntent
-            )
+            // Keep BridgerDroid alive even when swiped away from Recents (API 26+ requires getForegroundService)
+            runCatching {
+                val restartRaw = Intent(applicationContext, BridgeForegroundService::class.java)
+                val restartIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    PendingIntent.getForegroundService(
+                        this,
+                        99,
+                        restartRaw,
+                        PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                } else {
+                    PendingIntent.getService(
+                        this,
+                        99,
+                        restartRaw,
+                        PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                }
+                val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                am.set(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + 1200L,
+                    restartIntent
+                )
+            }
         }
     }
 

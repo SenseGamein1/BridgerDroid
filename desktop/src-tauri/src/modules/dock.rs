@@ -484,6 +484,7 @@ impl DockAndPeripheralsModule {
         ));
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn control_mirror(
         &self,
         start: bool,
@@ -492,32 +493,39 @@ impl DockAndPeripheralsModule {
         bitrate_bps: u32,
         screen_off: bool,
         forward_audio: bool,
+        codec: Option<String>,
     ) -> Result<(), String> {
-        {
-            let mut g = self.inner.lock().expect("dock lock");
-            g.mirroring_active = start;
-            if !start {
+        let chosen_codec = match codec.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+            Some("jpeg") => "jpeg".to_string(),
+            _ => "h264".to_string(),
+        };
+        if !start {
+            self.platform.stop_phone_audio_playback();
+            self.platform.release_stuck_modifiers();
+        }
+        let send_res = self.session.send_payload_blocking(v1::envelope::Payload::MirrorControl(
+            v1::MirrorControl {
+                start,
+                max_dimension,
+                max_fps,
+                bitrate_bps,
+                codec: chosen_codec,
+                screen_off,
+                forward_audio,
+                request_idr: start,
+            },
+        ));
+        if send_res.is_ok() || !start {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.mirroring_active = start && send_res.is_ok();
+            if !start || send_res.is_err() {
                 g.latest_mirror_config = None;
                 g.latest_mirror_keyframe = None;
                 g.latest_mirror_frame = None;
                 g.last_mirror_emit = None;
             }
         }
-        if !start {
-            self.platform.stop_phone_audio_playback();
-            self.platform.release_stuck_modifiers();
-        }
-        self.session
-            .send_payload_blocking(v1::envelope::Payload::MirrorControl(v1::MirrorControl {
-                start,
-                max_dimension,
-                max_fps,
-                bitrate_bps,
-                codec: "h264".to_string(),
-                screen_off,
-                forward_audio,
-                request_idr: start,
-            }))
+        send_res
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -534,18 +542,13 @@ impl DockAndPeripheralsModule {
         zoom_ratio: f32,
         filter: String,
     ) -> Result<(), String> {
-        {
-            let mut g = self.inner.lock().expect("dock lock");
-            g.webcam_active = start;
-            g.cam_mirror_h = mirror_horizontal;
-            g.last_hw_poll = None;
-            if !start {
-                g.latest_camera_frame = None;
-            }
-        }
         if start {
             match self.platform.start_vcam_session() {
-                Ok(msg) => self.diag.info("VCam", msg),
+                Ok(msg) => {
+                    self.diag.info("VCam", msg);
+                    let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    g.cached_vcam.session_active = true;
+                }
                 Err(err) => self.diag.warn("VCam", err),
             }
         } else {
@@ -553,9 +556,11 @@ impl DockAndPeripheralsModule {
                 *slot = None;
             }
             self.platform.stop_vcam_session();
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.cached_vcam.session_active = false;
         }
-        self.session
-            .send_payload_blocking(v1::envelope::Payload::CameraControl(v1::CameraControl {
+        let send_res = self.session.send_payload_blocking(v1::envelope::Payload::CameraControl(
+            v1::CameraControl {
                 start,
                 lens,
                 width,
@@ -568,7 +573,28 @@ impl DockAndPeripheralsModule {
                 mirror_horizontal,
                 zoom_ratio: zoom_ratio.clamp(1.0, 5.0),
                 filter,
-            }))
+            },
+        ));
+        if send_res.is_ok() {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.webcam_active = start;
+            g.cam_mirror_h = mirror_horizontal;
+            g.last_hw_poll = None;
+            if !start {
+                g.latest_camera_frame = None;
+            }
+        } else if start {
+            // Roll back VCam session if phone command failed (disconnected).
+            if let Ok(mut slot) = self.vcam_slot.0.lock() {
+                *slot = None;
+            }
+            self.platform.stop_vcam_session();
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.webcam_active = false;
+            g.cached_vcam.session_active = false;
+            g.latest_camera_frame = None;
+        }
+        send_res
     }
 
     pub fn set_mic_route_target(&self, target: String) {
@@ -823,6 +849,9 @@ impl DockAndPeripheralsModule {
                                     continue;
                                 }
                                 g.mirror_seq += 1;
+                                let is_jpeg_frame = frame.nal_data.len() >= 2
+                                    && frame.nal_data[0] == 0xFF
+                                    && frame.nal_data[1] == 0xD8;
                                 let d = StreamFrameDto {
                                     seq: g.mirror_seq,
                                     pts_us: frame.pts_us,
@@ -830,7 +859,7 @@ impl DockAndPeripheralsModule {
                                     is_config: frame.is_config,
                                     width: frame.width,
                                     height: frame.height,
-                                    nal_b64: base64::engine::general_purpose::STANDARD.encode(frame.nal_data),
+                                    nal_b64: base64::engine::general_purpose::STANDARD.encode(&frame.nal_data),
                                 };
                                 if d.is_config {
                                     g.latest_mirror_config = Some(d.clone());
@@ -841,10 +870,15 @@ impl DockAndPeripheralsModule {
                                 g.latest_mirror_frame = Some(d.clone());
                                 let must = d.is_config || d.is_keyframe;
                                 let now = std::time::Instant::now();
-                                let allow = must
-                                    || g.last_mirror_emit
-                                        .map(|t| now.duration_since(t) >= Duration::from_millis(28))
-                                        .unwrap_or(true);
+                                // Never drop H.264 P-frames (breaks GOP reference decoding!).
+                                // Throttle only independent JPEG compatibility frames.
+                                let allow = if is_jpeg_frame {
+                                    g.last_mirror_emit
+                                        .map(|t| now.duration_since(t) >= Duration::from_millis(33))
+                                        .unwrap_or(true)
+                                } else {
+                                    must || true
+                                };
                                 if allow {
                                     g.last_mirror_emit = Some(now);
                                 }
@@ -912,7 +946,7 @@ impl DockAndPeripheralsModule {
                         Some(v1::envelope::Payload::TabHandoff(tab)) => {
                             if tab.url.starts_with("http://") || tab.url.starts_with("https://") {
                                 let _ = open_url(&tab.url);
-                                me.diag.info("TabHandoff", format!("Opened URL from phone: {}", tab.url));
+                                me.diag.info("TabHandoff", format!("Opened URL from phone: {}", crate::core::diagnostics::redact_pii(&tab.url)));
                             }
                         }
                         Some(v1::envelope::Payload::LinkNotice(notice)) => {
@@ -1211,11 +1245,8 @@ fn denoise_pcm16_mono(state: &mut MicRnnoiseState, sample_rate: u32, pcm_le16: &
         out_bytes.extend_from_slice(&clamped.to_le_bytes());
         k += ratio;
     }
-    if out_bytes.is_empty() {
-        pcm_le16.to_vec()
-    } else {
-        out_bytes
-    }
+    // Never return raw un-denoised samples while buffering — prevents duplicated/echoing frames.
+    out_bytes
 }
 
 fn compute_pcm16_vu_pct(bytes: &[u8]) -> f32 {
@@ -1239,28 +1270,7 @@ fn compute_pcm16_vu_pct(bytes: &[u8]) -> f32 {
 }
 
 fn open_url(url: &str) -> Result<(), String> {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err("Only http/https URLs allowed".to_string());
-    }
-    #[cfg(windows)]
-    {
-        Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .creation_flags(0x0800_0000)
-            .spawn()
-            .map_err(|e| format!("open url: {e}"))?;
-        Ok(())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        Command::new("open").arg(url).spawn().map_err(|e| format!("open url: {e}"))?;
-        return Ok(());
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        Command::new("xdg-open").arg(url).spawn().map_err(|e| format!("open url: {e}"))?;
-        Ok(())
-    }
+    crate::platform::open_url_safe(url, &["http", "https"])
 }
 
 fn run_whitelisted_command(cmd_line: &str) -> Result<(), String> {

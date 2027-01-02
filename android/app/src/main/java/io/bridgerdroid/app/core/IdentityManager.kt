@@ -177,11 +177,18 @@ class IdentityManager(private val filesDir: File) {
                         }
                         throw java.security.cert.CertificateException(hint)
                     }
-                } else if (trustedPeers.isNotEmpty() && !isTrustedFingerprint(actualFp)) {
-                    // Reject untrusted LAN servers during background reconnect; explicit PIN pairing sets a pin window.
-                    throw java.security.cert.CertificateException(
-                        "Untrusted server certificate ($actualFp); pair with the 6-digit PIN or QR code first."
-                    )
+                } else {
+                    val emptyTrusted: Boolean
+                    val trustedMatch: Boolean
+                    synchronized(this@IdentityManager) {
+                        emptyTrusted = trustedPeers.isEmpty()
+                        trustedMatch = isTrustedFingerprint(actualFp)
+                    }
+                    if (!emptyTrusted && !trustedMatch) {
+                        throw java.security.cert.CertificateException(
+                            "Untrusted server certificate ($actualFp); pair with the 6-digit PIN or QR code first."
+                        )
+                    }
                 }
             }
 

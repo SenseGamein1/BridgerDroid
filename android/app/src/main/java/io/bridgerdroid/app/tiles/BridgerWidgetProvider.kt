@@ -22,16 +22,18 @@ class BridgerWidgetProvider : AppWidgetProvider() {
         for (id in appWidgetIds) {
             val views = RemoteViews(context.packageName, R.layout.widget_bridgerdroid)
 
-            val wakePi = PendingIntent.getService(
-                context, 201,
-                Intent(context, BridgeForegroundService::class.java).setAction(BridgeForegroundService.ACTION_WAKE_PC),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            val lockPi = PendingIntent.getService(
-                context, 202,
-                Intent(context, BridgeForegroundService::class.java).setAction(BridgeForegroundService.ACTION_LOCK_PC),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
+            val wakeIntent = Intent(context, BridgeForegroundService::class.java).setAction(BridgeForegroundService.ACTION_WAKE_PC)
+            val lockIntent = Intent(context, BridgeForegroundService::class.java).setAction(BridgeForegroundService.ACTION_LOCK_PC)
+            val wakePi = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(context, 201, wakeIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            } else {
+                PendingIntent.getService(context, 201, wakeIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            }
+            val lockPi = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(context, 202, lockIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            } else {
+                PendingIntent.getService(context, 202, lockIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            }
             val padPi = PendingIntent.getActivity(
                 context, 203,
                 Intent(context, MainActivity::class.java).apply {

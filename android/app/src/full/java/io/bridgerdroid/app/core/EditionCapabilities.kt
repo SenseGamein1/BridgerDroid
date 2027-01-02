@@ -446,7 +446,10 @@ object EditionCapabilities {
                 val status = when (stateStr) {
                     TelephonyManager.EXTRA_STATE_RINGING -> CallStatus.CALL_RINGING
                     TelephonyManager.EXTRA_STATE_OFFHOOK -> CallStatus.CALL_OFFHOOK
-                    else -> CallStatus.CALL_IDLE
+                    else -> {
+                        lastIncomingNumber = ""
+                        CallStatus.CALL_IDLE
+                    }
                 }
                 session.sendEnvelope(scope) {
                     setCallEvent(

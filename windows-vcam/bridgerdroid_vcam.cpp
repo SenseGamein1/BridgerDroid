@@ -66,6 +66,38 @@ static const uint32_t kHeaderSize = 32;
 static const uint32_t kFrameBytes = kStride * kHeight;
 static const uint32_t kShmSize = kHeaderSize + kFrameBytes;
 static const int64_t kFrameDuration100ns = 333333; // ~30 fps
+static const uint64_t kMaxFrameAgeMs = 5000;
+
+static bool ReadSeqlockFrame(const uint8_t* view, uint8_t* dst, bool bottomUp) {
+    if (!view) return false;
+    const auto* seqPtr = reinterpret_cast<const std::atomic<uint64_t>*>(view + 12);
+    const auto* tsPtr = reinterpret_cast<const std::atomic<uint64_t>*>(view + 20);
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        uint64_t s1 = seqPtr->load(std::memory_order_acquire);
+        if (s1 == 0 || (s1 & 1ULL) != 0ULL) continue; // writer active or empty
+        if (memcmp(view, "BDCV", 4) != 0) return false;
+        uint64_t tsMs = tsPtr->load(std::memory_order_acquire);
+        if (tsMs != 0) {
+            FILETIME ft = {};
+            GetSystemTimeAsFileTime(&ft);
+            uint64_t now100ns = (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+            uint64_t nowMs = (now100ns - 116444736000000000ULL) / 10000ULL;
+            if (nowMs > tsMs && (nowMs - tsMs) > kMaxFrameAgeMs) return false; // stale/crashed writer
+        }
+        const uint8_t* src = view + kHeaderSize;
+        if (!bottomUp) {
+            memcpy(dst, src, kFrameBytes);
+        } else {
+            for (uint32_t y = 0; y < kHeight; ++y) {
+                memcpy(dst + (kHeight - 1 - y) * kStride, src + y * kStride, kStride);
+            }
+        }
+        std::atomic_thread_fence(std::memory_order_acquire);
+        uint64_t s2 = seqPtr->load(std::memory_order_acquire);
+        if (s1 == s2) return true;
+    }
+    return false;
+}
 
 static HMODULE g_module = nullptr;
 static std::atomic<long> g_dllRefCount{0};
@@ -214,9 +246,7 @@ public:
         BYTE* dst = nullptr;
         hr = buffer->Lock(&dst, nullptr, nullptr);
         if (SUCCEEDED(hr) && dst) {
-            if (m_view && memcmp(m_view, "BDCV", 4) == 0) {
-                memcpy(dst, m_view + kHeaderSize, kFrameBytes);
-            } else {
+            if (!ReadSeqlockFrame(m_view, dst, false)) {
                 FillStandbyFrameBGRA(dst);
             }
             buffer->Unlock();
@@ -965,6 +995,10 @@ public:
         AcquireSRWLockExclusive(&m_lock);
         FreeMediaTypeFields(m_mt);
         HRESULT hr = CopyMediaTypeFields(&m_mt, pmt);
+        if (SUCCEEDED(hr) && m_mt.formattype == FORMAT_VideoInfo && m_mt.cbFormat >= sizeof(VIDEOINFOHEADER) && m_mt.pbFormat) {
+            const auto* vih = reinterpret_cast<const VIDEOINFOHEADER*>(m_mt.pbFormat);
+            m_topDown = (vih->bmiHeader.biHeight < 0);
+        }
         ReleaseSRWLockExclusive(&m_lock);
         return hr;
     }
@@ -1061,17 +1095,7 @@ public:
                 if (SUCCEEDED(alloc->GetBuffer(&sample, nullptr, nullptr, 0)) && sample) {
                     BYTE* dst = nullptr;
                     if (SUCCEEDED(sample->GetPointer(&dst)) && dst && sample->GetSize() >= static_cast<long>(kFrameBytes)) {
-                        if (view && memcmp(view, "BDCV", 4) == 0) {
-                            const uint8_t* src = view + kHeaderSize;
-                            if (topDown) {
-                                memcpy(dst, src, kFrameBytes);
-                            } else {
-                                // Flip vertically for standard bottom-up RGB32 DirectShow DIBs
-                                for (uint32_t y = 0; y < kHeight; ++y) {
-                                    memcpy(dst + (kHeight - 1 - y) * kStride, src + y * kStride, kStride);
-                                }
-                            }
-                        } else {
+                        if (!ReadSeqlockFrame(view, dst, !topDown)) {
                             FillStandbyFrameBGRA(dst);
                         }
                         sample->SetActualDataLength(static_cast<long>(kFrameBytes));
@@ -1600,6 +1624,7 @@ extern "C" void __stdcall BridgerVCamStop() {
         g_virtualCam->Shutdown();
         g_virtualCam->Release();
         g_virtualCam = nullptr;
+        MFShutdown();
     }
     g_dshowSessionActive = false;
     ReleaseSRWLockExclusive(&g_vcamLock);

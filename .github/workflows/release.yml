@@ -157,8 +157,8 @@ jobs:
           | Your Device | Download | What it is |
           | :--- | :--- | :--- |
           | **Windows 10 / 11 PC** | [Windows Installer (.exe)](${BASE}/BridgerDroid_${VER}_x64-setup.exe) | **Most PC users start here.** Double-click to install. |
-          | **Android Phone (Recommended)** | [Android Standard (.apk)](${BASE}/BridgerDroid-${TAG}-standard.apk) | **Best for most users.** Play-Protect clean (zero SMS/Call/Accessibility permissions). |
-          | **Android Phone (Power Users)** | [Android Full (.apk)](${BASE}/BridgerDroid-${TAG}-full.apk) | Optional edition adding Notification Mirroring, OTP Auto-Type, Auto-Clipboard & Calls/SMS. |
+          | **Android Phone (Full — Recommended)** | [Android Full (.apk)](${BASE}/BridgerDroid-${TAG}-full.apk) | **All features:** Notifications, OTP Auto-Type, Auto-Clipboard, Calls/SMS & Termux hooks. |
+          | **Android Phone (Standard — Minimal)** | [Android Standard (.apk)](${BASE}/BridgerDroid-${TAG}-standard.apk) | Play-Protect minimal edition (zero SMS/Call/Accessibility permissions). |
           | **Mac (Apple Silicon M1-M4)** | [macOS App (.dmg)](${BASE}/BridgerDroid_${VER}_aarch64.dmg) | Open and drag BridgerDroid to Applications. |
           | **Linux PC** | [AppImage](${BASE}/BridgerDroid_${VER}_amd64.AppImage) / [.deb (Ubuntu/Debian)](${BASE}/BridgerDroid_${VER}_amd64.deb) | Portable AppImage or Debian/Ubuntu package. |
           | **Chrome / Edge / Brave (Optional)** | [Browser Extension (.zip)](${BASE}/BridgerDroid-ChromeExt.zip) | Right-click links/images to send to your phone. |

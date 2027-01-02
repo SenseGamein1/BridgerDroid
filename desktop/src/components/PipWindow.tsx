@@ -152,23 +152,26 @@ export function PipWindow() {
             try {
               const dec = new VideoDecoder({
                 output: (vf) => {
-                  const c = canvasRef.current;
-                  if (c) {
-                    if (c.width !== vf.displayWidth) c.width = vf.displayWidth;
-                    if (c.height !== vf.displayHeight) c.height = vf.displayHeight;
-                    c.getContext("2d")?.drawImage(vf, 0, 0);
+                  try {
+                    const c = canvasRef.current;
+                    if (c) {
+                      if (c.width !== vf.displayWidth) c.width = vf.displayWidth;
+                      if (c.height !== vf.displayHeight) c.height = vf.displayHeight;
+                      c.getContext("2d")?.drawImage(vf, 0, 0);
+                    }
+                    lastDecodedAtRef.current = Date.now();
+                    if (!hasDecodedRef.current) {
+                      hasDecodedRef.current = true;
+                      setHasDecoded(true);
+                    }
+                    const nextInfo = `${vf.displayWidth}×${vf.displayHeight} · H.264`;
+                    if (lastInfoRef.current !== nextInfo) {
+                      lastInfoRef.current = nextInfo;
+                      setStreamInfo(nextInfo);
+                    }
+                  } finally {
+                    vf.close();
                   }
-                  lastDecodedAtRef.current = Date.now();
-                  if (!hasDecodedRef.current) {
-                    hasDecodedRef.current = true;
-                    setHasDecoded(true);
-                  }
-                  const nextInfo = `${vf.displayWidth}×${vf.displayHeight} · H.264`;
-                  if (lastInfoRef.current !== nextInfo) {
-                    lastInfoRef.current = nextInfo;
-                    setStreamInfo(nextInfo);
-                  }
-                  vf.close();
                 },
                 error: () => {
                   try {
@@ -269,6 +272,14 @@ export function PipWindow() {
       mode === "cam"
         ? listen<{ active?: boolean }>("bridgerdroid-camera-state", (ev) => {
             if (ev.payload && ev.payload.active === false) {
+              try { decoderRef.current?.close(); } catch { /* ignore */ }
+              decoderRef.current = null;
+              configRef.current = null;
+              pendingKeyRef.current = null;
+              waitingForKeyRef.current = true;
+              lastDimsRef.current = "";
+              const c = canvasRef.current;
+              if (c) c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
               setJpegSrc(null);
               hasDecodedRef.current = false;
               setHasDecoded(false);

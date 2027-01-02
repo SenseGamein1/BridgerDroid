@@ -367,7 +367,13 @@ class TransferModule(
         }
 
         if (meta.partFile.exists()) {
-            meta.partFile.renameTo(meta.finalFile)
+            val renamed = meta.partFile.renameTo(meta.finalFile)
+            if (!renamed) {
+                runCatching { meta.partFile.delete() }
+                markState(done.transferId, "failed", "Could not move file into Downloads/BridgerDroid")
+                DiagnosticsLog.warn("Transfer", "renameTo failed for ${meta.finalFile.name}")
+                return
+            }
         } else if (meta.totalBytes == 0L) {
             meta.finalFile.createNewFile()
         }
@@ -381,10 +387,18 @@ class TransferModule(
 
     private fun handleBrowse(scope: CoroutineScope, req: FileBrowseRequest) {
         val root = Environment.getExternalStorageDirectory()
-        val target = if (req.path.isBlank()) root else File(req.path)
-        val builder = FileBrowseResponse.newBuilder().setPath(target.absolutePath)
+        val builder = FileBrowseResponse.newBuilder()
         runCatching {
-            target.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+            val rootCanon = root.canonicalFile
+            val requested = if (req.path.isBlank()) rootCanon else File(req.path).canonicalFile
+            val insideRoot = requested == rootCanon || requested.path.startsWith(rootCanon.path + File.separator)
+            if (!insideRoot) {
+                builder.path = rootCanon.absolutePath
+                builder.error = "Access denied: path outside shared storage"
+                return@runCatching
+            }
+            builder.path = requested.absolutePath
+            requested.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
                 ?.take(150)
                 ?.forEach { f ->
                     builder.addEntries(

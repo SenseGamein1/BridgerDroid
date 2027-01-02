@@ -171,9 +171,9 @@ fn get_dashboard_snapshot(state: State<'_, AppState>) -> DashboardSnapshot {
 
 #[tauri::command]
 fn refresh_firewall_status(state: State<'_, AppState>) -> FirewallStatus {
-    let port = state.settings.lock().expect("settings lock").listen_port;
+    let port = state.session.active_port();
     let status = state.platform.check_firewall(port);
-    *state.cached_firewall.lock().expect("firewall lock") = status.clone();
+    *state.cached_firewall.lock().unwrap_or_else(|e| e.into_inner()) = status.clone();
     status
 }
 
@@ -221,7 +221,7 @@ async fn test_connection_ping(state: State<'_, AppState>) -> Result<u32, String>
 
 #[tauri::command]
 fn probe_adb_devices(state: State<'_, AppState>) -> Vec<AdbDevice> {
-    let port = state.settings.lock().expect("settings lock").listen_port;
+    let port = state.session.active_port();
     state.adb.probe_and_setup_tunnels(port)
 }
 
@@ -259,7 +259,7 @@ async fn connect_wireless_adb(
     host_port: String,
 ) -> Result<String, String> {
     let adb = Arc::clone(&state.adb);
-    let port = state.settings.lock().expect("settings lock").listen_port;
+    let port = state.session.active_port();
     tauri::async_runtime::spawn_blocking(move || adb.connect_wireless_adb(&host_port, port))
         .await
         .map_err(|e| format!("wireless adb connect join error: {e}"))?
@@ -267,7 +267,7 @@ async fn connect_wireless_adb(
 
 #[tauri::command]
 fn configure_firewall(state: State<'_, AppState>) -> Result<String, String> {
-    let port = state.settings.lock().expect("settings lock").listen_port;
+    let port = state.session.active_port();
     let res = state.platform.ensure_private_firewall_rule(port);
     match &res {
         Ok(msg) => {
@@ -813,17 +813,8 @@ fn export_deck_file(state: State<'_, AppState>, page_id: Option<String>) -> Resu
 }
 
 #[tauri::command]
-fn import_deck_file(state: State<'_, AppState>) -> Result<DockConfig, String> {
-    let Some(path) = state
-        .platform
-        .open_file_dialog("BridgerDroid Deck (*.bdeck;*.json)", "bdeck")
-    else {
-        return Err("Import cancelled".to_string());
-    };
-    let raw = std::fs::read_to_string(&path).map_err(|e| format!("read .bdeck: {e}"))?;
-    let cfg = state.dock.import_deck_json(&raw)?;
-    state.diag.info("Dock", format!("Imported deck <- {path}"));
-    Ok(cfg)
+fn import_deck_file(_state: State<'_, AppState>) -> Result<DockConfig, String> {
+    Err("Direct deck import disabled for security — use preview_deck_file and approve commands first.".to_string())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -854,21 +845,35 @@ fn preview_deck_file(state: State<'_, AppState>) -> Result<Option<DeckImportPrev
         return Ok(None);
     };
     let raw = std::fs::read_to_string(&path).map_err(|e| format!("read .bdeck: {e}"))?;
-    let pages: Vec<modules::dock::DockPage> =
-        if let Ok(bundle) = serde_json::from_str::<modules::dock::DeckBundle>(&raw) {
-            bundle.pages
-        } else if let Ok(full) = serde_json::from_str::<modules::dock::DockConfig>(&raw) {
-            full.pages
-        } else if let Ok(single) = serde_json::from_str::<modules::dock::DockPage>(&raw) {
-            vec![single]
-        } else {
-            return Err("Invalid .bdeck file format".to_string());
-        };
+    let pages: Vec<modules::dock::DockPage>;
+    let whitelisted_cmds: Vec<modules::dock::WhitelistedCommand>;
+    if let Ok(bundle) = serde_json::from_str::<modules::dock::DeckBundle>(&raw) {
+        pages = bundle.pages;
+        whitelisted_cmds = bundle.whitelisted_commands;
+    } else if let Ok(full) = serde_json::from_str::<modules::dock::DockConfig>(&raw) {
+        pages = full.pages;
+        whitelisted_cmds = full.whitelisted_commands;
+    } else if let Ok(single) = serde_json::from_str::<modules::dock::DockPage>(&raw) {
+        pages = vec![single];
+        whitelisted_cmds = Vec::new();
+    } else {
+        return Err("Invalid .bdeck file format".to_string());
+    }
     if pages.is_empty() {
         return Err("Deck file contains no pages".to_string());
     }
     let mut items = Vec::new();
     let mut risky_count = 0usize;
+    for c in &whitelisted_cmds {
+        risky_count += 1;
+        items.push(DeckPreviewItem {
+            page_name: "Executable Command".to_string(),
+            tile_label: c.label.clone(),
+            action_kind: "shell_command".to_string(),
+            payload: c.command.clone(),
+            risky: true,
+        });
+    }
     for p in &pages {
         for t in &p.tiles {
             let kind_l = t.action_kind.to_lowercase();
@@ -966,8 +971,21 @@ fn import_profile_file(state: State<'_, AppState>) -> Result<String, String> {
     }
     let migrated = core::config::migrate_settings(bundle.settings);
     save_settings_to(&settings_path(), &migrated)?;
-    *state.settings.lock().expect("settings lock") = migrated;
-    state.dock.save_dock_config(bundle.dock)?;
+    let _ = state.platform.set_launch_on_startup(migrated.launch_on_startup);
+    state.clipboard.update_preferences(&migrated);
+    state.transfer.update_file_prefs(
+        migrated.file_auto_accept_trusted,
+        migrated.file_open_folder_on_receive,
+    );
+    state.sharedrop.set_require_approval(migrated.sharedrop_require_approval);
+    state.dock.set_mic_noise_suppress(migrated.mic_noise_suppress);
+    state.dock.set_mic_route_target(migrated.mic_route_target.clone());
+    *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = migrated;
+    // Security: NEVER silently import executable whitelisted_commands from an unreviewed .bprofile archive.
+    let mut safe_dock = bundle.dock;
+    let existing_cmds = state.dock.snapshot().dock.whitelisted_commands;
+    safe_dock.whitelisted_commands = existing_cmds;
+    state.dock.save_dock_config(safe_dock)?;
     state.notifications.update_prefs(bundle.notification_prefs);
     save_scratchpad_disk(&bundle.scratchpad);
     state
@@ -1225,12 +1243,12 @@ fn launch_phone_app_window(
     package_name: String,
 ) -> Result<String, String> {
     let pkg = package_name.trim().to_string();
-    if pkg.is_empty() || !pkg.contains('.') {
+    if !core::adb::is_valid_android_package(&pkg) {
         return Err("Enter a valid Android package name (e.g. com.whatsapp)".to_string());
     }
     let adb_devs = state.adb.devices_snapshot();
-    let mode = if let Some(dev) = adb_devs.first() {
-        let mut cmd = std::process::Command::new("adb");
+    let mode = if let (Some(dev), Some(adb_bin)) = (adb_devs.first(), state.adb.adb_path.as_ref()) {
+        let mut cmd = std::process::Command::new(adb_bin);
         cmd.args(["-s", &dev.serial, "shell", "monkey", "-p", &pkg, "-c", "android.intent.category.LAUNCHER", "1"]);
         #[cfg(windows)]
         {
@@ -1250,7 +1268,7 @@ fn launch_phone_app_window(
         ));
         "pip_fallback"
     };
-    let _ = state.dock.control_mirror(true, 540, 30, 2_000_000, false, true);
+    let _ = state.dock.control_mirror(true, 540, 30, 2_000_000, false, true, None);
     spawn_pip_window_off_main_thread(app, Some("mirror".to_string()));
     Ok(format!("Launched {pkg} ({mode}) — accept screen capture on phone if prompted."))
 }
@@ -1469,17 +1487,25 @@ fn hub_preview_url(settings: &AppSettings) -> String {
     if !settings.telemetry_checkin_enabled {
         return GITHUB_LATEST_API.to_string();
     }
+    let plat = if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else {
+        "win11"
+    };
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let ping = if settings.last_checkin_day != today { 1 } else { 0 };
     let first = if ping == 1 && !settings.first_checkin_done { 1 } else { 0 };
     format!(
-        "{COMMUNITY_HUB_URL}/v1/check?platform=win11&v={}&ping={ping}&first={first}",
+        "{COMMUNITY_HUB_URL}/v1/check?platform={plat}&v={}&ping={ping}&first={first}",
         env!("CARGO_PKG_VERSION")
     )
 }
 
 fn fetch_json_via_curl(url: &str) -> Result<String, String> {
-    let mut cmd = std::process::Command::new("curl.exe");
+    let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let mut cmd = std::process::Command::new(curl_bin);
     cmd.args([
         "-fsSL",
         "--max-time",
@@ -1500,6 +1526,16 @@ fn fetch_json_via_curl(url: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&o.stdout).to_string())
 }
 
+fn os_telemetry_platform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else {
+        "win11"
+    }
+}
+
 fn redact_diag_text(raw: &str) -> String {
     core::diagnostics::redact_pii(raw)
 }
@@ -1511,105 +1547,111 @@ fn get_update_check_preview_url(state: State<'_, AppState>) -> String {
 }
 
 #[tauri::command]
-fn submit_feedback_to_hub(
-    state: State<'_, AppState>,
+async fn submit_feedback_to_hub(
+    app: AppHandle,
     category: String,
     message: String,
     contact: Option<String>,
     include_diag: bool,
 ) -> Result<i64, String> {
-    let cat = match category.trim().to_ascii_lowercase().as_str() {
-        "crash" | "bug" | "feature" | "help" | "praise" => category.trim().to_ascii_lowercase(),
-        _ => "bug".to_string(),
-    };
-    let msg = message.trim();
-    if msg.is_empty() {
-        return Err("Please enter a short description.".to_string());
-    }
-    let tok_path = core::config::app_data_dir().join("hub_token.txt");
-    let tok = core::config::read_string_with_bak(&tok_path)
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            let t = uuid::Uuid::new_v4().to_string();
-            let _ = core::config::atomic_write_string(&tok_path, &t);
-            t
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let cat = match category.trim().to_ascii_lowercase().as_str() {
+            "crash" | "bug" | "feature" | "help" | "praise" => category.trim().to_ascii_lowercase(),
+            _ => "bug".to_string(),
+        };
+        let msg = message.trim();
+        if msg.is_empty() {
+            return Err("Please enter a short description.".to_string());
+        }
+        let tok_path = core::config::app_data_dir().join("hub_token.txt");
+        let tok = core::config::read_string_with_bak(&tok_path)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                let t = uuid::Uuid::new_v4().to_string();
+                let _ = core::config::atomic_write_string(&tok_path, &t);
+                t
+            });
+        let crash_log = if include_diag {
+            let conn = state.session.snapshot();
+            let fw = state.cached_firewall.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let raw = format!(
+                "BridgerDroid v{} | OS: {} | RAM: {:.1} MB | Transport: {} | Connected: {} | Firewall: {}",
+                env!("CARGO_PKG_VERSION"),
+                state.platform.platform_name(),
+                state.platform.process_ram_mb(),
+                conn.transport,
+                conn.connected,
+                fw.private_rule_present
+            );
+            redact_diag_text(&raw)
+        } else {
+            String::new()
+        };
+        let payload = serde_json::json!({
+            "category": cat,
+            "message": msg.chars().take(12000).collect::<String>(),
+            "device_model": "",
+            "android_ver": "",
+            "windows_ver": format!("{} ({})", state.platform.platform_name(), env!("CARGO_PKG_VERSION")),
+            "contact": contact.unwrap_or_default().trim().chars().take(200).collect::<String>(),
+            "crash_log": crash_log,
+            "source": os_telemetry_platform()
         });
-    let crash_log = if include_diag {
-        let conn = state.session.snapshot();
-        let fw = state.cached_firewall.lock().expect("firewall lock").clone();
-        let raw = format!(
-            "BridgerDroid v{} | OS: {} | RAM: {:.1} MB | Transport: {} | Connected: {} | Firewall: {}",
-            env!("CARGO_PKG_VERSION"),
-            state.platform.platform_name(),
-            state.platform.process_ram_mb(),
-            conn.transport,
-            conn.connected,
-            fw.private_rule_present
-        );
-        redact_diag_text(&raw)
-    } else {
-        String::new()
-    };
-    let payload = serde_json::json!({
-        "category": cat,
-        "message": msg.chars().take(12000).collect::<String>(),
-        "device_model": "",
-        "android_ver": "",
-        "windows_ver": format!("{} ({})", state.platform.platform_name(), env!("CARGO_PKG_VERSION")),
-        "contact": contact.unwrap_or_default().trim().chars().take(200).collect::<String>(),
-        "crash_log": crash_log,
-        "source": "win11"
-    });
-    let json_bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
-    let mut cmd = std::process::Command::new("curl.exe");
-    cmd.args([
-        "-sS",
-        "--max-time",
-        "10",
-        "-X",
-        "POST",
-        "-H",
-        "Content-Type: application/json",
-        "-H",
-        &format!("X-Session-Token: {tok}"),
-        "-H",
-        &format!("User-Agent: BridgerDroid-Desktop/{}", env!("CARGO_PKG_VERSION")),
-        "--data-binary",
-        "@-",
-        "-w",
-        "\n%{http_code}",
-        &format!("{COMMUNITY_HUB_URL}/v1/feedback"),
-    ]);
-    cmd.stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let mut child = cmd.spawn().map_err(|e| format!("Failed to launch curl: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        use std::io::Write;
-        let _ = stdin.write_all(&json_bytes);
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&out.stdout).to_string();
-    let (body, code_str) = text.rsplit_once('\n').unwrap_or((&text, "0"));
-    let code: u16 = code_str.trim().parse().unwrap_or(0);
-    if !(200..300).contains(&code) {
-        let err_msg = serde_json::from_str::<serde_json::Value>(body)
+        let json_bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+        let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
+        let mut cmd = std::process::Command::new(curl_bin);
+        cmd.args([
+            "-sS",
+            "--max-time",
+            "10",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "-H",
+            &format!("X-Session-Token: {tok}"),
+            "-H",
+            &format!("User-Agent: BridgerDroid-Desktop/{}", env!("CARGO_PKG_VERSION")),
+            "--data-binary",
+            "@-",
+            "-w",
+            "\n%{http_code}",
+            &format!("{COMMUNITY_HUB_URL}/v1/feedback"),
+        ]);
+        cmd.stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let mut child = cmd.spawn().map_err(|e| format!("Failed to launch curl: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            use std::io::Write;
+            let _ = stdin.write_all(&json_bytes);
+        }
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let (body, code_str) = text.rsplit_once('\n').unwrap_or((&text, "0"));
+        let code: u16 = code_str.trim().parse().unwrap_or(0);
+        if !(200..300).contains(&code) {
+            let err_msg = serde_json::from_str::<serde_json::Value>(body)
+                .ok()
+                .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(|s| s.to_string()))
+                .unwrap_or_else(|| format!("Submission failed (HTTP {code})"));
+            return Err(err_msg);
+        }
+        let id = serde_json::from_str::<serde_json::Value>(body)
             .ok()
-            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(|s| s.to_string()))
-            .unwrap_or_else(|| format!("Submission failed (HTTP {code})"));
-        return Err(err_msg);
-    }
-    let id = serde_json::from_str::<serde_json::Value>(body)
-        .ok()
-        .and_then(|v| v.get("id").and_then(|n| n.as_i64()))
-        .unwrap_or(0);
-    Ok(id)
+            .and_then(|v| v.get("id").and_then(|n| n.as_i64()))
+            .unwrap_or(0);
+        Ok(id)
+    })
+    .await
+    .map_err(|e| format!("submit feedback join: {e}"))?
 }
 
 #[tauri::command]
@@ -1650,22 +1692,24 @@ fn check_for_updates_impl(state: &AppState, force: bool) -> UpdateCheckResult {
         let should_ping = snap.last_checkin_day != today;
         let ping = if should_ping { 1 } else { 0 };
         let first = if should_ping && !snap.first_checkin_done { 1 } else { 0 };
+        let plat = os_telemetry_platform();
         let hub_url = format!(
-            "{COMMUNITY_HUB_URL}/v1/check?platform=win11&v={current}&ping={ping}&first={first}"
+            "{COMMUNITY_HUB_URL}/v1/check?platform={plat}&v={current}&ping={ping}&first={first}"
         );
         if let Ok(resp) = fetch_json_via_curl(&hub_url) {
-            if should_ping {
-                let mut g = state.settings.lock().expect("settings lock");
-                g.last_checkin_day = today;
-                g.first_checkin_done = true;
-                let _ = save_settings_to(&settings_path(), &g);
-            }
-            // If BridgerBase signals degraded fallback, transparently cross-check GitHub API
-            let is_degraded = serde_json::from_str::<serde_json::Value>(&resp)
-                .ok()
+            // Only persist daily check-in flag after confirming valid non-degraded JSON.
+            let parsed_ok = serde_json::from_str::<serde_json::Value>(&resp).ok();
+            let is_degraded = parsed_ok
+                .as_ref()
                 .and_then(|v| v.get("degraded").and_then(|d| d.as_bool()))
-                .unwrap_or(false);
-            if !is_degraded {
+                .unwrap_or(true);
+            if parsed_ok.is_some() && !is_degraded {
+                if should_ping {
+                    let mut g = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+                    g.last_checkin_day = today;
+                    g.first_checkin_done = true;
+                    let _ = save_settings_to(&settings_path(), &g);
+                }
                 raw_opt = Some(resp);
             }
         }
@@ -1708,11 +1752,17 @@ fn check_for_updates_impl(state: &AppState, force: bool) -> UpdateCheckResult {
         .unwrap_or("")
         .trim_start_matches('v')
         .to_string();
-    let url = parsed
+    let raw_url = parsed
         .get("html_url")
         .and_then(|v| v.as_str())
-        .unwrap_or(&fallback_url)
-        .to_string();
+        .unwrap_or(&fallback_url);
+    let url = if raw_url.starts_with("https://github.com/SenseGamein1/BridgerDroid/")
+        || raw_url.starts_with("https://bridgerbase.sensegamein.workers.dev")
+    {
+        raw_url.to_string()
+    } else {
+        fallback_url.clone()
+    };
     let assets = parsed.get("assets").and_then(|v| v.as_array());
     let installer_url = parsed
         .get("exe_url")
@@ -1768,39 +1818,7 @@ fn check_for_updates_impl(state: &AppState, force: bool) -> UpdateCheckResult {
 
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
-    let trimmed = url.trim();
-    if !(trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with("mailto:"))
-    {
-        return Err("Only http://, https://, or mailto: links are allowed".to_string());
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", trimmed])
-            .creation_flags(0x0800_0000)
-            .spawn()
-            .map_err(|e| format!("open link: {e}"))?;
-        Ok(())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(trimmed)
-            .spawn()
-            .map_err(|e| format!("open link: {e}"))?;
-        Ok(())
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(trimmed)
-            .spawn()
-            .map_err(|e| format!("open link: {e}"))?;
-        Ok(())
-    }
+    platform::open_url_safe(&url, &["http", "https", "mailto"])
 }
 
 #[tauri::command]
@@ -2228,6 +2246,7 @@ fn execute_power_action(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn control_screen_mirror(
     state: State<'_, AppState>,
     start: bool,
@@ -2236,73 +2255,103 @@ async fn control_screen_mirror(
     bitrate_bps: u32,
     screen_off: bool,
     forward_audio: bool,
+    codec: Option<String>,
 ) -> Result<(), String> {
     let dock = Arc::clone(&state.dock);
     tauri::async_runtime::spawn_blocking(move || {
-        dock.control_mirror(start, max_dimension, max_fps, bitrate_bps, screen_off, forward_audio)
+        dock.control_mirror(start, max_dimension, max_fps, bitrate_bps, screen_off, forward_audio, codec)
     })
     .await
     .map_err(|e| format!("mirror control join: {e}"))?
 }
 
 #[tauri::command]
-fn install_vbcable_one_click(state: State<'_, AppState>) -> Result<String, String> {
-    let tmp = std::env::temp_dir().join("BridgerDroid").join("vbcable");
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).map_err(|e| format!("create temp dir: {e}"))?;
-    let zip_path = tmp.join("VBCABLE_Driver_Pack.zip");
-
-    let url = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip";
-    let mut dl = std::process::Command::new("curl.exe");
-    dl.args(["-fsSL", "--max-time", "90", "-o", &zip_path.to_string_lossy(), url]);
+async fn install_vbcable_one_click(app: AppHandle) -> Result<String, String> {
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        return Err("VB-Cable is Windows-only. On Linux use PipeWire/PulseAudio virtual sinks; on macOS use BlackHole.".to_string());
+    }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        dl.creation_flags(0x0800_0000);
-    }
-    let status = dl.status().map_err(|e| format!("curl download failed: {e}"))?;
-    if !status.success() || !zip_path.exists() {
-        return Err("Failed to download official VB-Cable package — check internet connection.".to_string());
-    }
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = app.state::<AppState>();
+            let tmp = std::env::temp_dir()
+                .join(format!("bridgerdroid-vbcable-{}", uuid::Uuid::new_v4().simple()));
+            std::fs::create_dir_all(&tmp).map_err(|e| format!("create temp dir: {e}"))?;
+            let zip_path = tmp.join("VBCABLE_Driver_Pack.zip");
 
-    let ps_extract = format!(
-        "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
-        zip_path.to_string_lossy().replace('\'', "''"),
-        tmp.to_string_lossy().replace('\'', "''")
-    );
-    let mut ex = std::process::Command::new("powershell");
-    ex.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_extract]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        ex.creation_flags(0x0800_0000);
-    }
-    let ex_status = ex.status().map_err(|e| format!("extract failed: {e}"))?;
-    if !ex_status.success() {
-        return Err("Could not extract VB-Cable archive.".to_string());
-    }
+            let url = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip";
+            let mut dl = std::process::Command::new("curl.exe");
+            dl.args(["-fsSL", "--proto", "=https", "--max-time", "90", "-o", &zip_path.to_string_lossy(), url]);
+            {
+                use std::os::windows::process::CommandExt;
+                dl.creation_flags(0x0800_0000);
+            }
+            let status = dl.status().map_err(|e| format!("curl download failed: {e}"))?;
+            if !status.success() || !zip_path.exists() {
+                let _ = std::fs::remove_dir_all(&tmp);
+                return Err("Failed to download official VB-Cable package — check internet connection.".to_string());
+            }
 
-    let setup_exe = tmp.join("VBCABLE_Setup_x64.exe");
-    if !setup_exe.exists() {
-        return Err("VBCABLE_Setup_x64.exe missing in downloaded archive.".to_string());
-    }
+            let ps_extract = format!(
+                "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+                zip_path.to_string_lossy().replace('\'', "''"),
+                tmp.to_string_lossy().replace('\'', "''")
+            );
+            let mut ex = std::process::Command::new("powershell");
+            ex.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_extract]);
+            {
+                use std::os::windows::process::CommandExt;
+                ex.creation_flags(0x0800_0000);
+            }
+            let ex_status = ex.status().map_err(|e| format!("extract failed: {e}"))?;
+            if !ex_status.success() {
+                let _ = std::fs::remove_dir_all(&tmp);
+                return Err("Could not extract VB-Cable archive.".to_string());
+            }
 
-    // Launch official signed installer with standard Windows UAC prompt (no browser needed!)
-    let ps_launch = format!(
-        "Start-Process -FilePath '{}' -WorkingDirectory '{}' -Verb RunAs",
-        setup_exe.to_string_lossy().replace('\'', "''"),
-        tmp.to_string_lossy().replace('\'', "''")
-    );
-    let mut run_cmd = std::process::Command::new("powershell");
-    run_cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_launch]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        run_cmd.creation_flags(0x0800_0000);
+            let setup_exe = tmp.join("VBCABLE_Setup_x64.exe");
+            if !setup_exe.exists() {
+                let _ = std::fs::remove_dir_all(&tmp);
+                return Err("VBCABLE_Setup_x64.exe missing in downloaded archive.".to_string());
+            }
+
+            // Require valid Authenticode signature from VB-Audio before launching with UAC elevation!
+            let ps_sig = format!(
+                "$s = Get-AuthenticodeSignature -LiteralPath '{}'; if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'VB-Audio|Vincent Burel') {{ exit 2 }}",
+                setup_exe.to_string_lossy().replace('\'', "''")
+            );
+            let mut sig = std::process::Command::new("powershell");
+            sig.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_sig]);
+            {
+                use std::os::windows::process::CommandExt;
+                sig.creation_flags(0x0800_0000);
+            }
+            let sig_status = sig.status().map_err(|e| format!("signature check failed: {e}"))?;
+            if !sig_status.success() {
+                let _ = std::fs::remove_dir_all(&tmp);
+                return Err("Blocked VB-Cable installer: Authenticode signature check failed.".to_string());
+            }
+
+            let ps_launch = format!(
+                "Start-Process -FilePath '{}' -WorkingDirectory '{}' -Verb RunAs",
+                setup_exe.to_string_lossy().replace('\'', "''"),
+                tmp.to_string_lossy().replace('\'', "''")
+            );
+            let mut run_cmd = std::process::Command::new("powershell");
+            run_cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_launch]);
+            {
+                use std::os::windows::process::CommandExt;
+                run_cmd.creation_flags(0x0800_0000);
+            }
+            run_cmd.spawn().map_err(|e| format!("launch installer failed: {e}"))?;
+            state.diag.info("Mic", "Verified Authenticode & launched official VB-Cable installer");
+            Ok("Verified VB-Cable signature and launched installer! Accept UAC, click 'Install Driver', then BridgerDroid auto-detects CABLE Input.".to_string())
+        })
+        .await
+        .map_err(|e| format!("vbcable join: {e}"))?
     }
-    run_cmd.spawn().map_err(|e| format!("launch installer failed: {e}"))?;
-    state.diag.info("Mic", "Downloaded and launched official VB-Cable installer");
-    Ok("Downloaded official VB-Cable! Accept the Windows prompt, click 'Install Driver', then BridgerDroid auto-detects CABLE Input.".to_string())
 }
 
 #[tauri::command]
@@ -2584,21 +2633,9 @@ fn start_chrome_ext_bridge(
 
         fn is_allowed_ext_origin(origin: &str) -> bool {
             let low = origin.trim().to_ascii_lowercase();
-            if low.starts_with("chrome-extension://")
+            low.starts_with("chrome-extension://")
                 || low.starts_with("edge-extension://")
                 || low.starts_with("moz-extension://")
-            {
-                return true;
-            }
-            for base in ["http://127.0.0.1", "http://localhost"] {
-                if low == base
-                    || low.starts_with(&format!("{base}:"))
-                    || low.starts_with(&format!("{base}/"))
-                {
-                    return true;
-                }
-            }
-            false
         }
 
         async fn handle_send(
@@ -2606,36 +2643,46 @@ fn start_chrome_ext_bridge(
             headers: axum::http::HeaderMap,
             Json(req): Json<ExtReq>,
         ) -> StatusCode {
-            if let Some(origin_val) = headers.get(axum::http::header::ORIGIN) {
-                let Ok(origin_str) = origin_val.to_str() else {
-                    return StatusCode::FORBIDDEN;
-                };
-                if !is_allowed_ext_origin(origin_str) {
-                    ctx.diag.warn(
-                        "ChromeExt",
-                        format!("Rejected cross-site POST /send from Origin: {origin_str}"),
-                    );
-                    return StatusCode::FORBIDDEN;
-                }
+            // Require explicit browser-extension Origin so arbitrary local scripts/webpages cannot abuse :53320.
+            let Some(origin_val) = headers.get(axum::http::header::ORIGIN) else {
+                return StatusCode::FORBIDDEN;
+            };
+            let Ok(origin_str) = origin_val.to_str() else {
+                return StatusCode::FORBIDDEN;
+            };
+            if !is_allowed_ext_origin(origin_str) {
+                ctx.diag.warn(
+                    "ChromeExt",
+                    format!("Rejected cross-site POST /send from Origin: {origin_str}"),
+                );
+                return StatusCode::FORBIDDEN;
             }
             let p = req.payload.trim().to_string();
-            if p.is_empty() {
+            if p.is_empty() || p.len() > 64_000 {
                 return StatusCode::BAD_REQUEST;
             }
             if req.kind == "text" {
-                let _ = ctx.clipboard.push_text_to_phone(p, false);
-                ctx.diag.info("ChromeExt", "Sent selected text to phone");
-                StatusCode::OK
+                match ctx.clipboard.push_text_to_phone(p, false) {
+                    Ok(()) => {
+                        ctx.diag.info("ChromeExt", "Sent selected text to phone");
+                        StatusCode::OK
+                    }
+                    Err(_) => StatusCode::SERVICE_UNAVAILABLE,
+                }
             } else if p.starts_with("http://") || p.starts_with("https://") {
-                let _ = ctx.session.send_payload_blocking(
+                match ctx.session.send_payload_blocking(
                     proto::v1::envelope::Payload::TabHandoff(proto::v1::TabHandoff {
                         url: p,
                         title: req.title,
                         open_immediately: true,
                     }),
-                );
-                ctx.diag.info("ChromeExt", "Sent link/image URL to phone");
-                StatusCode::OK
+                ) {
+                    Ok(()) => {
+                        ctx.diag.info("ChromeExt", "Sent link/image URL to phone");
+                        StatusCode::OK
+                    }
+                    Err(_) => StatusCode::SERVICE_UNAVAILABLE,
+                }
             } else {
                 StatusCode::BAD_REQUEST
             }
@@ -3069,25 +3116,29 @@ pub fn run() {
                 let sp_handle = app_link_handle.clone();
                 let sp_peer_caps = Arc::clone(&peer_capabilities);
                 tokio::spawn(async move {
-                    while let Ok(env) = sp_rx.recv().await {
-                        match env.payload {
-                            Some(proto::v1::envelope::Payload::ScratchpadSync(msg)) => {
-                                let mut cur = load_scratchpad_disk();
-                                if msg.updated_unix_ms >= cur.updated_unix_ms {
-                                    cur.content = msg.content;
-                                    cur.revision = msg.revision;
-                                    cur.updated_unix_ms = msg.updated_unix_ms;
-                                    save_scratchpad_disk(&cur);
-                                    let _ = sp_handle.emit("bridgerdroid-scratchpad", &cur);
+                    loop {
+                        match sp_rx.recv().await {
+                            Ok(env) => match env.payload {
+                                Some(proto::v1::envelope::Payload::ScratchpadSync(msg)) => {
+                                    let mut cur = load_scratchpad_disk();
+                                    if msg.revision > cur.revision || (msg.revision == cur.revision && msg.updated_unix_ms >= cur.updated_unix_ms) {
+                                        cur.content = msg.content;
+                                        cur.revision = msg.revision;
+                                        cur.updated_unix_ms = msg.updated_unix_ms;
+                                        save_scratchpad_disk(&cur);
+                                        let _ = sp_handle.emit("bridgerdroid-scratchpad", &cur);
+                                    }
                                 }
-                            }
-                            Some(proto::v1::envelope::Payload::LinkNotice(notice)) if notice.kind == "peer_capabilities" => {
-                                if let Ok(caps) = serde_json::from_str::<PeerCapabilitiesDto>(&notice.body) {
-                                    *sp_peer_caps.lock().expect("peer caps lock") = Some(caps.clone());
-                                    let _ = sp_handle.emit("bridgerdroid-peer-capabilities", &caps);
+                                Some(proto::v1::envelope::Payload::LinkNotice(notice)) if notice.kind == "peer_capabilities" => {
+                                    if let Ok(caps) = serde_json::from_str::<PeerCapabilitiesDto>(&notice.body) {
+                                        *sp_peer_caps.lock().unwrap_or_else(|e| e.into_inner()) = Some(caps.clone());
+                                        let _ = sp_handle.emit("bridgerdroid-peer-capabilities", &caps);
+                                    }
                                 }
-                            }
-                            _ => {}
+                                _ => {}
+                            },
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                         }
                     }
                 });

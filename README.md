@@ -18,23 +18,23 @@ A flagship Material 3 open-source successor to Microsoft Phone Link &mdash; buil
 
 <!-- Primary 3-Button CTA Row -->
 <p>
-<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_x64-setup.exe"><img src="https://img.shields.io/badge/Windows_10%2F11-Download_.exe-4F46E5?style=for-the-badge&logo=windows11&logoColor=white&labelColor=18181B" alt="Download for Windows" /></a>&nbsp;&nbsp;
-<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-full.apk"><img src="https://img.shields.io/badge/Android-Full_APK_(Recommended)-6366F1?style=for-the-badge&logo=android&logoColor=white&labelColor=18181B" alt="Download Android Full APK" /></a>&nbsp;&nbsp;
-<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-standard.apk"><img src="https://img.shields.io/badge/Android-Standard_(Play--Protect_Clean)-16A34A?style=for-the-badge&logo=android&logoColor=white&labelColor=18181B" alt="Download Android Standard APK" /></a>
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid_3.9.1_x64-setup.exe"><img src="https://img.shields.io/badge/Windows_10%2F11-Download_.exe-4F46E5?style=for-the-badge&logo=windows11&logoColor=white&labelColor=18181B" alt="Download for Windows" /></a>&nbsp;&nbsp;
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid-v3.9.1-full.apk"><img src="https://img.shields.io/badge/Android-Full_APK_(Recommended)-6366F1?style=for-the-badge&logo=android&logoColor=white&labelColor=18181B" alt="Download Android Full APK" /></a>&nbsp;&nbsp;
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid-v3.9.1-standard.apk"><img src="https://img.shields.io/badge/Android-Standard_(Play--Protect_Clean)-16A34A?style=for-the-badge&logo=android&logoColor=white&labelColor=18181B" alt="Download Android Standard APK" /></a>
 </p>
 
 <p><sub>
 <strong>More downloads:</strong>&nbsp; 
-<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_amd64.AppImage">Linux AppImage</a> &middot; 
-<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_amd64.deb">Linux .deb</a> &middot; 
-<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_aarch64.dmg">macOS .dmg</a> &middot; 
-<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-ChromeExt.zip">Chrome Extension</a> &middot; 
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid_3.9.1_amd64.AppImage">Linux AppImage</a> &middot; 
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid_3.9.1_amd64.deb">Linux .deb</a> &middot; 
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid_3.9.1_aarch64.dmg">macOS .dmg</a> &middot; 
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid-ChromeExt.zip">Chrome Extension</a> &middot; 
 <a href="https://bridgerbase.sensegamein.workers.dev">BridgerBase Website</a>
 </sub></p>
 
 <p><sub>
-<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/SHA256SUMS.txt">SHA-256 Checksums</a> &middot; 
-<a href="obtainium.json">Obtainium Auto-Updates</a> &middot; 
+<a href="https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/SHA256SUMS.txt">SHA-256 Checksums</a> &middot; 
+<a href="obtainium-full.json">Obtainium (Full)</a> &middot; <a href="obtainium.json">Obtainium (Standard)</a> &middot; 
 <a href="https://github.com/SenseGamein1/BridgerDroid/releases/latest">All Releases</a> &middot; 
 iPhone / iPad work with zero install via built-in <strong>Web ShareDrop</strong>
 </sub></p>
@@ -94,7 +94,7 @@ iPhone / iPad work with zero install via built-in <strong>Web ShareDrop</strong>
 
 ## Why BridgerDroid?
 
-| Capability | BridgerDroid (`v3.9.0`) | Microsoft Phone Link |
+| Capability | BridgerDroid (`v3.9.1`) | Microsoft Phone Link |
 | :--- | :---: | :---: |
 | **Desktop Idle Tray RAM** | **~14 MB private / ~30 MB WS** (`0` idle WebView2 procs) | 180–350+ MB |
 | **Idle CPU** | **< 0.05%** (event-driven `WM_CLIPBOARDUPDATE`) | Elevated background |
@@ -135,15 +135,15 @@ iPhone / iPad work with zero install via built-in <strong>Web ShareDrop</strong>
 
 | Platform | What to Download | Best For / Notes |
 | :--- | :--- | :--- |
-| **Windows 10/11 (`x64`)** | [`BridgerDroid_3.9.0_x64-setup.exe`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_x64-setup.exe) | NSIS installer; configures Private-LAN Firewall rules, tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll` |
-| **macOS (Apple Silicon)** | [`BridgerDroid_3.9.0_aarch64.dmg`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_aarch64.dmg) | Shared Rust/Tauri desktop build (`CI` packaged) |
-| **Linux (`x64`)** | [`.AppImage`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_amd64.AppImage) · [`.deb`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid_3.9.0_amd64.deb) | PipeWire/PulseAudio, MPRIS, `xdotool`/`wtype`, `notify-send` &amp; UFW support |
-| **Android — Full** | [`BridgerDroid-v3.9.0-full.apk`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-full.apk) | **Recommended.** Complete BridgerDroid experience: Notification Mirroring, OTP Auto-Type, Auto-Clipboard (`READ_LOGS`/Overlay/Accessibility), Calls/SMS, wireless mirror controls &amp; Termux hooks |
-| **Android — Standard** | [`BridgerDroid-v3.9.0-standard.apk`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-v3.9.0-standard.apk) | Play-Protect clean lite option (zero SMS, Call, Notification Listener, or Accessibility permissions/code) |
-| **Chrome Extension** | [`BridgerDroid-ChromeExt.zip`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/BridgerDroid-ChromeExt.zip) | Manifest V3 extension — right-click links/images/text to send to phone + timestamp-preserving tab handoff |
+| **Windows 10/11 (`x64`)** | [`BridgerDroid_3.9.1_x64-setup.exe`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid_3.9.1_x64-setup.exe) | NSIS installer; configures Private-LAN Firewall rules (`53317-53326`), tray auto-start, Explorer *"Send to Phone"*, and `bridgerdroid_vcam.dll` |
+| **macOS (Apple Silicon)** | [`BridgerDroid_3.9.1_aarch64.dmg`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid_3.9.1_aarch64.dmg) | Shared Rust/Tauri desktop build (`CI` packaged) |
+| **Linux (`x64`)** | [`.AppImage`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid_3.9.1_amd64.AppImage) · [`.deb`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid_3.9.1_amd64.deb) | PipeWire/PulseAudio, MPRIS, `xdotool`/`wtype`, GStreamer + auto JPEG mirror fallback |
+| **Android — Full** | [`BridgerDroid-v3.9.1-full.apk`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid-v3.9.1-full.apk) | **Recommended.** Complete BridgerDroid experience: Notification Mirroring, OTP Auto-Type, Auto-Clipboard (`READ_LOGS`/Overlay/Accessibility), Calls/SMS, wireless mirror controls &amp; Termux hooks |
+| **Android — Standard** | [`BridgerDroid-v3.9.1-standard.apk`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid-v3.9.1-standard.apk) | Play-Protect clean lite option (zero SMS, Call, Notification Listener, or Accessibility permissions/code) |
+| **Chrome Extension** | [`BridgerDroid-ChromeExt.zip`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/BridgerDroid-ChromeExt.zip) | Manifest V3 extension — right-click links/images/text to send to phone + timestamp-preserving tab handoff |
 | **iPhone / iPad** | Built-in **Web ShareDrop** | Zero install required — scan the QR code from Desktop in Safari/Chrome *(community SwiftUI scaffold in [`ios/`](ios/))* |
 
-> **Auto-updates &amp; Code Signing:** Desktop checks for updates automatically with SHA-256 verification. Android includes an **in-app SHA-256 verified APK updater** and supports **[Obtainium](https://github.com/ImranR98/Obtainium)** via [`obtainium.json`](obtainium.json). A `winget` manifest is included under [`winget/`](winget/manifests/s/SenseGamein1/BridgerDroid/3.9.0). Free Windows code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(onboarding in progress — verify current builds via `SHA256SUMS.txt`)*.
+> **Auto-updates &amp; Code Signing:** Desktop checks for updates automatically with SHA-256 verification. Android includes an **in-app fail-closed SHA-256 verified APK updater** and supports **[Obtainium](https://github.com/ImranR98/Obtainium)** via [`obtainium-full.json`](obtainium-full.json) / [`obtainium.json`](obtainium.json). A `winget` manifest (`1.28.0` schema) is included under [`winget/`](winget/manifests/s/SenseGamein1/BridgerDroid/3.9.1). Free Windows code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(onboarding in progress — verify current builds via `SHA256SUMS.txt`)*.
 
 ---
 
@@ -190,7 +190,7 @@ iPhone / iPad work with zero install via built-in <strong>Web ShareDrop</strong>
 Want to verify BridgerDroid is 100% local-first before installing anything on your phone? Open Desktop **Files &amp; ShareDrop → Start Portal** and scan the QR code with *any* phone camera (Android or iPhone) to drop files over your LAN with zero app install and zero permissions.
 
 ### Full Setup (PC + Android)
-1. **Install on Desktop:** Run `BridgerDroid_3.9.0_x64-setup.exe` (Windows), `.dmg` (macOS, pending rebuild), or `.AppImage`/`.deb` (Linux).
+1. **Install on Desktop:** Run `BridgerDroid_3.9.1_x64-setup.exe` (Windows), `.dmg` (macOS), or `.AppImage`/`.deb` (Linux).
 2. **Pick One Job First:** BridgerDroid's first-run wizard lets you start with just **File Share**, **Clipboard &amp; Files**, or **Screen Mirroring** — ADB stays optional until you open a feature that needs it.
 3. **Install on Android:** Install **Full APK** (recommended for notifications, OTP, auto-clipboard, Calls/SMS &amp; wireless control) or **Standard APK** (Play-Protect clean lite option).
 4. **Pair in 5 Seconds:** Scan the **Desktop QR Code** (`LAN Only · TLS 1.3 + pinned ECDSA`) or plug in USB with Debugging enabled (`127.0.0.1:53317`). Disconnect or **Revoke Pairing** anytime from **Device &amp; Setup**.
@@ -205,17 +205,17 @@ Want to verify BridgerDroid is 100% local-first before installing anything on yo
 
 > **Independent Verification:** Full APK `v3.9.0` VirusTotal scan reports **67/68 vendors undetected** *(1 heuristic hit from `Tamiza` due to opt-in Notification + Accessibility + SMS permissions; [view on VirusTotal](https://www.virustotal.com/gui/file/52d738dad162bec943021d75e3d2a29ae1a18e9dbc947b1b2acc8bfba45faa1c))*.
 
-### `v3.9.0` Binary SHA-256 Checksums
-*(Matches [`SHA256SUMS.txt`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.0/SHA256SUMS.txt) on GitHub Releases)*
+### `v3.9.1` Binary SHA-256 Checksums
+*(Matches [`SHA256SUMS.txt`](https://github.com/SenseGamein1/BridgerDroid/releases/download/v3.9.1/SHA256SUMS.txt) on GitHub Releases)*
 
 | File | SHA-256 |
 | :--- | :--- |
-| `BridgerDroid_3.9.0_x64-setup.exe` | `3e6d6127459cbad8decf3075e55525310ee048349791f5bdeddff3cc74677415` |
-| `BridgerDroid-v3.9.0-full.apk` | `52d738dad162bec943021d75e3d2a29ae1a18e9dbc947b1b2acc8bfba45faa1c` |
-| `BridgerDroid-v3.9.0-standard.apk` | `3666816cdfe7e3fc705825ae6cc81427d34ba6113c53c1be9585d03589190656` |
-| `BridgerDroid_3.9.0_amd64.AppImage` | `3f7e8e3a7138d07f6246ad38cd37727819e7cd4995dc65781bff73cab9850dbd` |
-| `BridgerDroid_3.9.0_amd64.deb` | `14db6ad91a9bc46e0736f9b0df9e88ab1016f642b97a52a3cb64ccef7777845c` |
-| `BridgerDroid-ChromeExt.zip` | `07e92a906c19273f50b1aa5fbe91b224c42243b792ea56bad4d6e213f8b6c3bc` |
+| `BridgerDroid_3.9.1_x64-setup.exe` | `4683f72e8b8efb6e6b2e31011a2e0c3ba25e0231bbdfde6a91ffdb3d0a661861` |
+| `BridgerDroid-v3.9.1-full.apk` | `eae6623c4e810ef63df8b55eedcdeca2b5dfb81d8c2b6af8c834ac962f357ffa` |
+| `BridgerDroid-v3.9.1-standard.apk` | `982f9e037dc61f112483c89eae9de85a975dc8165531da4ff11b8fc49141883b` |
+| `BridgerDroid-ChromeExt.zip` | `750d3867492b96f6b388034146304e2f7daf873a3f7a8649a09d92a1b2b1c026` |
+
+*(Linux `.AppImage`/`.deb` and macOS `.dmg` checksums are generated automatically by GitHub Actions on the `v3.9.1` release.)*
 
 ---
 

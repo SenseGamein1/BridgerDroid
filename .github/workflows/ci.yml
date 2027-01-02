@@ -1,6 +1,7 @@
 name: BridgerDroid CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -37,7 +38,7 @@ jobs:
       - name: Install Linux Tauri system libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -50,6 +51,7 @@ jobs:
         with:
           workspaces: desktop/src-tauri
       - run: npm --prefix desktop ci
+      - run: npm --prefix desktop run typecheck
       - run: npm --prefix desktop run build
       - run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml -- -D warnings
       - run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
@@ -70,6 +72,7 @@ jobs:
         with:
           workspaces: desktop/src-tauri
       - run: npm --prefix desktop ci
+      - run: npm --prefix desktop run typecheck
       - run: npm --prefix desktop run build
       - run: cargo check --manifest-path desktop/src-tauri/Cargo.toml
 

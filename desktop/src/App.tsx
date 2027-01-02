@@ -232,12 +232,17 @@ export default function App() {
   useEffect(() => {
     refreshCore();
     refreshExtra();
+    let ticks = 0;
     const id = window.setInterval(() => {
+      if (document.hidden) return;
+      ticks++;
+      // Honor Auto Game Mode (Polling Saver) — slow polling ~4× when a fullscreen game is running.
+      if (dash?.game_mode_active && ticks % 4 !== 0) return;
       refreshCore();
       refreshExtra();
     }, 1800);
     return () => window.clearInterval(id);
-  }, [refreshCore, refreshExtra]);
+  }, [refreshCore, refreshExtra, dash?.game_mode_active]);
 
   // Global Ctrl+K Command Palette & ? Keyboard Shortcuts Modal
   useEffect(() => {
@@ -353,14 +358,20 @@ export default function App() {
       .finally(() => setUrlBeamBusy(false));
   }, [urlBeamBusy, urlBeamDraft, notify]);
 
+  const initRan = useRef(false);
   useEffect(() => {
-    if (!dash || autoUpdateRan.current || !dash.settings.auto_update_check) return;
-    autoUpdateRan.current = true;
+    if (!dash || initRan.current) return;
+    initRan.current = true;
     setRemoteIpDraft(dash.settings.remote_peer_ip || "");
     setPortDraft(String(dash.settings.listen_port || 53317));
     if (!dash.settings.onboarding_done && dash.trusted_peers.length === 0 && !wizardDismissed) {
       setWizardOpen(true);
     }
+  }, [dash, wizardDismissed]);
+
+  useEffect(() => {
+    if (!dash || autoUpdateRan.current || !dash.settings.auto_update_check) return;
+    autoUpdateRan.current = true;
     invoke<UpdateCheckResult>("check_for_updates")
       .then((res) => {
         if (res.update_available) {
@@ -370,7 +381,7 @@ export default function App() {
         }
       })
       .catch(() => {});
-  }, [dash, wizardDismissed]);
+  }, [dash]);
 
   const saveSettings = useCallback(
     (patch: Partial<AppSettings>) => {
@@ -597,7 +608,13 @@ export default function App() {
           setDragHover(false);
           setDragCount(0);
           if (p.paths && p.paths.length > 0) {
-            void sendDroppedPaths(p.paths);
+            // Never re-upload the phone's own dragged photo back to the phone!
+            const filtered = p.paths.filter(
+              (fp) => !/bridgerdroid[\\/]drag_stage/i.test(fp)
+            );
+            if (filtered.length > 0) {
+              void sendDroppedPaths(filtered);
+            }
           }
         }
       })
@@ -921,16 +938,19 @@ export default function App() {
                   {updateInfo.installer_url && updateInfo.checksums_url && (
                     <button
                       className="m3-btn"
-                      onClick={() =>
+                      disabled={installingUpdate}
+                      onClick={() => {
+                        setInstallingUpdate(true);
                         invoke<string>("download_and_install_update", {
                           installerUrl: updateInfo.installer_url,
                           checksumsUrl: updateInfo.checksums_url,
                         })
                           .then((m) => notify("info", m))
                           .catch((e) => notify("err", String(e)))
-                      }
+                          .finally(() => setInstallingUpdate(false));
+                      }}
                     >
-                      Verify &amp; Install
+                      {installingUpdate ? "Downloading..." : "Verify & Install"}
                     </button>
                   )}
                   <button className="m3-btn text" onClick={() => invoke("open_external_url", { url: updateInfo.release_url })}>
@@ -1767,9 +1787,11 @@ export default function App() {
                                       className="m3-smart-chip"
                                       onClick={() => {
                                         if (ch.kind === "url") {
-                                          invoke("send_url_to_phone", { url: ch.value }).then(() => notify("info", "Opened URL on phone"));
+                                          invoke("send_url_to_phone", { url: ch.value })
+                                            .then(() => notify("info", "Opened URL on phone"))
+                                            .catch((e) => notify("warn", String(e)));
                                         } else {
-                                          navigator.clipboard?.writeText(ch.value);
+                                          navigator.clipboard?.writeText(ch.value).catch(() => {});
                                           notify("info", `Copied ${ch.label}`);
                                         }
                                       }}
@@ -2071,11 +2093,17 @@ export default function App() {
                           className="m3-btn"
                           style={{ alignSelf: "flex-end" }}
                           disabled={!remoteIpDraft.trim()}
-                          onClick={() =>
-                            invoke("connect_to_peer", { ip: remoteIpDraft.trim(), port: dash.listen_port, fp: null, pin: null })
+                          onClick={() => {
+                            const targetIp = remoteIpDraft.trim();
+                            const known = dash.trusted_peers[0]?.cert_spki_sha256 ?? null;
+                            if (!known) {
+                              notify("warn", "Pair this phone via QR/PIN on local network first so its TLS fingerprint can be pinned.");
+                              return;
+                            }
+                            invoke("connect_to_peer", { ip: targetIp, port: dash.listen_port, fp: known, pin: null })
                               .then(() => notify("info", "Connected via Remote IP!"))
-                              .catch((e) => notify("warn", String(e)))
-                          }
+                              .catch((e) => notify("warn", String(e)));
+                          }}
                         >
                           Connect
                         </button>
@@ -2086,11 +2114,11 @@ export default function App() {
                   <div className="m3-card">
                     <h2 className="m3-title">Updates, Privacy &amp; Credits</h2>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
-                      <div style={{ display: "inline-flex", alignItems: "center", width: "fit-content", padding: "3px 10px", borderRadius: 999, background: "var(--md-surface-high)", border: "1px solid var(--md-outline-variant)", fontSize: 11.5, fontWeight: 600, letterSpacing: "0.02em" }}>
+                      <div style={{ display: "inline-flex", alignItems: "center", width: "fit-content", padding: "3px 10px", borderRadius: 999, background: "var(--md-surface-high)", border: "1px solid var(--md-outline)", fontSize: 11.5, fontWeight: 600, letterSpacing: "0.02em" }}>
                         Made in India
                       </div>
                       <span className="m3-mini-tag accent m3-num" style={{ fontSize: 11.5 }}>
-                        v{dash.app_version || "3.8.2"}
+                        v{dash.app_version || "3.9.1"}
                       </span>
                     </div>
                     <div className="m3-muted" style={{ fontSize: 12.5, lineHeight: 1.5 }}>
@@ -2546,9 +2574,10 @@ export default function App() {
                   Disconnect
                 </button>
                 <button
-                  className="m3-btn"
-                  style={{ justifyContent: "center", background: "rgba(248, 113, 113, 0.2)", color: "#fca5a5", border: "1px solid rgba(248, 113, 113, 0.42)" }}
+                  className="m3-btn danger"
+                  style={{ justifyContent: "center" }}
                   onClick={() => {
+                    if (!window.confirm("Revoke pairing with this device? It must re-pair with a fresh QR or PIN.")) return;
                     const peerId = dash.connection.peer_device_id;
                     invoke("disconnect_session")
                       .then(() => (peerId ? invoke("unpair_peer", { deviceId: peerId }) : undefined))

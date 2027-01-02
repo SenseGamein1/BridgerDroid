@@ -1,0 +1,5 @@
+BridgerDroid v3.9.1 (Security, Linux Mirroring & Reliability Update)
+- Added zero-dependency JPEG compatibility screen mirroring fallback for Linux WebKitGTK and macOS WKWebView runtimes without WebCodecs H.264 (fixes GitHub issue #1).
+- Fixed Desktop URL/file openers (direct Win32 ShellExecuteW instead of cmd.exe), ADB package validation, .bdeck/.bprofile command preview safety, ShareDrop DOM XSS, TLS SPKI pinning guard, and cross-peer session replay isolation.
+- Hardened Android storage browser canonical path checks, fail-closed APK SHA-256 updater, scoped FileProvider paths, MirrorModule/CameraStreamModule races, SessionClient owned coroutine scope, offline share file staging, and Desk Stand orientation restore.
+- Fixed COM teardown order, GetMessageW error loop, H.264 P-frame preservation, VCam seqlock frame sync, clipboard image echo loop, and Quick Flyout close race.

@@ -40,7 +40,8 @@ data class MirrorParams(
     val maxFps: Int = 30,
     val bitrateBps: Int = 2_000_000,
     val screenOff: Boolean = true,
-    val forwardAudio: Boolean = true
+    val forwardAudio: Boolean = true,
+    val codec: String = "h264"
 )
 
 /**
@@ -71,6 +72,8 @@ class MirrorModule(
     private val sendingFrame = java.util.concurrent.atomic.AtomicBoolean(false)
     private var codec: MediaCodec? = null
     private var inputSurface: Surface? = null
+    private var jpegReader: android.media.ImageReader? = null
+    private var jpegThread: android.os.HandlerThread? = null
     private var audioSeq = 1L
 
     fun startListener(scope: CoroutineScope) {
@@ -90,7 +93,8 @@ class MirrorModule(
                             maxFps = c.maxFps.coerceIn(15, 60),
                             bitrateBps = c.bitrateBps.coerceIn(800_000, 14_000_000),
                             screenOff = c.screenOff,
-                            forwardAudio = c.forwardAudio
+                            forwardAudio = c.forwardAudio,
+                            codec = if (c.codec.equals("jpeg", ignoreCase = true)) "jpeg" else "h264"
                         )
                         pendingParams = params
                         if (c.requestIdr && _active.value) {
@@ -181,6 +185,79 @@ class MirrorModule(
         val encW = ((srcW * scale).toInt() / 2) * 2
         val encH = ((srcH * scale).toInt() / 2) * 2
         val dpi = metrics.densityDpi
+
+        // Zero-dependency JPEG compatibility mode for Linux WebKitGTK / macOS WKWebView runtimes without WebCodecs H.264!
+        if (p.codec.equals("jpeg", ignoreCase = true)) {
+            val ht = android.os.HandlerThread("BridgerMirrorJpeg").apply { start() }
+            val handler = android.os.Handler(ht.looper)
+            val reader = android.media.ImageReader.newInstance(encW, encH, android.graphics.PixelFormat.RGBA_8888, 2)
+            jpegThread = ht
+            jpegReader = reader
+            _active.value = true
+            _screenOffOverlay.value = p.screenOff
+            val minIntervalMs = (1000L / p.maxFps.coerceIn(5, 20)).coerceAtLeast(50L)
+            var lastSentMs = 0L
+            val jpgOut = java.io.ByteArrayOutputStream(65536)
+            reader.setOnImageAvailableListener({ ir ->
+                val img = ir.acquireLatestImage() ?: return@setOnImageAvailableListener
+                try {
+                    val now = System.currentTimeMillis()
+                    if (!_active.value || now - lastSentMs < minIntervalMs) return@setOnImageAvailableListener
+                    if (!session.state.value.connected) return@setOnImageAvailableListener
+                    val plane = img.planes.firstOrNull() ?: return@setOnImageAvailableListener
+                    val rowStride = plane.rowStride
+                    val pixelStride = plane.pixelStride
+                    val rowPadding = rowStride - pixelStride * encW
+                    val bmpW = encW + (if (pixelStride > 0) rowPadding / pixelStride else 0)
+                    val fullBmp = android.graphics.Bitmap.createBitmap(bmpW.coerceAtLeast(encW), encH, android.graphics.Bitmap.Config.ARGB_8888)
+                    val cropped: android.graphics.Bitmap
+                    try {
+                        fullBmp.copyPixelsFromBuffer(plane.buffer)
+                        cropped = if (fullBmp.width != encW) {
+                            android.graphics.Bitmap.createBitmap(fullBmp, 0, 0, encW, encH)
+                        } else {
+                            fullBmp
+                        }
+                        jpgOut.reset()
+                        cropped.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, jpgOut)
+                        val bytes = jpgOut.toByteArray()
+                        lastSentMs = now
+                        session.sendEnvelope(scope) {
+                            setMirrorVideo(
+                                MirrorVideoFrame.newBuilder()
+                                    .setPtsUs(now * 1000L)
+                                    .setIsKeyframe(true)
+                                    .setIsConfig(false)
+                                    .setWidth(encW)
+                                    .setHeight(encH)
+                                    .setNalData(ByteString.copyFrom(bytes))
+                            )
+                        }
+                        if (cropped !== fullBmp) cropped.recycle()
+                    } finally {
+                        fullBmp.recycle()
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    runCatching { img.close() }
+                }
+            }, handler)
+            virtualDisplay = mp.createVirtualDisplay(
+                "BridgerDroidMirror",
+                encW,
+                encH,
+                dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                handler
+            )
+            DiagnosticsLog.info("Mirror", "Streaming compatibility JPEG screen (${encW}x${encH})")
+            if (p.forwardAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startPhoneAudioCapture(scope, mp)
+            }
+            return
+        }
 
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -273,8 +350,9 @@ class MirrorModule(
                             }
                             if (session.state.value.connected) {
                                 val mustSend = isConfig || isKey
-                                val payloadBytes = if (isKey && cachedConfigNal != null) {
-                                    cachedConfigNal!! + bytes
+                                val cfgSnap = cachedConfigNal
+                                val payloadBytes = if (isKey && cfgSnap != null) {
+                                    cfgSnap + bytes
                                 } else {
                                     bytes
                                 }
@@ -315,6 +393,14 @@ class MirrorModule(
     @SuppressLint("MissingPermission")
     private fun startPhoneAudioCapture(scope: CoroutineScope, mp: MediaProjection) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.RECORD_AUDIO
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            DiagnosticsLog.warn("Mirror", "Skipping phone audio capture — RECORD_AUDIO not granted")
+            return
+        }
         val sr = 48000
         val minBuf = AudioRecord.getMinBufferSize(
             sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
@@ -389,9 +475,15 @@ class MirrorModule(
         _screenOffOverlay.value = false
         cachedConfigNal = null
         sendingFrame.set(false)
-        encodeJob?.cancel(); encodeJob = null
-        audioJob?.cancel(); audioJob = null
+        val oldEnc = encodeJob; encodeJob = null; oldEnc?.cancel()
+        val oldAud = audioJob; audioJob = null; oldAud?.cancel()
         runCatching { virtualDisplay?.release() }; virtualDisplay = null
+        runCatching { jpegReader?.close() }; jpegReader = null
+        runCatching { jpegThread?.quitSafely() }; jpegThread = null
+        // Wait briefly for encodeJob to exit dequeueOutputBuffer before stopping/releasing MediaCodec!
+        if (oldEnc != null && !android.os.Looper.getMainLooper().isCurrentThread) {
+            runCatching { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(250L) { oldEnc.join() } } }
+        }
         runCatching { codec?.stop() }
         runCatching { codec?.release() }; codec = null
         runCatching { inputSurface?.release() }; inputSurface = null

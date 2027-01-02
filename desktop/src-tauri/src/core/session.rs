@@ -52,6 +52,7 @@ pub struct ConnectionSnapshot {
 #[derive(Clone)]
 struct QosSenders {
     rt: mpsc::Sender<v1::Envelope>,
+    audio: mpsc::Sender<v1::Envelope>,
     media: mpsc::Sender<v1::Envelope>,
     bulk: mpsc::Sender<v1::Envelope>,
 }
@@ -71,6 +72,10 @@ impl QosSenders {
     }
 
     fn try_send(&self, env: v1::Envelope) -> Result<(), String> {
+        if matches!(env.payload, Some(v1::envelope::Payload::AudioPacket(_))) {
+            let _ = self.audio.try_send(env);
+            return Ok(());
+        }
         match Self::classify_channel(&env.payload) {
             CHANNEL_REALTIME => {
                 let _ = self.media.try_send(env);
@@ -105,6 +110,7 @@ struct ActiveLink {
     is_usb_direct: bool,
     capabilities: u64,
     tx: QosSenders,
+    shutdown: Arc<tokio::sync::Notify>,
     rtt_ms: Option<u32>,
 }
 
@@ -138,6 +144,8 @@ struct SessionInner {
     active: Option<ActiveLink>,
     last_error: Option<String>,
     last_session_id: Option<String>,
+    last_peer_id: Option<String>,
+    ping_waiters: std::collections::HashMap<u64, tokio::sync::oneshot::Sender<u32>>,
 }
 
 impl SessionManager {
@@ -166,6 +174,8 @@ impl SessionManager {
                 active: None,
                 last_error: None,
                 last_session_id: None,
+                last_peer_id: None,
+                ping_waiters: std::collections::HashMap::new(),
             })),
             inbound_tx,
             link_event_tx,
@@ -301,7 +311,7 @@ impl SessionManager {
 
         self.diag.info(
             "Pairing",
-            format!("Generated pairing QR & PIN ({pin}) on port {active_port} valid for 5m"),
+            format!("Generated pairing QR & single-use PIN on port {active_port} valid for 5m"),
         );
         Ok(PairingPayloadInfo {
             uri,
@@ -345,34 +355,45 @@ impl SessionManager {
     }
 
     pub async fn send_ping_now(&self) -> Result<u32, String> {
+        let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+        let nonce = now_ns as u64;
+        let (wait_tx, wait_rx) = tokio::sync::oneshot::channel();
         let tx = {
-            let guard = self.state.lock().expect("session lock");
-            guard
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let tx = guard
                 .active
                 .as_ref()
                 .map(|l| l.tx.clone())
-                .ok_or_else(|| "No active device connection".to_string())?
+                .ok_or_else(|| "No active device connection".to_string())?;
+            guard.ping_waiters.insert(nonce, wait_tx);
+            tx
         };
-        let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
         let env = self.build_envelope(v1::envelope::Payload::Ping(v1::Ping {
-            nonce: now_ns as u64,
+            nonce,
             client_ts_ns: now_ns,
         }));
-        tx.rt
-            .send(env)
-            .await
-            .map_err(|_| "Control channel closed".to_string())?;
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        Ok(self.snapshot().rtt_ms.unwrap_or(0))
+        if tx.rt.send(env).await.is_err() {
+            self.state.lock().unwrap_or_else(|e| e.into_inner()).ping_waiters.remove(&nonce);
+            return Err("Control channel closed".to_string());
+        }
+        match timeout(Duration::from_secs(3), wait_rx).await {
+            Ok(Ok(rtt)) => Ok(rtt),
+            _ => {
+                self.state.lock().unwrap_or_else(|e| e.into_inner()).ping_waiters.remove(&nonce);
+                Ok(self.snapshot().rtt_ms.unwrap_or(0))
+            }
+        }
     }
 
     pub fn disconnect(&self) {
         let prev = {
-            let mut guard = self.state.lock().expect("session lock");
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.replay_buf.clear();
+            guard.ping_waiters.clear();
             guard.active.take()
         };
         if let Some(link) = prev {
+            link.shutdown.notify_waiters();
             let _ = self.link_event_tx.send(LinkLifecycleEvent {
                 connected: false,
                 peer_name: link.peer_name,
@@ -392,9 +413,14 @@ impl SessionManager {
         pair_secret: String,
         transport_kind: i32,
     ) -> Result<(), String> {
-        let addr = format!("{host}:{port}");
-        let tcp = TcpStream::connect(&addr)
+        let addr = if host.contains(':') && !host.starts_with('[') {
+            format!("[{host}]:{port}")
+        } else {
+            format!("{host}:{port}")
+        };
+        let tcp = timeout(Duration::from_secs(6), TcpStream::connect(&addr))
             .await
+            .map_err(|_| format!("TCP connect {addr} timed out"))?
             .map_err(|e| format!("TCP connect {addr} failed: {e}"))?;
         let _ = tcp.set_nodelay(true);
 
@@ -402,9 +428,9 @@ impl SessionManager {
         let connector = TlsConnector::from(tls_cfg);
         let server_name = rustls::pki_types::ServerName::try_from("bridgerdroid.local")
             .map_err(|e| format!("server name: {e}"))?;
-        let mut tls = connector
-            .connect(server_name, tcp)
+        let mut tls = timeout(Duration::from_secs(6), connector.connect(server_name, tcp))
             .await
+            .map_err(|_| "TLS 1.3 handshake timed out".to_string())?
             .map_err(|e| format!("TLS 1.3 handshake failed: {e}"))?;
 
         let peer_fp = {
@@ -574,9 +600,9 @@ impl SessionManager {
         remote: SocketAddr,
         acceptor: TlsAcceptor,
     ) -> Result<(), String> {
-        let mut tls = acceptor
-            .accept(tcp)
+        let mut tls = timeout(Duration::from_secs(6), acceptor.accept(tcp))
             .await
+            .map_err(|_| "TLS 1.3 accept timed out".to_string())?
             .map_err(|e| format!("TLS 1.3 accept failed: {e}"))?;
 
         let peer_fp = {
@@ -648,19 +674,30 @@ impl SessionManager {
             );
         }
 
-        let (session_id, last_rx) = {
-            let mut g = self.state.lock().expect("session lock");
-            let sid = if !hello.resume_session_id.is_empty()
-                && g.last_session_id.as_deref() == Some(&hello.resume_session_id)
-            {
-                hello.resume_session_id.clone()
+        let (session_id, last_rx, resumed) = {
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let same_peer_resume = !hello.resume_session_id.is_empty()
+                && g.last_peer_id.as_deref() == Some(&hello.device_id)
+                && g.last_session_id.as_deref() == Some(&hello.resume_session_id);
+            if same_peer_resume {
+                (hello.resume_session_id.clone(), g.last_rx_seq, true)
             } else {
+                // New session or different peer: NEVER leak prior peer's replay buffer or seq floor!
+                if g.last_peer_id.as_deref() != Some(&hello.device_id) {
+                    g.replay_buf.clear();
+                    g.tx_seq = 1;
+                    g.last_rx_seq = 0;
+                } else {
+                    g.replay_buf.clear();
+                    g.last_rx_seq = 0;
+                }
                 let new_sid = Uuid::new_v4().to_string();
                 g.last_session_id = Some(new_sid.clone());
-                new_sid
-            };
-            (sid, g.last_rx_seq)
+                g.last_peer_id = Some(hello.device_id.clone());
+                (new_sid, 0, false)
+            }
         };
+        let peer_resume_seq = if resumed { hello.last_rx_seq } else { u64::MAX };
 
         let ack = self.build_envelope(v1::envelope::Payload::HelloAck(v1::HelloAck {
             accepted: true,
@@ -711,7 +748,7 @@ impl SessionManager {
             transport_kind,
             is_usb_direct,
             hello.capabilities & proto::caps::desktop_phase1(),
-            hello.last_rx_seq,
+            peer_resume_seq,
         )
         .await;
 
@@ -736,11 +773,14 @@ impl SessionManager {
         let (mut reader, mut writer) = tokio::io::split(tls);
         // 3-Lane QoS priority channels: Lane 0 Control > Lane 1 Live Media > Lane 2 Bulk (FIFO chunks + complete)
         let (tx_rt, mut rx_rt) = mpsc::channel::<v1::Envelope>(128);
+        let (tx_audio, mut rx_audio) = mpsc::channel::<v1::Envelope>(32);
         let (tx_media, mut rx_media) = mpsc::channel::<v1::Envelope>(16);
         // Bounded to 16 × 16 KB (256 KB) so bulk file sends backpressure quickly instead of piling ahead of control/audio
         let (tx_bulk, mut rx_bulk) = mpsc::channel::<v1::Envelope>(16);
+        let shutdown = Arc::new(tokio::sync::Notify::new());
         let tx = QosSenders {
             rt: tx_rt,
+            audio: tx_audio,
             media: tx_media,
             bulk: tx_bulk,
         };
@@ -751,8 +791,8 @@ impl SessionManager {
             transport_label(transport).to_string()
         };
 
-        let (link_id, replay_items, was_same_peer_connected) = {
-            let mut g = self.state.lock().expect("session lock");
+        let (link_id, replay_items, was_same_peer_connected, prev_shutdown) = {
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(existing) = &g.active {
                 let existing_is_wired = existing.is_usb_direct
                     || existing.transport == v1::TransportKind::TransportUsbAdb as i32;
@@ -764,16 +804,23 @@ impl SessionManager {
                 }
             }
             let same_peer = g.active.as_ref().map(|e| e.peer_id == peer_id).unwrap_or(false);
+            let old_sd = g.active.as_ref().map(|e| Arc::clone(&e.shutdown));
             let lid = g.next_link_id;
             g.next_link_id += 1;
-            let replay: Vec<v1::Envelope> = g
-                .replay_buf
-                .iter()
-                .filter(|env| env.seq > peer_last_rx_seq)
-                .cloned()
-                .collect();
+            let can_replay = g.last_peer_id.as_deref() == Some(&peer_id)
+                && g.last_session_id.as_deref() == Some(&session_id);
+            let replay: Vec<v1::Envelope> = if can_replay {
+                g.replay_buf
+                    .iter()
+                    .filter(|env| env.seq > peer_last_rx_seq)
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
             g.last_error = None;
             g.last_session_id = Some(session_id.clone());
+            g.last_peer_id = Some(peer_id.clone());
             g.active = Some(ActiveLink {
                 link_id: lid,
                 session_id: session_id.clone(),
@@ -785,10 +832,14 @@ impl SessionManager {
                 is_usb_direct,
                 capabilities,
                 tx: tx.clone(),
+                shutdown: Arc::clone(&shutdown),
                 rtt_ms: None,
             });
-            (lid, replay, same_peer)
+            (lid, replay, same_peer, old_sd)
         };
+        if let Some(old) = prev_shutdown {
+            old.notify_waiters();
+        }
 
         let _ = self.link_event_tx.send(LinkLifecycleEvent {
             connected: true,
@@ -805,18 +856,37 @@ impl SessionManager {
         for env in replay_items {
             if let Err(e) = write_frame(&mut writer, CHANNEL_CONTROL, 0, &env).await {
                 self.diag.warn("Session", format!("Replay write failed: {e}"));
+                let dropped = {
+                    let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if g.active.as_ref().map(|a| a.link_id) == Some(link_id) {
+                        g.active.take()
+                    } else {
+                        None
+                    }
+                };
+                if let Some(link) = dropped {
+                    let _ = self.link_event_tx.send(LinkLifecycleEvent {
+                        connected: false,
+                        peer_name: link.peer_name,
+                        transport: link.transport_display,
+                        reason: "Replay write failed".to_string(),
+                        is_transport_switch: false,
+                    });
+                }
                 return;
             }
         }
 
-        // 3-Lane Biased QoS Writer + monotonic RTT heartbeat task
+        // 4-Lane Fair QoS Writer: Control > Audio > Video / Bulk (prevents video starvation of bulk transfers)
         let mgr_writer = Arc::clone(&self);
         let ping_map: Arc<Mutex<std::collections::HashMap<u64, std::time::Instant>>> =
             Arc::new(Mutex::new(std::collections::HashMap::new()));
         let ping_map_w = Arc::clone(&ping_map);
+        let writer_sd = Arc::clone(&shutdown);
         let writer_handle = tokio::spawn(async move {
             let mut ping_tick = interval(Duration::from_secs(3));
             let mut nonce_seq: u64 = 1;
+            let mut media_burst: u8 = 0;
             loop {
                 if let Ok(env) = rx_rt.try_recv() {
                     if write_frame(&mut writer, CHANNEL_CONTROL, 0, &env).await.is_err() {
@@ -824,11 +894,35 @@ impl SessionManager {
                     }
                     continue;
                 }
+                if let Ok(env) = rx_audio.try_recv() {
+                    if write_frame(&mut writer, CHANNEL_REALTIME, 0, &env).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                // After 4 consecutive video frames, let a waiting bulk chunk pass so transfers never starve.
+                if media_burst >= 4 {
+                    if let Ok(env) = rx_bulk.try_recv() {
+                        media_burst = 0;
+                        if write_frame(&mut writer, CHANNEL_BULK, 0, &env).await.is_err() {
+                            break;
+                        }
+                        tokio::task::yield_now().await;
+                        continue;
+                    }
+                }
                 tokio::select! {
                     biased;
+                    _ = writer_sd.notified() => break,
                     maybe_rt = rx_rt.recv() => {
                         let Some(env) = maybe_rt else { break; };
                         if write_frame(&mut writer, CHANNEL_CONTROL, 0, &env).await.is_err() {
+                            break;
+                        }
+                    }
+                    maybe_audio = rx_audio.recv() => {
+                        let Some(env) = maybe_audio else { break; };
+                        if write_frame(&mut writer, CHANNEL_REALTIME, 0, &env).await.is_err() {
                             break;
                         }
                     }
@@ -836,7 +930,7 @@ impl SessionManager {
                         let nonce = nonce_seq;
                         nonce_seq = nonce_seq.wrapping_add(1).max(1);
                         {
-                            let mut pm = ping_map_w.lock().expect("ping lock");
+                            let mut pm = ping_map_w.lock().unwrap_or_else(|e| e.into_inner());
                             if pm.len() > 32 { pm.clear(); }
                             pm.insert(nonce, std::time::Instant::now());
                         }
@@ -851,36 +945,43 @@ impl SessionManager {
                     }
                     maybe_media = rx_media.recv() => {
                         let Some(env) = maybe_media else { break; };
+                        media_burst = media_burst.saturating_add(1);
                         if write_frame(&mut writer, CHANNEL_REALTIME, 0, &env).await.is_err() {
                             break;
                         }
                     }
                     maybe_bulk = rx_bulk.recv() => {
                         let Some(env) = maybe_bulk else { break; };
+                        media_burst = 0;
                         if write_frame(&mut writer, CHANNEL_BULK, 0, &env).await.is_err() {
                             break;
                         }
-                        // Let Lane 0 control & Lane 1 media producers run before grabbing the next bulk chunk
                         tokio::task::yield_now().await;
                     }
                 }
             }
+            writer_sd.notify_waiters();
         });
 
-        // Reader loop with heartbeat timeout so half-open dead sockets fail fast & auto-reconnect!
+        // Reader loop with heartbeat timeout + immediate shutdown notification
         loop {
-            let read_res = match timeout(Duration::from_secs(12), read_frame(&mut reader)).await {
-                Ok(r) => r,
-                Err(_) => {
-                    self.diag.warn("Session", "Heartbeat timed out (12s) — resetting link to reconnect");
-                    break;
+            let read_res = tokio::select! {
+                _ = shutdown.notified() => break,
+                r = timeout(Duration::from_secs(12), read_frame(&mut reader)) => {
+                    match r {
+                        Ok(res) => res,
+                        Err(_) => {
+                            self.diag.warn("Session", "Heartbeat timed out (12s) — resetting link to reconnect");
+                            break;
+                        }
+                    }
                 }
             };
             match read_res {
                 Ok(frame) => {
                     let env = frame.envelope;
                     {
-                        let mut g = self.state.lock().expect("session lock");
+                        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
                         if env.seq > g.last_rx_seq {
                             g.last_rx_seq = env.seq;
                         }
@@ -897,7 +998,7 @@ impl SessionManager {
                         Some(v1::envelope::Payload::Pong(p)) => {
                             let mono_rtt = ping_map
                                 .lock()
-                                .expect("ping lock")
+                                .unwrap_or_else(|e| e.into_inner())
                                 .remove(&p.nonce)
                                 .map(|sent| sent.elapsed().as_millis() as u32);
                             let rtt_opt = mono_rtt.or_else(|| {
@@ -906,7 +1007,10 @@ impl SessionManager {
                                     .then_some(((now_ns - p.client_ts_ns) / 1_000_000) as u32)
                             });
                             if let Some(rtt) = rtt_opt {
-                                let mut g = self.state.lock().expect("session lock");
+                                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                                if let Some(waiter) = g.ping_waiters.remove(&p.nonce) {
+                                    let _ = waiter.send(rtt);
+                                }
                                 if let Some(active) = &mut g.active {
                                     if active.link_id == link_id {
                                         active.rtt_ms = Some(rtt);
@@ -1034,9 +1138,6 @@ fn is_usb_direct_peer(transport_kind: i32, peer_ip: std::net::IpAddr) -> bool {
         return false;
     }
     let peer_oct = peer_v4.octets();
-    if peer_oct[0] == 192 && peer_oct[1] == 168 && peer_oct[2] == 42 {
-        return true;
-    }
     if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
         for (name, ip) in ifaces {
             let std::net::IpAddr::V4(local_v4) = ip else {

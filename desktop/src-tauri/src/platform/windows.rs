@@ -390,7 +390,7 @@ impl PlatformBackend for WindowsBackend {
                 return;
             }
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 if msg.message == WM_HOTKEY {
                     on_hotkey();
                 }
@@ -776,7 +776,7 @@ impl PlatformBackend for WindowsBackend {
                 return;
             }
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 if msg.message == WM_HOTKEY && msg.wParam.0 == 2 {
                     on_toggle();
                 }
@@ -1011,7 +1011,7 @@ impl PlatformBackend for WindowsBackend {
             };
             let _ = AddClipboardFormatListener(hwnd);
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, hwnd, 0, 0).as_bool() {
+            while GetMessageW(&mut msg, hwnd, 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -1087,7 +1087,7 @@ impl PlatformBackend for WindowsBackend {
                 return;
             };
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, hwnd, 0, 0).as_bool() {
+            while GetMessageW(&mut msg, hwnd, 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -1294,7 +1294,7 @@ impl PlatformBackend for WindowsBackend {
                     dx,
                     dy,
                     mouseData: 0,
-                    dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+                    dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | windows::Win32::UI::Input::KeyboardAndMouse::MOUSEEVENTF_VIRTUALDESK,
                     time: 0,
                     dwExtraInfo: 0,
                 },
@@ -1356,7 +1356,7 @@ impl PlatformBackend for WindowsBackend {
             // ID 4: Ctrl+Alt+V -> Paste Stack (cycle recent clipboard items)
             let _ = RegisterHotKey(None, 4, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x56);
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 if msg.message == WM_HOTKEY {
                     match msg.wParam.0 {
                         3 => on_screenshot_to_phone(),
@@ -1400,17 +1400,22 @@ impl PlatformBackend for WindowsBackend {
                 }
             }
         };
-        let seq = self.vcam_frames.fetch_add(1, Ordering::Relaxed) + 1;
-        *self.vcam_dims.lock().expect("vcam dims") = (VCAM_SHM_WIDTH, VCAM_SHM_HEIGHT);
+        let odd_seq = (self.vcam_frames.fetch_add(1, Ordering::Relaxed) * 2) + 1;
+        let even_seq = odd_seq + 1;
+        let now_ms = chrono::Utc::now().timestamp_millis() as u64;
+        *self.vcam_dims.lock().unwrap_or_else(|e| e.into_inner()) = (VCAM_SHM_WIDTH, VCAM_SHM_HEIGHT);
         unsafe {
             let base = ptr as *mut u8;
-            let magic = b"BDCV";
-            std::ptr::copy_nonoverlapping(magic.as_ptr(), base, 4);
+            let seq_ptr = base.add(12) as *mut std::sync::atomic::AtomicU64;
+            let ts_ptr = base.add(20) as *mut std::sync::atomic::AtomicU64;
+            // Seqlock write: odd seq = writer active, release fence, payload, release fence, even seq = stable frame
+            (*seq_ptr).store(odd_seq, Ordering::Release);
+            std::sync::atomic::fence(Ordering::Release);
+            std::ptr::copy_nonoverlapping(b"BDCV".as_ptr(), base, 4);
             std::ptr::copy_nonoverlapping(&VCAM_SHM_WIDTH.to_le_bytes()[0], base.add(4), 4);
             std::ptr::copy_nonoverlapping(&VCAM_SHM_HEIGHT.to_le_bytes()[0], base.add(8), 4);
             let dst = base.add(VCAM_SHM_HEADER);
             let src = resized.as_raw();
-            // Fast slice-based RGBA -> BGRA swap (auto-vectorizes to SIMD)
             let total_bytes = (VCAM_SHM_WIDTH as usize) * (VCAM_SHM_HEIGHT as usize) * 4;
             let dst_slice = std::slice::from_raw_parts_mut(dst, total_bytes);
             for (d, s) in dst_slice
@@ -1424,7 +1429,8 @@ impl PlatformBackend for WindowsBackend {
                 d[2] = s[0];
                 d[3] = 255;
             }
-            std::ptr::copy_nonoverlapping(&seq.to_le_bytes()[0], base.add(12), 8);
+            (*ts_ptr).store(now_ms, Ordering::Release);
+            (*seq_ptr).store(even_seq, Ordering::Release);
         }
     }
 
@@ -2164,15 +2170,15 @@ fn read_core_audio_mixer() -> AudioMixerSnapshot {
 
     unsafe {
         let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let mut snap = AudioMixerSnapshot::default();
-        let Ok(enumerator): windows::core::Result<IMMDeviceEnumerator> =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-        else {
-            if hr.is_ok() { CoUninitialize(); }
-            return snap;
-        };
+        let snap = (|| {
+            let mut snap = AudioMixerSnapshot::default();
+            let Ok(enumerator): windows::core::Result<IMMDeviceEnumerator> =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+            else {
+                return snap;
+            };
 
-        let default_id = enumerator
+            let default_id = enumerator
             .GetDefaultAudioEndpoint(eRender, eMultimedia)
             .ok()
             .and_then(|d| d.GetId().ok())
@@ -2260,6 +2266,8 @@ fn read_core_audio_mixer() -> AudioMixerSnapshot {
             }
         }
 
+            snap
+        })();
         if hr.is_ok() {
             CoUninitialize();
         }
@@ -2285,52 +2293,55 @@ fn write_core_audio_volume(
 
     unsafe {
         let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-                .map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
-        let dev = enumerator
-            .GetDefaultAudioEndpoint(eRender, eMultimedia)
-            .map_err(|e| format!("GetDefaultAudioEndpoint: {e}"))?;
+        let res = (|| -> Result<(), String> {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                    .map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
+            let dev = enumerator
+                .GetDefaultAudioEndpoint(eRender, eMultimedia)
+                .map_err(|e| format!("GetDefaultAudioEndpoint: {e}"))?;
 
-        if target_id == "__master__" {
-            let ep_vol = dev
-                .Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
-                .map_err(|e| format!("IAudioEndpointVolume: {e}"))?;
-            if let Some(v) = volume {
-                let _ = ep_vol.SetMasterVolumeLevelScalar(v.clamp(0.0, 1.0), std::ptr::null());
-            }
-            if let Some(m) = muted {
-                let _ = ep_vol.SetMute(BOOL::from(m), std::ptr::null());
-            }
-        } else if let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) {
-            if let Ok(sess_enum) = mgr.GetSessionEnumerator() {
-                let count = sess_enum.GetCount().unwrap_or(0);
-                for i in 0..count {
-                    if let Ok(ctrl) = sess_enum.GetSession(i) {
-                        let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue; };
-                        let sid = ctrl2
-                            .GetSessionInstanceIdentifier()
-                            .map(|s| s.to_string().unwrap_or_default())
-                            .unwrap_or_default();
-                        if sid == target_id {
-                            if let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() {
-                                if let Some(v) = volume {
-                                    let _ = vol.SetMasterVolume(v.clamp(0.0, 1.0), std::ptr::null());
+            if target_id == "__master__" {
+                let ep_vol = dev
+                    .Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
+                    .map_err(|e| format!("IAudioEndpointVolume: {e}"))?;
+                if let Some(v) = volume {
+                    let _ = ep_vol.SetMasterVolumeLevelScalar(v.clamp(0.0, 1.0), std::ptr::null());
+                }
+                if let Some(m) = muted {
+                    let _ = ep_vol.SetMute(BOOL::from(m), std::ptr::null());
+                }
+            } else if let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) {
+                if let Ok(sess_enum) = mgr.GetSessionEnumerator() {
+                    let count = sess_enum.GetCount().unwrap_or(0);
+                    for i in 0..count {
+                        if let Ok(ctrl) = sess_enum.GetSession(i) {
+                            let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue; };
+                            let sid = ctrl2
+                                .GetSessionInstanceIdentifier()
+                                .map(|s| s.to_string().unwrap_or_default())
+                                .unwrap_or_default();
+                            if sid == target_id {
+                                if let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() {
+                                    if let Some(v) = volume {
+                                        let _ = vol.SetMasterVolume(v.clamp(0.0, 1.0), std::ptr::null());
+                                    }
+                                    if let Some(m) = muted {
+                                        let _ = vol.SetMute(BOOL::from(m), std::ptr::null());
+                                    }
                                 }
-                                if let Some(m) = muted {
-                                    let _ = vol.SetMute(BOOL::from(m), std::ptr::null());
-                                }
+                                break;
                             }
-                            break;
                         }
                     }
                 }
             }
-        }
+            Ok(())
+        })();
         if hr.is_ok() {
             CoUninitialize();
         }
-        Ok(())
+        res
     }
 }
 
@@ -2479,129 +2490,115 @@ fn run_wasapi_loopback(
 
     unsafe {
         let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let Ok(enumerator) =
-            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
-        else {
-            if hr.is_ok() {
-                CoUninitialize();
-            }
-            return;
-        };
-        let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eConsole) else {
-            if hr.is_ok() {
-                CoUninitialize();
-            }
-            return;
-        };
-        let Ok(client) = device.Activate::<IAudioClient>(CLSCTX_ALL, None) else {
-            if hr.is_ok() {
-                CoUninitialize();
-            }
-            return;
-        };
-        let Ok(mix_ptr) = client.GetMixFormat() else {
-            if hr.is_ok() {
-                CoUninitialize();
-            }
-            return;
-        };
-        let mix: WAVEFORMATEX = *mix_ptr;
-        let src_sr = mix.nSamplesPerSec.max(8000);
-        let channels = mix.nChannels.max(1) as usize;
-        let bits = mix.wBitsPerSample;
-        let is_float = bits == 32;
+        (|| {
+            let Ok(enumerator) =
+                CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+            else {
+                return;
+            };
+            let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eConsole) else {
+                return;
+            };
+            let Ok(client) = device.Activate::<IAudioClient>(CLSCTX_ALL, None) else {
+                return;
+            };
+            let Ok(mix_ptr) = client.GetMixFormat() else {
+                return;
+            };
+            let mix: WAVEFORMATEX = *mix_ptr;
+            let src_sr = mix.nSamplesPerSec.max(8000);
+            let channels = mix.nChannels.max(1) as usize;
+            let bits = mix.wBitsPerSample;
+            let is_float = bits == 32;
 
-        let init_ok = client
-            .Initialize(
-                AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK,
-                400_000, // 40ms buffer
-                0,
-                mix_ptr,
-                None,
-            )
-            .is_ok();
-        CoTaskMemFree(Some(mix_ptr as *const _));
-        if !init_ok {
-            if hr.is_ok() {
-                CoUninitialize();
+            let init_ok = client
+                .Initialize(
+                    AUDCLNT_SHAREMODE_SHARED,
+                    AUDCLNT_STREAMFLAGS_LOOPBACK,
+                    400_000, // 40ms buffer
+                    0,
+                    mix_ptr,
+                    None,
+                )
+                .is_ok();
+            CoTaskMemFree(Some(mix_ptr as *const _));
+            if !init_ok {
+                return;
             }
-            return;
-        }
-        let Ok(cap) = client.GetService::<IAudioCaptureClient>() else {
-            if hr.is_ok() {
-                CoUninitialize();
+            let Ok(cap) = client.GetService::<IAudioCaptureClient>() else {
+                return;
+            };
+            if client.Start().is_err() {
+                return;
             }
-            return;
-        };
-        if client.Start().is_err() {
-            if hr.is_ok() {
-                CoUninitialize();
-            }
-            return;
-        }
 
-        let mut accum_pcm = Vec::<u8>::with_capacity(4096);
-        let ratio = src_sr as f64 / target_sr.max(8000) as f64;
-        let mut phase = 0.0f64;
+            let mut accum_pcm = Vec::<u8>::with_capacity(4096);
+            let ratio = src_sr as f64 / target_sr.max(8000) as f64;
+            let mut phase = 0.0f64;
 
-        while !stop.load(Ordering::Relaxed) {
-            std::thread::sleep(std::time::Duration::from_millis(12));
-            loop {
-                let Ok(pkt_frames) = cap.GetNextPacketSize() else {
-                    break;
-                };
-                if pkt_frames == 0 {
-                    break;
-                }
-                let mut data_ptr = std::ptr::null_mut();
-                let mut num_frames = 0u32;
-                let mut flags = 0u32;
-                if cap
-                    .GetBuffer(&mut data_ptr, &mut num_frames, &mut flags, None, None)
-                    .is_err()
-                {
-                    break;
-                }
-                if num_frames > 0 && !data_ptr.is_null() && (flags & 2) == 0 {
-                    let bytes_per_sample = (bits / 8) as usize;
-                    let frame_stride = bytes_per_sample * channels;
-                    let raw = std::slice::from_raw_parts(
-                        data_ptr,
-                        num_frames as usize * frame_stride,
-                    );
-                    let mut mono = Vec::with_capacity(num_frames as usize);
-                    for f in 0..num_frames as usize {
-                        let base = f * frame_stride;
-                        let mut sum = 0.0f32;
-                        for ch in 0..channels {
-                            let off = base + ch * bytes_per_sample;
-                            let val = if is_float && off + 4 <= raw.len() {
-                                f32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]])
-                            } else if off + 2 <= raw.len() {
-                                i16::from_le_bytes([raw[off], raw[off + 1]]) as f32 / 32768.0
-                            } else {
-                                0.0
-                            };
-                            sum += val;
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(12));
+                loop {
+                    let pkt_frames = match cap.GetNextPacketSize() {
+                        Ok(n) => n,
+                        Err(_) => {
+                            let _ = client.Stop();
+                            return;
                         }
-                        mono.push(sum / channels as f32);
+                    };
+                    if pkt_frames == 0 {
+                        break;
                     }
-                    while (phase as usize) < mono.len() {
-                        let s = (mono[phase as usize].clamp(-1.0, 1.0) * 32767.0) as i16;
-                        accum_pcm.extend_from_slice(&s.to_le_bytes());
-                        phase += ratio;
+                    let mut data_ptr = std::ptr::null_mut();
+                    let mut num_frames = 0u32;
+                    let mut flags = 0u32;
+                    if cap
+                        .GetBuffer(&mut data_ptr, &mut num_frames, &mut flags, None, None)
+                        .is_err()
+                    {
+                        let _ = client.Stop();
+                        return;
                     }
-                    phase -= mono.len() as f64;
-                    if accum_pcm.len() >= 1920 {
-                        let chunk = std::mem::replace(&mut accum_pcm, Vec::with_capacity(4096));
-                        on_pcm(chunk);
+                    if num_frames > 0 && !data_ptr.is_null() && (flags & 2) == 0 {
+                        let bytes_per_sample = (bits / 8) as usize;
+                        let frame_stride = bytes_per_sample * channels;
+                        let raw = std::slice::from_raw_parts(
+                            data_ptr,
+                            num_frames as usize * frame_stride,
+                        );
+                        let mut mono = Vec::with_capacity(num_frames as usize);
+                        for f in 0..num_frames as usize {
+                            let base = f * frame_stride;
+                            let mut sum = 0.0f32;
+                            for ch in 0..channels {
+                                let off = base + ch * bytes_per_sample;
+                                let val = if is_float && off + 4 <= raw.len() {
+                                    f32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]])
+                                } else if off + 2 <= raw.len() {
+                                    i16::from_le_bytes([raw[off], raw[off + 1]]) as f32 / 32768.0
+                                } else {
+                                    0.0
+                                };
+                                sum += val;
+                            }
+                            mono.push(sum / channels as f32);
+                        }
+                        while (phase as usize) < mono.len() {
+                            let s = (mono[phase as usize].clamp(-1.0, 1.0) * 32767.0) as i16;
+                            accum_pcm.extend_from_slice(&s.to_le_bytes());
+                            phase += ratio;
+                        }
+                        phase -= mono.len() as f64;
+                        if accum_pcm.len() >= 1920 {
+                            let chunk = std::mem::replace(&mut accum_pcm, Vec::with_capacity(4096));
+                            on_pcm(chunk);
+                        }
                     }
+                    let _ = cap.ReleaseBuffer(num_frames);
                 }
-                let _ = cap.ReleaseBuffer(num_frames);
             }
-        }
-        let _ = client.Stop();
+            let _ = client.Stop();
+        })();
         if hr.is_ok() {
             CoUninitialize();
         }
@@ -2621,12 +2618,8 @@ fn find_vcam_dll_path() -> Option<std::path::PathBuf> {
             }
         }
     }
-    let repo = std::path::PathBuf::from("windows-vcam/bridgerdroid_vcam.dll");
-    if repo.exists() {
-        Some(repo)
-    } else {
-        None
-    }
+    // Never fall back to relative CWD path (prevents DLL hijacking from writable folders).
+    None
 }
 
 fn is_win11_mf_vcam_available() -> bool {

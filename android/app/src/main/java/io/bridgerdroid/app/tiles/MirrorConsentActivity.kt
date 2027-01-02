@@ -39,25 +39,33 @@ class MirrorConsentActivity : ComponentActivity() {
         val data = res.data
         if (res.resultCode == Activity.RESULT_OK && data != null) {
             // Android 14/15/16 requires mediaProjection FGS running BEFORE getMediaProjection()!
+            val mirrorMod = serviceRef?.mirrorModule
             io.bridgerdroid.app.service.MirrorForegroundService.onStopRequested = {
-                serviceRef?.mirrorModule?.stopMirroring()
+                mirrorMod?.stopMirroring()
             }
             var delivered = false
             val deliver = {
                 if (!delivered) {
                     delivered = true
-                    serviceRef?.mirrorModule?.onConsentGranted(lifecycleScope, res.resultCode, data)
+                    mirrorMod?.onConsentGranted(lifecycleScope, res.resultCode, data)
                     cleanupAndFinish()
                 }
             }
             io.bridgerdroid.app.service.MirrorForegroundService.start(applicationContext) {
                 runOnUiThread { deliver() }
             }
-            // Safety fallback if the service was already started before callback registration
-            window.decorView.postDelayed({ deliver() }, 600L)
         } else {
             cleanupAndFinish()
         }
+    }
+
+    override fun onDestroy() {
+        if (bound) {
+            runCatching { unbindService(conn) }
+            bound = false
+        }
+        serviceRef = null
+        super.onDestroy()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

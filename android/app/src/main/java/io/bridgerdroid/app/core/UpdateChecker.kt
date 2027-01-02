@@ -201,35 +201,51 @@ object UpdateChecker {
                 }
             }
 
-            if (info.checksumsUrl.startsWith("https://github.com/SenseGamein1/BridgerDroid/")) {
-                onProgress(1f, "Verifying SHA-256...")
-                val sumsText = runCatching {
-                    val sc = (URL(info.checksumsUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = true
-                        connectTimeout = 8000
-                        readTimeout = 8000
-                    }
-                    if (sc.responseCode in 200..299) sc.inputStream.bufferedReader().use { it.readText() } else ""
-                }.getOrDefault("")
-                val expected = sumsText.lineSequence().firstNotNullOfOrNull { line ->
-                    val parts = line.trim().split(Regex("""\s+"""))
-                    if (parts.size >= 2 && parts[1].equals(fileName, ignoreCase = true)) parts[0].lowercase(Locale.US) else null
+            // Fail closed: require valid HTTPS GitHub SHA256SUMS.txt + matching hash before allowing install!
+            if (!info.checksumsUrl.startsWith("https://github.com/SenseGamein1/BridgerDroid/")) {
+                runCatching { outFile.delete() }
+                throw IllegalStateException("Missing verified SHA256SUMS.txt URL — deleted APK for safety.")
+            }
+            onProgress(1f, "Verifying SHA-256...")
+            val sc = (URL(info.checksumsUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 8000
+                readTimeout = 8000
+            }
+            val sumsText = try {
+                val code = sc.responseCode
+                if (code !in 200..299) {
+                    runCatching { outFile.delete() }
+                    throw IllegalStateException("Could not fetch SHA256SUMS.txt (HTTP $code) — deleted APK for safety.")
                 }
-                if (expected != null) {
-                    val md = java.security.MessageDigest.getInstance("SHA-256")
-                    outFile.inputStream().use { ins ->
-                        while (true) {
-                            val n = ins.read(buf)
-                            if (n <= 0) break
-                            md.update(buf, 0, n)
-                        }
-                    }
-                    val actual = md.digest().joinToString("") { "%02x".format(it) }
-                    if (!actual.equals(expected, ignoreCase = true)) {
-                        runCatching { outFile.delete() }
-                        throw IllegalStateException("SHA-256 mismatch — deleted file for safety!")
-                    }
+                val finalHost = sc.url?.host?.lowercase(Locale.US).orEmpty()
+                if (sc.url?.protocol != "https" || (!finalHost.endsWith("github.com") && !finalHost.endsWith("githubusercontent.com"))) {
+                    runCatching { outFile.delete() }
+                    throw IllegalStateException("Unexpected checksum redirect host — deleted APK for safety.")
                 }
+                sc.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                runCatching { sc.disconnect() }
+            }
+            val expected = sumsText.lineSequence().firstNotNullOfOrNull { line ->
+                val parts = line.trim().split(Regex("""\s+"""))
+                if (parts.size >= 2 && parts[1].equals(fileName, ignoreCase = true)) parts[0].lowercase(Locale.US) else null
+            } ?: run {
+                runCatching { outFile.delete() }
+                throw IllegalStateException("SHA-256 entry for $fileName missing — deleted APK for safety.")
+            }
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            outFile.inputStream().use { ins ->
+                while (true) {
+                    val n = ins.read(buf)
+                    if (n <= 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            val actual = md.digest().joinToString("") { "%02x".format(it) }
+            if (!actual.equals(expected, ignoreCase = true)) {
+                runCatching { outFile.delete() }
+                throw IllegalStateException("SHA-256 mismatch — deleted file for safety!")
             }
             outFile
         }

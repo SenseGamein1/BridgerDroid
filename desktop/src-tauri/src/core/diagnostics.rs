@@ -23,11 +23,13 @@ pub struct LogEntry {
 
 struct Redactors {
     ip: regex::Regex,
+    ipv6: regex::Regex,
     mac: regex::Regex,
     win_user: regex::Regex,
     unix_user: regex::Regex,
     phone: regex::Regex,
     otp: regex::Regex,
+    token_q: regex::Regex,
     serial: regex::Regex,
 }
 
@@ -35,24 +37,28 @@ fn redactors() -> &'static Redactors {
     static CELL: OnceLock<Redactors> = OnceLock::new();
     CELL.get_or_init(|| Redactors {
         ip: regex::Regex::new(r"\b\d{1,3}(?:\.\d{1,3}){3}\b").expect("ip regex"),
+        ipv6: regex::Regex::new(r"(?i)\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}\b").expect("ipv6 regex"),
         mac: regex::Regex::new(r"(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b").expect("mac regex"),
-        win_user: regex::Regex::new(r"(?i)([A-Z]:\\Users\\)[^\\\s/]+").expect("win user regex"),
+        win_user: regex::Regex::new(r"(?i)([A-Z]:\\Users\\)[^\\/\r\n:]+").expect("win user regex"),
         unix_user: regex::Regex::new(r"(/(?:Users|home)/)[^/\s]+").expect("unix user regex"),
         phone: regex::Regex::new(r"(^|[^\d])\+\d{1,3}[\s-]?\d{6,12}\b").expect("phone regex"),
-        otp: regex::Regex::new(r"(?i)\b(otp|code|pin)\s*[:=#]?\s*\d{4,8}\b").expect("otp regex"),
+        otp: regex::Regex::new(r"(?i)\b(otp|code|pin)\s*[:=#(\[]?\s*\d{4,8}\b\)?").expect("otp regex"),
+        token_q: regex::Regex::new(r"(?i)([?&](?:t|token|key|secret|apikey)=)[^&\s]+").expect("token query regex"),
         serial: regex::Regex::new(r"\b[A-Z0-9]{10,16}\b").expect("serial regex"),
     })
 }
 
-/// Shared PII redactor for rotating disk logs, self-test reports, and BridgerBase feedback.
+/// Shared PII redactor for rotating disk logs, tracing, UI snapshots, self-test reports, and BridgerBase feedback.
 pub fn redact_pii(raw: &str) -> String {
     let r = redactors();
     let s = r.ip.replace_all(raw, "[redacted-ip]");
     let s = r.mac.replace_all(&s, "[redacted-mac]");
+    let s = r.ipv6.replace_all(&s, "[redacted-ipv6]");
     let s = r.win_user.replace_all(&s, "${1}[user]");
     let s = r.unix_user.replace_all(&s, "${1}[user]");
     let s = r.phone.replace_all(&s, "${1}[redacted-phone]");
     let s = r.otp.replace_all(&s, "$1:[redacted]");
+    let s = r.token_q.replace_all(&s, "${1}[redacted]");
     let s = r.serial.replace_all(&s, |caps: &regex::Captures| {
         let token = &caps[0];
         // Only redact tokens containing BOTH letters and digits (e.g. Android ADB serials),
@@ -103,11 +109,12 @@ impl DiagnosticsStore {
     }
 
     pub fn push(&self, level: &str, component: &str, message: impl Into<String>) {
-        let msg = message.into();
+        let raw_msg = message.into();
+        let redacted = redact_pii(&raw_msg);
         match level {
-            "ERROR" => tracing::error!(component = component, "{msg}"),
-            "WARN" => tracing::warn!(component = component, "{msg}"),
-            _ => tracing::info!(component = component, "{msg}"),
+            "ERROR" => tracing::error!(component = component, "{redacted}"),
+            "WARN" => tracing::warn!(component = component, "{redacted}"),
+            _ => tracing::info!(component = component, "{redacted}"),
         }
         let ts = Utc::now().format("%H:%M:%S%.3f").to_string();
         let disk_line = format!(
@@ -116,11 +123,12 @@ impl DiagnosticsStore {
             ts,
             level,
             component,
-            redact_pii(&msg)
+            redacted
         );
-        append_rotating_line(&self.disk_log_path, &disk_line);
 
-        let mut guard = self.inner.lock().expect("diagnostics lock poisoned");
+        // Guard disk rotation + write inside the same mutex to prevent concurrent rename/append races.
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        append_rotating_line(&self.disk_log_path, &disk_line);
         let id = guard.next_id;
         guard.next_id += 1;
         if guard.logs.len() >= MAX_LOG_ENTRIES {
@@ -131,7 +139,7 @@ impl DiagnosticsStore {
             timestamp: ts,
             level: level.to_string(),
             component: component.to_string(),
-            message: msg,
+            message: redacted,
         });
     }
 
@@ -148,12 +156,12 @@ impl DiagnosticsStore {
     }
 
     pub fn snapshot(&self) -> Vec<LogEntry> {
-        let guard = self.inner.lock().expect("diagnostics lock poisoned");
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.logs.iter().cloned().collect()
     }
 
     pub fn clear(&self) {
-        let mut guard = self.inner.lock().expect("diagnostics lock poisoned");
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.logs.clear();
     }
 }
@@ -170,13 +178,15 @@ mod tests {
 
     #[test]
     fn redacts_pii_cleanly() {
-        let raw = r"Peer 192.168.1.42 mac AA:BB:CC:DD:EE:FF path C:\Users\Admin\file.png serial R9ZR90Q3WPD otp: 482910 phone +919876543210";
+        let raw = r"Peer 192.168.1.42 mac AA:BB:CC:DD:EE:FF path C:\Users\Admin\file.png serial R9ZR90Q3WPD otp: 482910 PIN (123456) url http://host/?t=secret123 phone +919876543210";
         let clean = redact_pii(raw);
         assert!(!clean.contains("192.168.1.42"));
         assert!(!clean.contains("AA:BB:CC:DD:EE:FF"));
         assert!(!clean.contains("Admin"));
         assert!(!clean.contains("R9ZR90Q3WPD"));
         assert!(!clean.contains("482910"));
+        assert!(!clean.contains("123456"));
+        assert!(!clean.contains("secret123"));
         assert!(!clean.contains("9876543210"));
         assert!(clean.contains("[redacted-ip]"));
         assert!(clean.contains("[redacted-serial]"));

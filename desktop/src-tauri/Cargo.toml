@@ -1,9 +1,10 @@
 [package]
 name = "bridgerdroid-desktop"
-version = "3.9.0"
+version = "3.9.1"
 description = "BridgerDroid zero-bloat Windows/Linux/macOS continuity & control suite"
 authors = ["BridgerDroid Contributors"]
 edition = "2021"
+rust-version = "1.88"
 
 [lib]
 name = "bridgerdroid_desktop_lib"
@@ -36,8 +37,8 @@ local-ip-address = "0.6"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 thiserror = "2"
-anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
+url = "2"
 dirs = "5"
 arboard = "3.4"
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg"] }

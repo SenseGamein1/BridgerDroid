@@ -1,0 +1,8 @@
+{
+  "id": "io.bridgerdroid.app",
+  "url": "https://github.com/SenseGamein1/BridgerDroid",
+  "author": "Shreyansh Mishra",
+  "name": "BridgerDroid (Full)",
+  "preferredApkIndex": 0,
+  "additionalSettings": "{\"includePrereleases\":false,\"fallbackToOlderReleases\":true,\"filterReleaseTitlesByRegEx\":\"\",\"filterReleaseNotesByRegEx\":\"\",\"verifyLatestTag\":false,\"dontSortReleasesList\":false,\"useLatestAssetDateAsReleaseDate\":false,\"trackOnly\":false,\"versionExtractionRegEx\":\"\",\"versionDetection\":true,\"releaseDateAsVersion\":false,\"useVersionCodeAsOSVersion\":false,\"apkFilterRegEx\":\"BridgerDroid-.*-full\\\\.apk\",\"invertAPKFilter\":false,\"autoApkFilterByArch\":true,\"appName\":\"BridgerDroid (Full)\"}"
+}

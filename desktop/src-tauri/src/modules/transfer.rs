@@ -459,13 +459,20 @@ impl TransferModule {
 
     fn handle_chunk(&self, chunk: v1::TransferChunk) {
         let chunk_len = chunk.data.len() as u64;
-        let next_pos = chunk.offset + chunk_len;
+        let Some(next_pos) = chunk.offset.checked_add(chunk_len) else {
+            self.diag.error("Transfer", "Rejected chunk with overflowing offset");
+            return;
+        };
         let should_ack = {
-            let mut g = self.inner.lock().expect("transfer lock");
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(t) = g.transfers.get_mut(&chunk.transfer_id) else {
                 return;
             };
             if t.paused {
+                return;
+            }
+            if t.dto.total_bytes > 0 && next_pos > t.dto.total_bytes {
+                self.diag.error("Transfer", "Rejected chunk exceeding declared total_bytes");
                 return;
             }
             if t.part_file.is_none() {
@@ -566,6 +573,11 @@ impl TransferModule {
                 if let Err(e) = fs::rename(&part_path, &final_path) {
                     self.diag.error("Transfer", format!("Finalize rename failed: {e}"));
                     let _ = fs::remove_file(&part_path);
+                    let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(t) = g.transfers.get_mut(&done.transfer_id) {
+                        t.dto.state = "failed".to_string();
+                        t.dto.error = Some(format!("Could not save file: {e}"));
+                    }
                     return;
                 }
             } else if total_expected == 0 {
@@ -653,6 +665,18 @@ impl TransferModule {
         let tid = acc.transfer_id.clone();
         std::thread::spawn(move || {
             let Ok(mut file) = fs::File::open(&path) else {
+                let _ = session.send_bulk_blocking(v1::envelope::Payload::TransferComplete(
+                    v1::TransferComplete {
+                        transfer_id: tid.clone(),
+                        ok: false,
+                        sha256_hex: String::new(),
+                        error: "Could not open source file on PC".to_string(),
+                    },
+                ));
+                if let Some(t) = inner.lock().unwrap_or_else(|e| e.into_inner()).transfers.get_mut(&tid) {
+                    t.dto.state = "failed".to_string();
+                    t.dto.error = Some("Could not open source file on PC".to_string());
+                }
                 return;
             };
             let _ = file.seek(SeekFrom::Start(acc.resume_offset));
@@ -795,36 +819,7 @@ pub fn reveal_in_file_manager(path: &str) -> Result<(), String> {
 }
 
 pub fn open_with_default_app(path: &str) -> Result<(), String> {
-    let p = PathBuf::from(path);
-    if !p.exists() {
-        return Err("File no longer exists on disk".to_string());
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("cmd.exe")
-            .args(["/C", "start", "", &p.to_string_lossy()])
-            .creation_flags(0x0800_0000)
-            .spawn()
-            .map_err(|e| format!("open file failed: {e}"))?;
-        Ok(())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(&p)
-            .spawn()
-            .map_err(|e| format!("open file failed: {e}"))?;
-        Ok(())
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(&p)
-            .spawn()
-            .map_err(|e| format!("xdg-open failed: {e}"))?;
-        Ok(())
-    }
+    crate::platform::open_file_safe(path)
 }
 
 fn prune_stage_dir(dir: &Path) {
@@ -880,14 +875,31 @@ pub fn sanitize_filename(name: &str) -> String {
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "file.bin".to_string());
-    let clean: String = base
+    let mut clean: String = base
         .chars()
+        .filter(|c| !c.is_control())
         .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '&' | '^' | '%' | ';' | '!' | '`' => '_',
             _ => c,
         })
         .collect();
-    if clean.is_empty() { "file.bin".to_string() } else { clean }
+    clean = clean.trim_end_matches(['.', ' ']).to_string();
+    if clean.is_empty() {
+        return "file.bin".to_string();
+    }
+    // Prefix Windows reserved device names (CON, PRN, AUX, NUL, COM1..9, LPT1..9)
+    let stem = clean.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let is_reserved = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL"
+            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+    );
+    if is_reserved {
+        format!("_{clean}")
+    } else {
+        clean
+    }
 }
 
 pub fn file_sha256_hex(path: &Path) -> Result<String, String> {

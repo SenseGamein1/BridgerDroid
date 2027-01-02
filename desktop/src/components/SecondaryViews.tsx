@@ -168,7 +168,9 @@ export function GalleryView({
       .map((i) => i.media_id);
     if (missing.length > 0) {
       missing.forEach((id) => requestedThumbs.current.add(id));
-      invoke("gallery_thumbs", { mediaIds: missing, sizePx: 280 }).catch(() => {});
+      invoke("gallery_thumbs", { mediaIds: missing, sizePx: 280 }).catch(() => {
+        missing.forEach((id) => requestedThumbs.current.delete(id));
+      });
     }
   }, [snap?.items]);
 
@@ -980,6 +982,11 @@ export function FilesShareDropView({
             </button>
           </div>
           <input className="m3-select" value={pathInput} onChange={(e) => setPathInput(e.target.value)} placeholder="/sdcard/Download" />
+          {browse?.error && (
+            <div className="m3-banner warn" style={{ fontSize: 12 }}>
+              <span>{browse.error}</span>
+            </div>
+          )}
           <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 230, overflowY: "auto" }}>
             {(browse?.entries ?? []).map((e) => (
               <div key={e.path} className="m3-row" style={{ fontSize: 12.5, padding: "4px 6px" }}>

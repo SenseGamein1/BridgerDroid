@@ -55,9 +55,27 @@ public final class BridgerDroidBridgeClient: ObservableObject {
         browser = nil
     }
 
-    public func connect(to pc: DiscoveredPC) {
+    public func connect(to pc: DiscoveredPC, expectedSPKISha256: String? = nil) {
         disconnect()
         let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
+        // Pin the PC's self-signed ECDSA P-256 certificate SHA-256 SPKI fingerprint (PROTOCOL.md v1).
+        sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, complete in
+            guard let expected = expectedSPKISha256?.lowercased(), !expected.isEmpty else {
+                complete(false)
+                return
+            }
+            let secTrust = sec_trust_copy_ref(trust).takeRetainedValue()
+            guard let chain = SecTrustCopyCertificateChain(secTrust) as? [SecCertificate],
+                  let leaf = chain.first,
+                  let pubKey = SecCertificateCopyKey(leaf),
+                  let keyData = SecKeyCopyExternalRepresentation(pubKey, nil) as Data? else {
+                complete(false)
+                return
+            }
+            let digest = SHA256.hash(data: keyData).map { String(format: "%02x", $0) }.joined()
+            complete(digest == expected)
+        }, DispatchQueue.global(qos: .userInitiated))
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let params = NWParameters(tls: tls, tcp: tcp)

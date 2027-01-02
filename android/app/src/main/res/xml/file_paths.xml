@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <cache-path name="shared_cache" path="/" />
-    <files-path name="shared_files" path="/" />
-    <external-path name="external_files" path="." />
+    <cache-path name="updates" path="updates/" />
+    <cache-path name="shared_tmp" path="shared_tmp/" />
 </paths>

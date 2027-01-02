@@ -18,6 +18,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class SharePushActivity : ComponentActivity() {
+    private var serviceConn: ServiceConnection? = null
+    private var bound = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val sharedText = intent?.getStringExtra(Intent.EXTRA_TEXT)
@@ -52,10 +55,23 @@ class SharePushActivity : ComponentActivity() {
                                 }
                             }
                             sharedUris.isNotEmpty() -> {
-                                sharedUris.forEach {
-                                    OfflineQueue.enqueue(this@SharePushActivity, "uri", it.toString())
+                                // Stage immediately into app filesDir so FLAG_GRANT_READ_URI_PERMISSION expiry never loses queued files!
+                                val stageDir = java.io.File(filesDir, "offline_stage").apply { mkdirs() }
+                                var staged = 0
+                                sharedUris.forEach { u ->
+                                    runCatching {
+                                        val dst = java.io.File(stageDir, "${System.currentTimeMillis()}_${staged}.bin")
+                                        contentResolver.openInputStream(u)?.use { ins ->
+                                            dst.outputStream().use { out -> ins.copyTo(out) }
+                                        }
+                                        if (dst.exists() && dst.length() > 0) {
+                                            OfflineQueue.enqueue(this@SharePushActivity, "uri", Uri.fromFile(dst).toString())
+                                            staged++
+                                        }
+                                    }
                                 }
-                                "PC offline — queued ${sharedUris.size} file(s) for reconnect"
+                                if (staged > 0) "PC offline — queued $staged staged file(s) for reconnect"
+                                else "PC offline — could not stage shared file(s)"
                             }
                             !sharedText.isNullOrBlank() && connected -> {
                                 if (svc?.pushTextFromShare(sharedText) == true) "Sent to PC clipboard via BridgerDroid"
@@ -80,14 +96,30 @@ class SharePushActivity : ComponentActivity() {
                         }
                     }
                     Toast.makeText(this@SharePushActivity, msg, Toast.LENGTH_LONG).show()
-                    runCatching { unbindService(connRef) }
+                    if (bound) {
+                        bound = false
+                        runCatching { unbindService(connRef) }
+                    }
                     finish()
                 }
             }
 
-            override fun onServiceDisconnected(name: ComponentName?) {}
+            override fun onServiceDisconnected(name: ComponentName?) {
+                bound = false
+            }
         }
+        serviceConn = conn
+        bound = true
         bindService(Intent(this, BridgeForegroundService::class.java), conn, Context.BIND_AUTO_CREATE)
+    }
+
+    override fun onDestroy() {
+        if (bound) {
+            bound = false
+            serviceConn?.let { runCatching { unbindService(it) } }
+        }
+        serviceConn = null
+        super.onDestroy()
     }
 
     private fun extractSharedUris(intent: Intent?): List<Uri> {

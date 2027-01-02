@@ -1,5 +1,4 @@
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -179,7 +178,8 @@ impl ShareDropModule {
     pub fn start(self: &Arc<Self>, port: u16) -> Result<ShareDropStatus, String> {
         self.stop();
 
-        let token = Uuid::new_v4().simple().to_string()[..12].to_string();
+        // 128-bit random access token
+        let token = Uuid::new_v4().simple().to_string();
         let ip = local_ip_address::local_ip()
             .map(|i| i.to_string())
             .unwrap_or_else(|_| "127.0.0.1".to_string());
@@ -194,7 +194,7 @@ impl ShareDropModule {
 
         let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
         {
-            let mut g = self.inner.lock().expect("sharedrop lock");
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.running = true;
             g.port = port;
             g.token = token;
@@ -216,12 +216,14 @@ impl ShareDropModule {
             .with_state(app_state);
 
         let diag = Arc::clone(&self.diag);
-        let addr: SocketAddr = format!("0.0.0.0:{port}").parse().unwrap();
+        let addr: SocketAddr = format!("0.0.0.0:{port}")
+            .parse()
+            .map_err(|e| format!("invalid port {port}: {e}"))?;
         let inner_ref = Arc::clone(&self.inner);
         tauri::async_runtime::spawn(async move {
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(listener) => {
-                    diag.info("ShareDrop", format!("Zero-install ShareDrop portal active at {url}"));
+                    diag.info("ShareDrop", format!("Zero-install ShareDrop portal active on {ip}:{port} (token redacted)"));
                     let _ = axum::serve(listener, router)
                         .with_graceful_shutdown(async {
                             let _ = shutdown_rx.await;
@@ -230,7 +232,7 @@ impl ShareDropModule {
                 }
                 Err(e) => {
                     diag.error("ShareDrop", format!("Bind {addr} failed: {e}"));
-                    inner_ref.lock().expect("sharedrop lock").running = false;
+                    inner_ref.lock().unwrap_or_else(|e| e.into_inner()).running = false;
                 }
             }
         });
@@ -239,9 +241,22 @@ impl ShareDropModule {
     }
 
     fn verify_token(&self, token: Option<&str>) -> bool {
-        let g = self.inner.lock().expect("sharedrop lock");
-        g.running && token.map(|t| t == g.token).unwrap_or(false)
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.running && token.map(|t| !g.token.is_empty() && ct_eq_str(t, &g.token)).unwrap_or(false)
     }
+}
+
+const MAX_SHAREDROP_UPLOAD_BYTES: u64 = 512 * 1024 * 1024; // 512 MiB safety cap per file
+
+fn ct_eq_str(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    let max_len = ab.len().max(bb.len());
+    let mut diff = ab.len() ^ bb.len();
+    for i in 0..max_len {
+        diff |= (ab.get(i).copied().unwrap_or(0) ^ bb.get(i).copied().unwrap_or(0)) as usize;
+    }
+    diff == 0
 }
 
 #[derive(Deserialize)]
@@ -367,77 +382,74 @@ async fn post_snippet_handler(
 
 async fn upload_handler(
     State(st): State<WebState>,
+    headers: axum::http::HeaderMap,
     Query(q): Query<TokenQuery>,
     mut multipart: Multipart,
 ) -> impl IntoResponse {
     if !st.module.verify_token(q.t.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "Invalid access token").into_response();
     }
-    let require_approval = st.module.inner.lock().expect("sharedrop lock").require_approval;
+    if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        if sfs.eq_ignore_ascii_case("cross-site") {
+            return (StatusCode::FORBIDDEN, "Cross-site upload blocked").into_response();
+        }
+    }
+    let require_approval = st.module.inner.lock().unwrap_or_else(|e| e.into_inner()).require_approval;
     let dl_dir = if require_approval {
         st.module.transfer.download_dir().join("ShareDrop").join("Pending")
     } else {
         st.module.transfer.download_dir().join("ShareDrop")
     };
-    let _ = fs::create_dir_all(&dl_dir);
+    let _ = tokio::fs::create_dir_all(&dl_dir).await;
     let mut saved = Vec::new();
+    let mut too_large = false;
     while let Ok(Some(mut field)) = multipart.next_field().await {
         let name = sanitize_filename(field.file_name().unwrap_or("upload.bin"));
-        let dest = unique_dest_path(&dl_dir, &name);
-        let Ok(mut file) = File::create(&dest) else {
+        let dest = crate::modules::transfer::unique_dest_path(&dl_dir, &name);
+        let Ok(mut file) = tokio::fs::File::create(&dest).await else {
             continue;
         };
         let mut total = 0u64;
         let mut ok = true;
         while let Ok(Some(chunk)) = field.chunk().await {
-            if file.write_all(&chunk).is_err() {
+            use tokio::io::AsyncWriteExt;
+            total = total.saturating_add(chunk.len() as u64);
+            if total > MAX_SHAREDROP_UPLOAD_BYTES {
+                ok = false;
+                too_large = true;
+                break;
+            }
+            if file.write_all(&chunk).await.is_err() {
                 ok = false;
                 break;
             }
-            total += chunk.len() as u64;
         }
+        drop(file);
         if ok && total > 0 {
             let final_name = dest
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or(name);
-            st.module.transfer.record_external_received(
-                final_name.clone(),
-                dest.to_string_lossy().to_string(),
-                total,
-            );
-            st.module.inner.lock().expect("sharedrop lock").received_count += 1;
+            if !require_approval {
+                st.module.transfer.record_external_received(
+                    final_name.clone(),
+                    dest.to_string_lossy().to_string(),
+                    total,
+                );
+            }
+            st.module.inner.lock().unwrap_or_else(|e| e.into_inner()).received_count += 1;
             saved.push(final_name);
         } else {
-            let _ = fs::remove_file(&dest);
+            let _ = tokio::fs::remove_file(&dest).await;
         }
+    }
+    if too_large {
+        return (StatusCode::PAYLOAD_TOO_LARGE, "File exceeds 512 MB limit").into_response();
     }
     st.module
         .diag
         .info("ShareDrop", format!("Saved {} file(s) from browser", saved.len()));
     (StatusCode::OK, Json(serde_json::json!({ "saved": saved }))).into_response()
-}
-
-fn unique_dest_path(dir: &std::path::Path, name: &str) -> PathBuf {
-    let candidate = dir.join(name);
-    if !candidate.exists() {
-        return candidate;
-    }
-    let stem = candidate
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "file".to_string());
-    let ext = candidate
-        .extension()
-        .map(|s| format!(".{}", s.to_string_lossy()))
-        .unwrap_or_default();
-    for i in 1..1000 {
-        let alt = dir.join(format!("{stem} ({i}){ext}"));
-        if !alt.exists() {
-            return alt;
-        }
-    }
-    dir.join(format!("{stem}_{}{ext}", Uuid::new_v4().simple()))
 }
 
 const SHAREDROP_HTML: &str = r##"<!doctype html>
@@ -592,9 +604,16 @@ const SHAREDROP_HTML: &str = r##"<!doctype html>
     ]);
     if (r1.ok) {
       const list = await r1.json();
-      document.getElementById('snips').innerHTML = list.map(s =>
-        `<div class="item"><div><div class="meta">${esc(s.from)} · ${esc(s.timestamp)}</div><div>${esc(s.text)}</div></div><button class="sec" onclick="copyTxt(${JSON.stringify(s.text)})">Copy</button></div>`
+      const box = document.getElementById('snips');
+      box.innerHTML = list.map((s, i) =>
+        `<div class="item"><div><div class="meta">${esc(s.from)} · ${esc(s.timestamp)}</div><div>${esc(s.text)}</div></div><button class="sec snip-copy-btn" data-idx="${i}">Copy</button></div>`
       ).join('');
+      box.querySelectorAll('.snip-copy-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const item = list[Number(btn.dataset.idx)];
+          if (item && typeof item.text === 'string') copyTxt(item.text);
+        });
+      });
     }
     if (r2.ok) {
       const files = await r2.json();

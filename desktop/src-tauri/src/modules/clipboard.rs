@@ -46,7 +46,7 @@ struct ClipboardInner {
     history: VecDeque<ClipboardHistoryItem>,
     latest_otp: Option<OtpAlertState>,
     last_local_hash: String,
-    suppress_hash: Option<(String, Instant)>,
+    suppress_hashes: VecDeque<(String, Instant)>,
     auto_sync_enabled: bool,
     history_retention_sec: u32,
     sensitive_expiry_sec: u32,
@@ -82,7 +82,7 @@ impl ClipboardModule {
                 history: VecDeque::with_capacity(MAX_HISTORY_ITEMS),
                 latest_otp: None,
                 last_local_hash: String::new(),
-                suppress_hash: None,
+                suppress_hashes: VecDeque::with_capacity(16),
                 auto_sync_enabled: settings.clipboard_auto_sync,
                 history_retention_sec: settings.clipboard_history_retention_sec,
                 sensitive_expiry_sec: settings.clipboard_sensitive_expiry_sec,
@@ -164,8 +164,15 @@ impl ClipboardModule {
     }
 
     pub fn restore_item(&self, item: ClipboardHistoryItem) {
-        let mut g = self.inner.lock().expect("clipboard lock");
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.history.retain(|i| i.id != item.id && i.content_hash != item.content_hash);
+        while g.history.len() >= MAX_HISTORY_ITEMS {
+            if let Some(pos) = g.history.iter().rposition(|i| !i.pinned) {
+                g.history.remove(pos);
+            } else {
+                g.history.pop_back();
+            }
+        }
         g.history.push_front(item);
     }
 
@@ -205,8 +212,12 @@ impl ClipboardModule {
             cb.set_text(item.text.clone())
                 .map_err(|e| format!("set_text: {e}"))?;
         }
-        let mut g = self.inner.lock().expect("clipboard lock");
-        g.suppress_hash = Some((item.content_hash, Instant::now() + Duration::from_millis(1600)));
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.suppress_hashes.retain(|(_, t)| *t > Instant::now());
+        g.suppress_hashes.push_back((item.content_hash, Instant::now() + Duration::from_millis(1800)));
+        while g.suppress_hashes.len() > 24 {
+            g.suppress_hashes.pop_front();
+        }
         Ok(())
     }
 
@@ -283,13 +294,18 @@ impl ClipboardModule {
             }
 
             loop {
-                // Sleep cleanly until WM_CLIPBOARDUPDATE fires (or 10s expiry check timeout)
-                let woken_by_change = match &rx_opt {
-                    Some(rx) => rx.recv_timeout(Duration::from_secs(10)).is_ok(),
-                    None => {
-                        std::thread::sleep(Duration::from_secs(2));
-                        true
+                // Sleep cleanly until WM_CLIPBOARDUPDATE fires (Windows) or 2s poll (Linux/macOS where OS listener is unavailable)
+                let woken_by_change = if cfg!(windows) {
+                    match &rx_opt {
+                        Some(rx) => rx.recv_timeout(Duration::from_secs(10)).is_ok(),
+                        None => {
+                            std::thread::sleep(Duration::from_secs(2));
+                            true
+                        }
                     }
+                } else {
+                    std::thread::sleep(Duration::from_secs(2));
+                    true
                 };
 
                 mod_watch.purge_expired(&mut cb);
@@ -389,12 +405,12 @@ impl ClipboardModule {
     }
 
     fn should_emit_local(&self, hash: &str) -> bool {
-        let mut g = self.inner.lock().expect("clipboard lock");
-        if let Some((sup, until)) = &g.suppress_hash {
-            if Instant::now() < *until && sup == hash {
-                g.last_local_hash = hash.to_string();
-                return false;
-            }
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        g.suppress_hashes.retain(|(_, t)| *t > now);
+        if g.suppress_hashes.iter().any(|(sup, _)| sup == hash) {
+            g.last_local_hash = hash.to_string();
+            return false;
         }
         if g.last_local_hash == hash {
             return false;
@@ -418,11 +434,8 @@ impl ClipboardModule {
                 if let Ok(dyn_img) = image::load_from_memory(&raw) {
                     let rgba = dyn_img.to_rgba8();
                     let (w, h) = rgba.dimensions();
-                    let hash = if sync.content_hash.is_empty() {
-                        sha256_hex(rgba.as_raw())
-                    } else {
-                        sync.content_hash.clone()
-                    };
+                    // Always hash canonical raw RGBA bytes so WM_CLIPBOARDUPDATE never echoes Phone -> PC -> Phone!
+                    let rgba_hash = sha256_hex(rgba.as_raw());
                     let mut png_out = Vec::new();
                     let _ = DynamicImage::ImageRgba8(rgba.clone())
                         .write_to(&mut Cursor::new(&mut png_out), ImageFormat::Png);
@@ -432,10 +445,17 @@ impl ClipboardModule {
                     );
 
                     {
-                        let mut g = self.inner.lock().expect("clipboard lock");
-                        g.suppress_hash =
-                            Some((hash.clone(), Instant::now() + Duration::from_millis(1800)));
-                        g.last_local_hash = hash.clone();
+                        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        let exp_at = Instant::now() + Duration::from_millis(2200);
+                        g.suppress_hashes.retain(|(_, t)| *t > Instant::now());
+                        g.suppress_hashes.push_back((rgba_hash.clone(), exp_at));
+                        if !sync.content_hash.is_empty() && sync.content_hash != rgba_hash {
+                            g.suppress_hashes.push_back((sync.content_hash.clone(), exp_at));
+                        }
+                        while g.suppress_hashes.len() > 24 {
+                            g.suppress_hashes.pop_front();
+                        }
+                        g.last_local_hash = rgba_hash.clone();
                     }
 
                     if let Ok(mut cb) = Clipboard::new() {
@@ -449,7 +469,7 @@ impl ClipboardModule {
                         "image",
                         format!("Phone Image {w}×{h}"),
                         Some(data_url),
-                        hash,
+                        rgba_hash,
                         "phone",
                         false,
                         0,
@@ -467,9 +487,12 @@ impl ClipboardModule {
                     sync.content_hash.clone()
                 };
                 {
-                    let mut g = self.inner.lock().expect("clipboard lock");
-                    g.suppress_hash =
-                        Some((hash.clone(), Instant::now() + Duration::from_millis(1800)));
+                    let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    g.suppress_hashes.retain(|(_, t)| *t > Instant::now());
+                    g.suppress_hashes.push_back((hash.clone(), Instant::now() + Duration::from_millis(2200)));
+                    while g.suppress_hashes.len() > 24 {
+                        g.suppress_hashes.pop_front();
+                    }
                     g.last_local_hash = hash.clone();
                 }
                 if let Ok(mut cb) = Clipboard::new() {
@@ -520,8 +543,11 @@ impl ClipboardModule {
                 expires_unix: now + ttl as i64,
             });
             if g.otp_auto_copy {
-                g.suppress_hash =
-                    Some((hash.clone(), Instant::now() + Duration::from_millis(1800)));
+                g.suppress_hashes.retain(|(_, t)| *t > Instant::now());
+                g.suppress_hashes.push_back((hash.clone(), Instant::now() + Duration::from_millis(2200)));
+                while g.suppress_hashes.len() > 24 {
+                    g.suppress_hashes.pop_front();
+                }
                 g.last_local_hash = hash.clone();
             }
             g.otp_auto_copy
@@ -531,19 +557,19 @@ impl ClipboardModule {
             if let Ok(mut cb) = Clipboard::new() {
                 let _ = cb.set_text(otp.code.clone());
             }
+            self.record_item(
+                "text",
+                otp.code.clone(),
+                None,
+                hash,
+                "phone",
+                true,
+                ttl,
+            );
         }
-        self.record_item(
-            "text",
-            otp.code.clone(),
-            None,
-            hash,
-            "phone",
-            true,
-            ttl,
-        );
         self.diag.info(
             "OTP",
-            format!("OTP {} detected from {} (auto-expires in {}s)", otp.code, otp.sender, ttl),
+            format!("OTP detected from {} (auto-expires in {}s)", otp.sender, ttl),
         );
     }
 
@@ -648,8 +674,9 @@ fn encode_rgba_to_png(img: &ImageData<'_>) -> Result<Vec<u8>, String> {
 }
 
 pub fn is_sensitive_text(text: &str) -> bool {
+    static OTP_RE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
     let trimmed = text.trim();
-    if trimmed.len() > 256 || trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.len() > 4096 {
         return false;
     }
     let lower = trimmed.to_lowercase();
@@ -657,13 +684,23 @@ pub fn is_sensitive_text(text: &str) -> bool {
         || lower.starts_with("ghp_")
         || lower.starts_with("github_pat_")
         || lower.starts_with("akia")
+        || lower.starts_with("xoxb-")
+        || lower.starts_with("aiza")
+        || lower.starts_with("glpat-")
+        || lower.starts_with("hf_")
+        || lower.starts_with("npm_")
+        || lower.starts_with("eyj")
+        || trimmed.contains("-----BEGIN ")
     {
         return true;
     }
-    let otp_re = Regex::new(r"(?i)\b(otp|one[- ]time|verification code|passcode|2fa)\b").ok();
-    if let Some(re) = otp_re {
-        if re.is_match(trimmed) {
-            return true;
+    if trimmed.len() <= 256 {
+        if let Some(re) = OTP_RE.get_or_init(|| {
+            Regex::new(r"(?i)\b(otp|one[- ]time|verification code|passcode|2fa)\b").ok()
+        }) {
+            if re.is_match(trimmed) {
+                return true;
+            }
         }
     }
     false

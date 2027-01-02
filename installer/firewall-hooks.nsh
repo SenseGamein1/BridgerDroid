@@ -5,7 +5,7 @@
 
 !macro NSIS_HOOK_POSTINSTALL
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="BridgerDroid Private LAN"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="BridgerDroid Private LAN" dir=in action=allow profile=private protocol=TCP localport=53317,53318,53321-53325 program="$INSTDIR\bridgerdroid-desktop.exe" enable=yes'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="BridgerDroid Private LAN" dir=in action=allow profile=private protocol=TCP localport=53317,53318,53321-53326 program="$INSTDIR\bridgerdroid-desktop.exe" enable=yes'
   nsExec::ExecToLog 'netsh advfirewall firewall add rule name="BridgerDroid Private LAN" dir=in action=allow profile=private protocol=UDP localport=53317,53321-53325 program="$INSTDIR\bridgerdroid-desktop.exe" enable=yes'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BridgerDroid" '"$INSTDIR\bridgerdroid-desktop.exe" --minimized'
   WriteRegStr HKCU "Software\Classes\*\shell\BridgerDroidSend" "" "Send to Phone (BridgerDroid)"

@@ -47,6 +47,19 @@ pub struct IdentityManager {
     pending_pair_secret: Arc<Mutex<Option<PendingPairState>>>,
 }
 
+fn ct_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    let max_len = ab.len().max(bb.len());
+    let mut diff = ab.len() ^ bb.len();
+    for i in 0..max_len {
+        let x = ab.get(i).copied().unwrap_or(0);
+        let y = bb.get(i).copied().unwrap_or(0);
+        diff |= (x ^ y) as usize;
+    }
+    diff == 0
+}
+
 impl IdentityManager {
     pub fn load_or_create(hostname: &str) -> Result<Self, String> {
         let dir = app_data_dir();
@@ -136,13 +149,15 @@ impl IdentityManager {
     }
 
     pub fn verify_pair_secret_or_pin(&self, token: &str) -> bool {
-        let mut guard = self.pending_pair_secret.lock().expect("pair lock");
+        let mut guard = self.pending_pair_secret.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((sec, pin, exp, fails)) = guard.as_mut() {
             if chrono::Utc::now().timestamp() > *exp || *fails >= 5 {
                 *guard = None;
                 return false;
             }
-            if !token.is_empty() && (token == sec.as_str() || token == pin.as_str()) {
+            let sec_match = ct_eq(token, sec.as_str());
+            let pin_match = ct_eq(token, pin.as_str());
+            if !token.is_empty() && (sec_match || pin_match) {
                 // Single-use pairing token reset on success so replay is blocked
                 *guard = None;
                 return true;
@@ -323,13 +338,17 @@ impl ServerCertVerifier for PinnedServerVerifier {
         if let Some(expected) = &self.expected_fp {
             let actual = spki_fingerprint_sha256(end_entity.as_ref())
                 .map_err(RustlsError::General)?;
-            if !actual.eq_ignore_ascii_case(expected) {
+            if !ct_eq(&actual.to_ascii_lowercase(), &expected.to_ascii_lowercase()) {
                 return Err(RustlsError::General(format!(
                     "SPKI fingerprint mismatch: expected {expected}, got {actual}"
                 )));
             }
+            return Ok(ServerCertVerified::assertion());
         }
-        Ok(ServerCertVerified::assertion())
+        // Fail closed when no pinned SPKI fingerprint was provided (prevent MITM pairing/resume).
+        Err(RustlsError::General(
+            "Missing expected server SPKI fingerprint — refusing unpinned TLS connection".to_string(),
+        ))
     }
 
     fn verify_tls12_signature(
@@ -372,7 +391,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generates_and_reloads_ed25519_identity() {
+    fn generates_and_reloads_ecdsa_p256_identity() {
         let dir = std::env::temp_dir().join(format!("bd_id_test_{}", Uuid::new_v4()));
         let id1 = IdentityManager::load_or_create_in(&dir, "TestPC").expect("create id");
         let id2 = IdentityManager::load_or_create_in(&dir, "TestPC").expect("reload id");

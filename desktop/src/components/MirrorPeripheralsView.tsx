@@ -49,6 +49,7 @@ function H264OrJpegCanvas({
   frame,
   emptyLabel,
   mirrorX = false,
+  mode = "mirror",
   interactive = false,
   phoneSize = [1080, 2400],
   transport,
@@ -60,6 +61,7 @@ function H264OrJpegCanvas({
   frame: StreamFrameDto | null;
   emptyLabel: string;
   mirrorX?: boolean;
+  mode?: "mirror" | "cam";
   interactive?: boolean;
   phoneSize?: [number, number];
   transport?: string;
@@ -68,6 +70,8 @@ function H264OrJpegCanvas({
   onToggleHud?: () => void;
   onInputError?: (msg: string) => void;
 }) {
+  const mirrorXRef = useRef(mirrorX);
+  mirrorXRef.current = mirrorX;
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -118,7 +122,13 @@ function H264OrJpegCanvas({
     // Always wipe the previous frame/canvas cleanly when stream stops!
     if (!frame || !frame.nal_b64) {
       lastSeqRef.current = 0;
+      lastDimsRef.current = "";
       configRef.current = null;
+      pendingKeyRef.current = null;
+      probingRef.current = false;
+      waitingKeyRef.current = true;
+      codecRef.current = "avc1.42e01f";
+      swFallbackRef.current = false;
       fpsTimestampsRef.current = [];
       setJpegSrc(null);
       setStreamRes("");
@@ -217,23 +227,26 @@ function H264OrJpegCanvas({
           try {
             const dec = new VideoDecoder({
               output: (vf) => {
-                const canvas = canvasRef.current;
-                if (canvas) {
-                  if (canvas.width !== vf.displayWidth) canvas.width = vf.displayWidth;
-                  if (canvas.height !== vf.displayHeight) canvas.height = vf.displayHeight;
-                  const ctx = canvas.getContext("2d");
-                  if (ctx) {
-                    ctx.save();
-                    if (mirrorX) {
-                      ctx.translate(canvas.width, 0);
-                      ctx.scale(-1, 1);
+                try {
+                  const canvas = canvasRef.current;
+                  if (canvas) {
+                    if (canvas.width !== vf.displayWidth) canvas.width = vf.displayWidth;
+                    if (canvas.height !== vf.displayHeight) canvas.height = vf.displayHeight;
+                    const ctx = canvas.getContext("2d");
+                    if (ctx) {
+                      ctx.save();
+                      if (mirrorXRef.current) {
+                        ctx.translate(canvas.width, 0);
+                        ctx.scale(-1, 1);
+                      }
+                      ctx.drawImage(vf, 0, 0);
+                      ctx.restore();
                     }
-                    ctx.drawImage(vf, 0, 0);
-                    ctx.restore();
                   }
+                  recordRenderedFrame(vf.displayWidth, vf.displayHeight, "H.264");
+                } finally {
+                  vf.close();
                 }
-                recordRenderedFrame(vf.displayWidth, vf.displayHeight, "H.264");
-                vf.close();
               },
               error: (e) => {
                 setUnsupported(`H.264 decode error: ${e.message}`);
@@ -245,7 +258,7 @@ function H264OrJpegCanvas({
                 decoderRef.current = null;
                 swFallbackRef.current = !swFallbackRef.current;
                 waitingKeyRef.current = true;
-                invoke("request_mirror_idr").catch(() => {});
+                if (mode === "mirror") invoke("request_mirror_idr").catch(() => {});
               },
             });
             dec.configure(cfg);
@@ -577,6 +590,7 @@ export function MirrorPeripheralsView({
       .then((next) => {
         setSnap(next);
         if (includeFrames) {
+          if (next.latest_mirror_config) setLiveMirrorFrame(next.latest_mirror_config);
           if (next.latest_mirror_frame) setLiveMirrorFrame(next.latest_mirror_frame);
           if (next.latest_camera_frame) setLiveCamFrame(next.latest_camera_frame);
         }
@@ -636,9 +650,13 @@ export function MirrorPeripheralsView({
     };
   }, []);
 
-  // Push live zoom / filter / lens / torch / fps / resolution changes straight to active phone camera!
+  const prevWebcamActiveRef = useRef<boolean>(false);
+  // Push live zoom / filter / lens / torch / fps / resolution changes (NOT on initial webcam_active flip, which already called start!).
   useEffect(() => {
-    if (!snap?.webcam_active || remoteCamSyncRef.current) return;
+    const isActive = Boolean(snap?.webcam_active);
+    const wasActive = prevWebcamActiveRef.current;
+    prevWebcamActiveRef.current = isActive;
+    if (!isActive || !wasActive || remoteCamSyncRef.current) return;
     const dims = camRes === "480" ? [640, 480] : camRes === "1080" ? [1920, 1080] : [1280, 720];
     const timer = window.setTimeout(() => {
       invoke("control_virtual_camera", {
@@ -750,23 +768,37 @@ export function MirrorPeripheralsView({
               <M3ToggleChip checked={forwardAudio} onChange={setForwardAudio} label="Forward Phone Audio" />
               <button
                 className={`m3-btn ${snap?.mirroring_active ? "danger" : ""}`}
-                onClick={() =>
+                onClick={async () => {
+                  const stopping = Boolean(snap?.mirroring_active);
+                  // Auto-negotiate JPEG compatibility stream when WebCodecs H.264 is absent (Linux WebKitGTK / macOS WKWebView).
+                  let codec = "h264";
+                  if (!stopping) {
+                    const avcOk = await pickSupportedAvcConfig(null, false).then(Boolean).catch(() => false);
+                    if (!avcOk) {
+                      codec = "jpeg";
+                    }
+                  } else {
+                    setLiveMirrorFrame(null);
+                  }
                   invoke("control_screen_mirror", {
-                    start: !snap?.mirroring_active,
+                    start: !stopping,
                     ...presetParams,
                     screenOff,
                     forwardAudio,
+                    codec,
                   })
                     .then(() =>
                       notify(
                         "info",
-                        snap?.mirroring_active
+                        stopping
                           ? "Stopped screen mirroring"
-                          : "Approve screen capture prompt on your phone to start mirroring"
+                          : codec === "jpeg"
+                            ? "Compatibility JPEG stream requested — approve screen capture on your phone"
+                            : "Approve screen capture prompt on your phone to start mirroring"
                       )
                     )
                     .catch((e) => notify("warn", String(e)))
-                }
+                }}
               >
                 {snap?.mirroring_active ? <Square size={13} /> : <Play size={13} />}
                 {snap?.mirroring_active ? " Stop Mirroring" : " Start Mirroring"}

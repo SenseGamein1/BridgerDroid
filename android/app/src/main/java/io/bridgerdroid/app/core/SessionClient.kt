@@ -9,6 +9,8 @@ import io.bridgerdroid.app.proto.TransportKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -86,6 +88,9 @@ class SessionClient(private val identity: IdentityManager) {
         else -> WireFrame.CHANNEL_CONTROL
     }
 
+    private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val connectLock = Any()
+
     private fun enqueue(env: Envelope, blockingBulk: Boolean = false): Boolean {
         return when (classifyChannel(env)) {
             WireFrame.CHANNEL_REALTIME -> {
@@ -93,9 +98,11 @@ class SessionClient(private val identity: IdentityManager) {
             }
             WireFrame.CHANNEL_BULK -> {
                 if (blockingBulk) {
+                    if (activeSocket == null) return false
                     runCatching {
-                        kotlinx.coroutines.runBlocking { bulkQueue.send(env) }
-                        true
+                        kotlinx.coroutines.runBlocking {
+                            withTimeoutOrNull(4_000L) { bulkQueue.send(env) } != null
+                        }
                     }.getOrDefault(false)
                 } else {
                     bulkQueue.trySend(env).isSuccess
@@ -118,9 +125,10 @@ class SessionClient(private val identity: IdentityManager) {
                 if (peers.isEmpty()) continue
 
                 if (_state.value.connected && activeTransport == TransportKind.TRANSPORT_LAN) {
-                    if (isTcpReachable("127.0.0.1", peers.first().port, 350)) {
+                    val activeId = _state.value.peerDeviceId
+                    val target = peers.firstOrNull { it.deviceId == activeId } ?: peers.first()
+                    if (isTcpReachable("127.0.0.1", target.port, 350)) {
                         DiagnosticsLog.info("Failover", "USB ADB tunnel detected; promoting from LAN to USB")
-                        val target = peers.first()
                         runCatching {
                             connectSync(
                                 host = "127.0.0.1",
@@ -128,7 +136,7 @@ class SessionClient(private val identity: IdentityManager) {
                                 expectedFp = target.spkiSha256,
                                 pairSecret = "",
                                 transport = TransportKind.TRANSPORT_USB_ADB,
-                                scope = scope
+                                scope = sessionScope
                             )
                         }
                     }
@@ -198,7 +206,7 @@ class SessionClient(private val identity: IdentityManager) {
     }
 
     fun pairWithQr(scope: CoroutineScope, uri: String, onResult: (Result<String>) -> Unit) {
-        scope.launch(Dispatchers.IO) {
+        sessionScope.launch(Dispatchers.IO) {
             val res = runCatching {
                 val data = parsePairingUri(uri)
                     ?: throw IllegalArgumentException("Invalid BridgerDroid QR code")
@@ -219,7 +227,7 @@ class SessionClient(private val identity: IdentityManager) {
                             expectedFp = data.fp,
                             pairSecret = data.secret,
                             transport = transport,
-                            scope = scope
+                            scope = sessionScope
                         )
                     }
                     if (attempt.isSuccess) {
@@ -242,7 +250,7 @@ class SessionClient(private val identity: IdentityManager) {
         expectedFp: String?,
         onResult: (Result<String>) -> Unit
     ) {
-        scope.launch(Dispatchers.IO) {
+        sessionScope.launch(Dispatchers.IO) {
             val res = runCatching {
                 userDisconnected = false
                 val transport = if (ip == "127.0.0.1") {
@@ -250,7 +258,7 @@ class SessionClient(private val identity: IdentityManager) {
                 } else {
                     TransportKind.TRANSPORT_LAN
                 }
-                connectSync(ip, port, expectedFp, pin, transport, scope)
+                connectSync(ip, port, expectedFp, pin, transport, sessionScope)
                 "Connected to $ip:$port"
             }
             onResult(res)
@@ -316,7 +324,7 @@ class SessionClient(private val identity: IdentityManager) {
         pairSecret: String,
         transport: TransportKind,
         scope: CoroutineScope
-    ) {
+    ) = synchronized(connectLock) {
         val sslCtx = identity.buildSslContext(expectedFp)
         val socket = sslCtx.socketFactory.createSocket() as SSLSocket
         socket.connect(InetSocketAddress(host, port), 3500)

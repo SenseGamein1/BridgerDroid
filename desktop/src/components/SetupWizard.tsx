@@ -129,7 +129,7 @@ export function SetupWizard({
       mirror: { clipboard: false, notifications: false, calls_sms: false, gallery: false, sharedrop: true, pc_dock: false, peripherals: true },
       all: { clipboard: true, notifications: true, calls_sms: true, gallery: true, sharedrop: true, pc_dock: true, peripherals: true },
     };
-    onSaveSettings({ modules: map[job] });
+    onSaveSettings({ modules: { ...settings.modules, ...map[job] } });
   };
 
   const toggleMod = (key: string) => {

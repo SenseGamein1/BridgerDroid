@@ -15,6 +15,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { M3Select } from "./M3Controls";
 import type { CommsSnapshotDto, NotificationPrefs, NotificationRecordDto, PeerCapabilitiesDto } from "../types";
 
 type NotifyFn = (kind: "info" | "warn" | "err", text: string) => void;
@@ -229,8 +230,8 @@ export function NotificationsView({
 
       <div className="m3-card" style={{ gap: 10 }}>
         {/* Compact 2-row toolbar */}
-        <div className="m3-card-head" style={{ flexWrap: "nowrap", gap: 8, alignItems: "center" }}>
-          <div className="m3-chips" style={{ flexWrap: "nowrap", minWidth: 0 }}>
+        <div className="m3-card-head" style={{ flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+          <div className="m3-chips" style={{ flexWrap: "wrap", minWidth: 0 }}>
             <button
               className={`m3-swatch ${view === "active" ? "active" : ""}`}
               style={{ whiteSpace: "nowrap" }}
@@ -755,27 +756,23 @@ export function NotificationsView({
                   <div className="m3-row" style={{ padding: "4px 0", gap: 8 }}>
                     <span style={{ fontSize: 11.5 }} className="m3-muted">Quiet Hours</span>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <select
-                        className="m3-select"
-                        style={{ padding: "3px 6px", fontSize: 11.5 }}
-                        value={comms.prefs.quiet_hours_start_hour}
-                        onChange={(e) => updatePrefs({ quiet_hours_enabled: true, quiet_hours_start_hour: Number(e.target.value) })}
-                      >
-                        {Array.from({ length: 24 }, (_, h) => (
-                          <option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>
-                        ))}
-                      </select>
+                      <M3Select
+                        value={String(comms.prefs.quiet_hours_start_hour)}
+                        onChange={(v) => updatePrefs({ quiet_hours_enabled: true, quiet_hours_start_hour: Number(v) })}
+                        options={Array.from({ length: 24 }, (_, h) => ({
+                          value: String(h),
+                          label: `${String(h).padStart(2, "0")}:00`,
+                        }))}
+                      />
                       <span className="m3-muted" style={{ fontSize: 11 }}>to</span>
-                      <select
-                        className="m3-select"
-                        style={{ padding: "3px 6px", fontSize: 11.5 }}
-                        value={comms.prefs.quiet_hours_end_hour}
-                        onChange={(e) => updatePrefs({ quiet_hours_enabled: true, quiet_hours_end_hour: Number(e.target.value) })}
-                      >
-                        {Array.from({ length: 24 }, (_, h) => (
-                          <option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>
-                        ))}
-                      </select>
+                      <M3Select
+                        value={String(comms.prefs.quiet_hours_end_hour)}
+                        onChange={(v) => updatePrefs({ quiet_hours_enabled: true, quiet_hours_end_hour: Number(v) })}
+                        options={Array.from({ length: 24 }, (_, h) => ({
+                          value: String(h),
+                          label: `${String(h).padStart(2, "0")}:00`,
+                        }))}
+                      />
                     </div>
                   </div>
                 )}

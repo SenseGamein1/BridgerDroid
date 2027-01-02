@@ -239,7 +239,12 @@ impl DiscoveryManager {
     }
 
     fn upsert(&self, peer: DiscoveredPeer) {
-        let mut guard = self.peers.lock().expect("discovery lock");
+        let now = chrono::Utc::now().timestamp();
+        let mut guard = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|_, p| now - p.last_seen_unix <= 30);
+        if guard.len() >= 128 && !guard.contains_key(&peer.device_id) {
+            return;
+        }
         guard.insert(peer.device_id.clone(), peer);
     }
 }

@@ -988,7 +988,11 @@ impl NotificationsModule {
 
             if fire_toast {
                 if g.seen_toast_keys.len() > 600 {
-                    g.seen_toast_keys.clear();
+                    // Drop oldest half rather than clearing all keys at once (prevents re-toast flood).
+                    let keep_from: Vec<String> = g.seen_toast_keys.iter().take(300).cloned().collect();
+                    for k in keep_from {
+                        g.seen_toast_keys.remove(&k);
+                    }
                 }
                 g.seen_toast_keys.insert(dedupe_key.clone());
                 g.toast_dedupe.insert(dedupe_key, now);
@@ -1245,7 +1249,7 @@ impl NotificationsModule {
             v1::CallStatus::CallOffhook => "offhook",
             v1::CallStatus::CallIdle => "idle",
         };
-        let (should_try_pause, should_resume, show_toast) = {
+        let (should_try_pause, should_resume, show_toast, hide_caller) = {
             let mut g = self.inner.lock().expect("notif lock");
             g.active_call = if status == v1::CallStatus::CallIdle {
                 None
@@ -1271,17 +1275,27 @@ impl NotificationsModule {
             } else if status == v1::CallStatus::CallOffhook {
                 g.last_call_toast_active = false;
             }
+            let in_quiet = g.prefs.quiet_hours_enabled
+                && is_hour_in_quiet_window(
+                    chrono::Local::now().hour(),
+                    g.prefs.quiet_hours_start_hour,
+                    g.prefs.quiet_hours_end_hour,
+                );
+            let call_suppressed = (g.prefs.suppress_popups_fullscreen && g.game_mode_active)
+                || (g.prefs.suppress_popups_screen_share && g.auto_privacy_app.is_some())
+                || (g.prefs.suppress_popups_quiet_hours && in_quiet);
+            let hide_caller = g.prefs.ultra_privacy_mode && !g.prefs.privacy_show_sender;
             let fire_call_toast = if status == v1::CallStatus::CallRinging {
                 if !g.last_call_toast_active {
                     g.last_call_toast_active = true;
-                    g.prefs.win_toasts_enabled && !g.prefs.dnd_enabled
+                    g.prefs.win_toasts_enabled && !g.prefs.dnd_enabled && !call_suppressed
                 } else {
                     false
                 }
             } else {
                 false
             };
-            (try_pause, resume, fire_call_toast)
+            (try_pause, resume, fire_call_toast, hide_caller)
         };
 
         // Check actual playback state BEFORE marking auto_paused_media = true!
@@ -1290,7 +1304,7 @@ impl NotificationsModule {
             && self.platform.get_media_state().is_playing
             && self.platform.control_media("pause").is_ok()
         {
-            self.inner.lock().expect("notif lock").auto_paused_media = true;
+            self.inner.lock().unwrap_or_else(|e| e.into_inner()).auto_paused_media = true;
             self.diag
                 .info("Calls", "Auto-paused actively playing PC media for call");
         }
@@ -1300,7 +1314,9 @@ impl NotificationsModule {
                 .info("Calls", "Resumed PC media that BridgerDroid paused during the call");
         }
         if show_toast {
-            let caller = if ev.display_name.is_empty() {
+            let caller = if hide_caller {
+                "1 incoming call".to_string()
+            } else if ev.display_name.is_empty() {
                 ev.phone_number
             } else {
                 format!("{} ({})", ev.display_name, ev.phone_number)

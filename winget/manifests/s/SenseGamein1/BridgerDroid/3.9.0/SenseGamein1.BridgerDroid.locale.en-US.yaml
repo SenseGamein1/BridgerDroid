@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 PackageIdentifier: SenseGamein1.BridgerDroid
 PackageVersion: 3.9.0
 PackageLocale: en-US
@@ -6,6 +7,7 @@ PublisherUrl: https://github.com/SenseGamein1/BridgerDroid
 PublisherSupportUrl: https://github.com/SenseGamein1/BridgerDroid/issues
 PackageName: BridgerDroid
 PackageUrl: https://bridgerbase.sensegamein.workers.dev
+PrivacyUrl: https://github.com/SenseGamein1/BridgerDroid/blob/main/PRIVACY.md
 License: MIT
 LicenseUrl: https://github.com/SenseGamein1/BridgerDroid/blob/main/LICENSE
 ShortDescription: Local-first open-source alternative to Microsoft Phone Link for Android and Windows.
@@ -26,4 +28,4 @@ Tags:
   - tauri
   - virtual-camera
 ManifestType: defaultLocale
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0

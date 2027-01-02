@@ -44,13 +44,19 @@ object WireFrame {
         const val FIND_DEVICE: Long = 1L shl 18
         const val STORAGE_BROWSE: Long = 1L shl 19
 
-        fun androidPhase1(): Long =
-            CLIPBOARD_TEXT or CLIPBOARD_IMAGE or OTP_BRIDGE or
-                GALLERY_MEDIASTORE or FILE_TRANSFER or NOTIFICATIONS or
-                CALLS_SMS or DOCK_CONTROLS or AUDIO_MIXER or INPUT_TO_PC or
+        fun androidPhase1(): Long {
+            val base = CLIPBOARD_TEXT or CLIPBOARD_IMAGE or
+                GALLERY_MEDIASTORE or FILE_TRANSFER or
+                DOCK_CONTROLS or AUDIO_MIXER or INPUT_TO_PC or
                 INPUT_TO_PHONE or VIRTUAL_CAM or VIRTUAL_MIC or PC_AUDIO_TO_PHONE or
                 SCREEN_MIRROR or MIRROR_AUDIO or POWER_COMMANDS or MEDIA_SMTC or
                 FIND_DEVICE or STORAGE_BROWSE
+            return if (io.bridgerdroid.app.BuildConfig.IS_FULL_EDITION) {
+                base or OTP_BRIDGE or NOTIFICATIONS or CALLS_SMS
+            } else {
+                base
+            }
+        }
     }
 
     data class DecodedFrame(

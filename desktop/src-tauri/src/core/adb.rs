@@ -154,6 +154,9 @@ impl AdbManager {
                 for c in text.chars() {
                     if c == ' ' {
                         escaped.push_str("%s");
+                    } else if c == '%' {
+                        // ADB `input text` treats `%s` as space; avoid literal `%` expansion via fallback
+                        continue;
                     } else if c.is_ascii_graphic() {
                         if matches!(c, '\\' | '\'' | '"' | ';' | '&' | '|' | '`' | '$' | '(' | ')' | '<' | '>' | '*' | '?' | '[' | ']' | '{' | '}' | '#' | '~' | '!') {
                             escaped.push('\\');
@@ -265,13 +268,17 @@ impl AdbManager {
     }
 
     pub fn pull_app_apk(&self, serial: Option<&str>, package: &str, dest_dir: &PathBuf) -> Result<String, String> {
+        let pkg = package.trim();
+        if !is_valid_android_package(pkg) {
+            return Err(format!("Invalid Android package name: {pkg}"));
+        }
         let adb = self
             .adb_path
             .as_ref()
             .ok_or_else(|| "adb binary not found on PC".to_string())?;
         let target_serial = self.first_serial(serial)?;
         let mut path_cmd = Command::new(adb);
-        path_cmd.args(["-s", &target_serial, "shell", "pm", "path", package]);
+        path_cmd.args(["-s", &target_serial, "shell", "pm", "path", pkg]);
         #[cfg(windows)]
         path_cmd.creation_flags(CREATE_NO_WINDOW);
         let out = path_cmd.output().map_err(|e| format!("pm path failed: {e}"))?;
@@ -279,11 +286,10 @@ impl AdbManager {
             .lines()
             .find_map(|l| l.trim().strip_prefix("package:"))
             .map(|s| s.to_string())
-            .ok_or_else(|| format!("No APK path returned for {package}"))?;
+            .ok_or_else(|| format!("No APK path returned for {pkg}"))?;
 
         let _ = std::fs::create_dir_all(dest_dir);
-        let safe_pkg: String = package.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_').collect();
-        let dest_file = dest_dir.join(format!("{safe_pkg}.apk"));
+        let dest_file = dest_dir.join(format!("{pkg}.apk"));
         let mut pull_cmd = Command::new(adb);
         pull_cmd.args(["-s", &target_serial, "pull", &remote_apk, &dest_file.to_string_lossy()]);
         #[cfg(windows)]
@@ -549,6 +555,9 @@ async fn track_devices_loop(mgr: Arc<AdbManager>, port: u16) -> Result<(), Strin
             .map_err(|e| format!("read frame len: {e}"))?;
         let len_str = std::str::from_utf8(&len_hex).map_err(|_| "invalid hex len")?;
         let len = usize::from_str_radix(len_str, 16).map_err(|_| "bad hex len")?;
+        if len > 65536 {
+            return Err(format!("ADB track payload too large ({len} bytes)"));
+        }
         let mut payload = vec![0u8; len];
         if len > 0 {
             stream
@@ -620,13 +629,31 @@ pub fn find_adb_binary() -> Option<PathBuf> {
             }
         }
     }
-    let candidates = [
-        r"D:\Apps\Fundamental\Android\platform-tools\adb.exe".to_string(),
-        format!(
-            "{}\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe",
-            std::env::var("USERPROFILE").unwrap_or_default()
-        ),
-    ];
+    let mut candidates = Vec::new();
+    #[cfg(windows)]
+    {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            candidates.push(format!(r"{local}\Android\Sdk\platform-tools\adb.exe"));
+        }
+        if let Ok(prof) = std::env::var("USERPROFILE") {
+            candidates.push(format!(r"{prof}\AppData\Local\Android\Sdk\platform-tools\adb.exe"));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            candidates.push(format!("{home}/Library/Android/sdk/platform-tools/adb"));
+        }
+        candidates.push("/opt/homebrew/bin/adb".to_string());
+        candidates.push("/usr/local/bin/adb".to_string());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            candidates.push(format!("{home}/Android/Sdk/platform-tools/adb"));
+        }
+        candidates.push("/usr/bin/adb".to_string());
+    }
     for c in candidates {
         let p = PathBuf::from(c);
         if p.exists() {
@@ -634,6 +661,28 @@ pub fn find_adb_binary() -> Option<PathBuf> {
         }
     }
     None
+}
+
+pub fn is_valid_android_package(pkg: &str) -> bool {
+    if pkg.is_empty() || pkg.len() > 160 {
+        return false;
+    }
+    let parts: Vec<&str> = pkg.split('.').collect();
+    if parts.len() < 2 {
+        return false;
+    }
+    parts.iter().enumerate().all(|(i, seg)| {
+        if seg.is_empty() {
+            return false;
+        }
+        let first = seg.as_bytes()[0];
+        let valid_first = if i == 0 {
+            first.is_ascii_alphabetic()
+        } else {
+            first.is_ascii_alphanumeric() || first == b'_'
+        };
+        valid_first && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    })
 }
 
 pub fn parse_adb_track_payload(text: &str) -> Vec<AdbDevice> {

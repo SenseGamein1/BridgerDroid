@@ -92,7 +92,14 @@ body {
 input,
 textarea,
 pre,
-code {
+code,
+.m3-log-item,
+.m3-pin-pill,
+.m3-mono,
+.m3-notif-body,
+.m3-sms-body,
+.m3-banner,
+.m3-otp-banner {
   user-select: text;
 }
 

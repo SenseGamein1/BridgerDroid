@@ -458,7 +458,10 @@ class CameraStreamModule(
         runCatching { oldSession?.close() }
         runCatching { oldDevice?.close() }
         runCatching { oldReader?.close() }
-        runCatching { oldThread?.quitSafely() }
+        runCatching {
+            oldThread?.quitSafely()
+            oldThread?.join(250L)
+        }
         filterDstBmp?.recycle()
         filterDstBmp = null
         filterCanvas = null
